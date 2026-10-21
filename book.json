@@ -1,4 +1,5 @@
 {
     "title": "신경유전체학을 통해 본 인간의 뇌",
-    "root": "."
+    "root": ".",
+    "cover": "assets/neurogenomics-human-brain-cover.png"
 }
