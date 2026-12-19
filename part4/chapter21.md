@@ -95,6 +95,8 @@ Boyle, E. A., Li, Y. I., & Pritchard, J. K. (2017). An expanded view of complex 
 
 Cross-Disorder Group of the Psychiatric Genomics Consortium. (2013). Identification of risk loci with shared effects on five major psychiatric disorders: a genome-wide analysis. *Lancet*, 381(9875), 1371–1379. doi:10.1016/S0140-6736(12)62129-1
 
+Cross-Disorder Group of the Psychiatric Genomics Consortium. (2013). Genetic relationship between five psychiatric disorders estimated from genome-wide SNPs. *Nature Genetics*, 45(9), 984–994. doi:10.1038/ng.2711
+
 Emes, R. D., Pocklington, A. J., Anderson, C. N., Bhatt, D. L., Bhatt, D. L., & Grant, S. G. (2008). Evolutionary expansion and anatomical specialization of synapse proteome complexity. *Nature Neuroscience*, 11(7), 799–806. doi:10.1038/nn.2135
 
 Emes, R. D., & Grant, S. G. (2012). Evolution of synapse complexity and diversity. *Annual Review of Neuroscience*, 35, 111–131. doi:10.1146/annurev-neuro-062111-150433
