@@ -32,7 +32,7 @@ Purkinje 세포는 몇 가지 아형으로 존재하는가? 마우스 배아기 
 
 FOXP 유전자가 Purkinje 세포에 얼마나 중요한지는 녹아웃 실험에서 확인된다. [FOXP2](https://www.genecards.org/cgi-bin/carddisp.pl?gene=FOXP2) 조건부 녹아웃 마우스에서는 소뇌 반구가 생후 25일까지 점진적으로 소실되고, PC7 아형이 사라지며, PC1이 단계적으로 감소한다. 동시에 하올리브핵(inferior olive)의 퇴행이 일어나고 초음파 발성이 감소하는데, FOXP2가 인간 언어장애와 연관된 유전자라는 점에서 눈에 띄는 표현형이다. [FOXP1](https://www.genecards.org/cgi-bin/carddisp.pl?gene=FOXP1)/[FOXP2](https://www.genecards.org/cgi-bin/carddisp.pl?gene=FOXP2) 이중 녹아웃에서는 PC1이 완전히 소실되고 소뇌 반구 자체가 사라진다. 하나의 전사인자가 없어지면 아형이 줄어들고, 두 전사인자가 동시에 없어지면 반구 전체가 사라진다.
 
-배아기 Purkinje 세포 아형이 생후 소뇌의 공간적 구획화와 어떻게 연결되는가? Khouri-Farah et al. (2025) 연구는 scANKRS라는 방법을 개발하여 이 질문에 답했다. 이 방법은 순환 면역형광 공간 단백체학과 단일 세포 RNA 시퀀싱을 통합하여, 배아기 아형이 성체의 Aldoc+/Aldoc- 줄무늬 정체성으로 어떻게 전환되는지를 추적할 수 있게 한다. 배아 14.5일부터 생후 6일까지 Purkinje 세포가 희소한 "PC-sparse gap"이 지속되며, 이 간격이 성체 소뇌의 구획 경계로 기능한다는 점도 밝혀졌다. 배아기의 세포 배치가 성체의 구조를 미리 결정하는 것이다.
+배아기 Purkinje 세포 아형이 생후 소뇌의 공간적 구획화와 어떻게 연결되는가? Khouri-Farah et al. (2025) 연구는 scANKRS라는 방법을 개발하여 이 질문에 답했다. 이 방법은 순환 면역형광 공간 단백체학과 단일 세포 RNA 시퀀싱을 통합하여, 배아기 아형이 성체의 Aldoc+/Aldoc- 줄무늬 정체성으로 어떻게 전환되는지를 추적할 수 있게 한다. 배아 14.5일부터 생후 6일까지 Purkinje 세포가 희소한 "PC-sparse gap"이 지속되며, 이 간격이 성체 소뇌의 구획 경계가 된다는 점도 밝혀졌다. 배아기의 세포 배치가 성체의 구조를 미리 결정하는 것이다.
 
 
 # 과립세포의 공간적 계보
@@ -47,7 +47,7 @@ FOXP 유전자가 Purkinje 세포에 얼마나 중요한지는 녹아웃 실험�
 
 이 분석에서 특히 흥미로운 발견은 [PARM1](https://www.genecards.org/cgi-bin/carddisp.pl?gene=PARM1)이라는 유전자의 종간 역전이었다. PARM1은 인간 소뇌에서 후엽에 풍부하지만, 마우스에서는 정반대로 전엽에 풍부하다. 소뇌에서 같은 유전자의 공간적 발현이 종 사이에서 완전히 뒤바뀐 사례가 보고된 것은 이것이 처음이었다. 더 넓은 분석에서도 전후축 유전자 코호트의 인간-마우스 상관관계는 거의 0에 가까웠다. 마우스의 소뇌 앞쪽에서 켜지는 유전자들이 인간의 소뇌에서는 어디에서 켜질지 예측이 되지 않는다는 뜻으로, 과립세포의 공간 정체성이 종 사이에서 크게 달라졌음을 보여주는 결과다.
 
-과립세포 전구세포도 세분화된다. 외과립층(external granular layer)의 바깥쪽에는 [ATOH1](https://www.genecards.org/cgi-bin/carddisp.pl?gene=ATOH1)을 발현하는 일차 증식 전구세포가 있고, 그 아래에는 [NEUROD1](https://www.genecards.org/cgi-bin/carddisp.pl?gene=NEUROD1)을 발현하는 전이 증폭 전구세포가 위치한다. 내과립층에서는 [PRPH](https://www.genecards.org/cgi-bin/carddisp.pl?gene=PRPH)가 유사분열 후 과립세포의 특이적 마커로 기능하며, [CPLX3](https://www.genecards.org/cgi-bin/carddisp.pl?gene=CPLX3)는 전엽 내과립층에만 국한되어 영역 특이적 이동 조절에 관여할 가능성이 제기되었다. 과립세포가 태어나서 최종 위치에 도달하기까지의 여정도 영역에 따라 다른 분자적 프로그램에 의해 안내되는 것이다.
+과립세포 전구세포도 세분화된다. 외과립층(external granular layer)의 바깥쪽에는 [ATOH1](https://www.genecards.org/cgi-bin/carddisp.pl?gene=ATOH1)을 발현하는 일차 증식 전구세포가 있고, 그 아래에는 [NEUROD1](https://www.genecards.org/cgi-bin/carddisp.pl?gene=NEUROD1)을 발현하는 전이 증폭 전구세포가 위치한다. 내과립층에서는 [PRPH](https://www.genecards.org/cgi-bin/carddisp.pl?gene=PRPH)가 유사분열 후 과립세포의 특이적 마커이며, [CPLX3](https://www.genecards.org/cgi-bin/carddisp.pl?gene=CPLX3)는 전엽 내과립층에만 국한되어 영역 특이적 이동 조절에 관여할 가능성이 제기되었다. 과립세포가 태어나서 최종 위치에 도달하기까지의 이동 과정도 영역에 따라 다른 분자적 프로그램에 의해 안내되는 것이다.
 
 
 # 소뇌 교세포: 버그만 교세포에서 백질 성상세포까지
@@ -56,7 +56,7 @@ FOXP 유전자가 Purkinje 세포에 얼마나 중요한지는 녹아웃 실험�
 
 마우스 소뇌에서 493,505개 세포(이 중 성상세포 43,395개)의 단일 세포 전사체 아틀라스가 구축되었고, 여기에 공간 전사체학, 궤적 분석, 클론 분석, 유전자 조절 네트워크 분석이 통합되어 9개의 성상세포 클러스터가 정의되었다(Cerrato et al. 2025). 이 9개 클러스터는 크게 세 그룹으로 나뉜다.
 
-첫째, 버그만 교세포(Bergmann glia) 그룹이다. 버그만 교세포는 소뇌에만 존재하는 특수한 교세포로, Purkinje 세포층에서 분자층까지 방사형으로 뻗어 있으며 Purkinje 세포의 수상돌기를 감싸 시냅스 환경을 조절한다. 이 그룹에는 세 개의 클러스터가 속하는데, 전엽에 분포하는 원형(archetype), 후엽에서 이와 상보적으로 분포하는 아형, 그리고 세 번째 아형으로 구성된다. 소뇌의 앞쪽과 뒤쪽에서 서로 다른 버그만 교세포 아형이 자리잡고 있다는 것은, 과립세포의 전후축 패터닝과 마찬가지로 소뇌 교세포에도 영역 특이적 정체성이 존재함을 의미한다.
+첫째, 버그만 교세포(Bergmann glia) 그룹이다. 버그만 교세포는 소뇌에만 존재하는 특수한 교세포로, Purkinje 세포층에서 분자층까지 방사형으로 뻗어 있으며 Purkinje 세포의 수상돌기를 감싸 시냅스 환경을 조절한다. 이 그룹에는 세 개의 클러스터가 속하는데, 전엽에 분포하는 원형(archetype), 후엽에서 이와 상보적으로 분포하는 아형, 그리고 세 번째 아형으로 구성된다. 소뇌의 앞쪽과 뒤쪽에서 서로 다른 버그만 교세포 아형이 자리잡고 있다는 것은, 과립세포의 전후축 패터닝과 마찬가지로 소뇌 교세포에도 영역 특이적 정체성이 존재한다는 뜻이다.
 
 둘째, 비-버그만 성상세포 그룹으로 네 개의 클러스터가 속한다. 과립층의 벨레이트 성상세포(velate astrocyte, 과립세포를 감싸는 형태의 성상세포), 백질 성상세포, 소뇌핵 성상세포, 그리고 반응성 상태일 가능성이 있는 클러스터가 여기에 포함된다. 셋째, 하이브리드 아형 두 개가 있는데, 하나는 신경줄기세포나 방사 글리아 유전자가 풍부한 미성숙/전구세포형이고, 다른 하나는 글루탐산성 글리오트랜스미션(교세포가 글루탐산을 분비하여 인접 뉴런에 신호를 보내는 것)에 특화된 아형이다.
 
@@ -84,7 +84,7 @@ ZP2는 교뇌 이끼 섬유의 입력에 의해 유도되며, 사구체 시냅�
 
 소뇌는 전통적으로 운동 조절의 중추로만 여겨져 왔다. 소뇌가 손상되면 운동실조(ataxia), 즉 움직임의 조율이 깨지는 증상이 나타나기 때문이다. 그러나 현대 신경과학은 소뇌가 인지, 정서, 사회적 행동에도 관여한다는 증거를 축적하고 있다. 소뇌의 세포 유형 다양성을 이해하면 이러한 질환 연관성의 분자적 기반도 더 잘 보인다.
 
-자폐스펙트럼장애와 소뇌의 관계는 여러 층위에서 확인된다. 소뇌 Purkinje 세포의 감소는 자폐스펙트럼장애 사후 뇌 조직에서 가장 일관되게 보고되는 소견 중 하나다(Whitney et al. 2008). FOXP1과 FOXP2의 유전변이는 자폐스펙트럼장애 및 언어장애와 연관되며, 마우스에서 FOXP 유전자 결손은 자폐스펙트럼장애 유사 행동을 유발한다(Tsai et al. 2012). 단일 세포 수준에서 자폐스펙트럼장애 위험 유전자인 [CHD8](https://www.genecards.org/cgi-bin/carddisp.pl?gene=CHD8), [RBFOX1](https://www.genecards.org/cgi-bin/carddisp.pl?gene=RBFOX1)은 과립세포와 Purkinje 세포에서 풍부하게 발현되며, NRXN1 이소체의 세포 유형 특이적 발현 패턴은 자폐스펙트럼장애 관련 결실과 겹친다(Cao et al. 2025). 자폐스펙트럼장애의 유전적 위험이 소뇌의 핵심 뉴런들에 집중되어 있다.
+자폐스펙트럼장애와 소뇌의 관계는 여러 수준에서 확인된다. 소뇌 Purkinje 세포의 감소는 자폐스펙트럼장애 사후 뇌 조직에서 가장 일관되게 보고되는 소견 중 하나다(Whitney et al. 2008). FOXP1과 FOXP2의 유전변이는 자폐스펙트럼장애 및 언어장애와 연관되며, 마우스에서 FOXP 유전자 결손은 자폐스펙트럼장애 유사 행동을 유발한다(Tsai et al. 2012). 단일 세포 수준에서 자폐스펙트럼장애 위험 유전자인 [CHD8](https://www.genecards.org/cgi-bin/carddisp.pl?gene=CHD8), [RBFOX1](https://www.genecards.org/cgi-bin/carddisp.pl?gene=RBFOX1)은 과립세포와 Purkinje 세포에서 풍부하게 발현되며, NRXN1 이소체의 세포 유형 특이적 발현 패턴은 자폐스펙트럼장애 관련 결실과 겹친다(Cao et al. 2025). 자폐스펙트럼장애의 유전적 위험이 소뇌의 과립세포와 Purkinje 세포에 집중되어 있다.
 
 척수소뇌실조증(spinocerebellar ataxia)은 소뇌 세포 유형 특이성의 또 다른 사례를 제공한다. 이 질환과 연관된 유전자 [SPTBN2](https://www.genecards.org/cgi-bin/carddisp.pl?gene=SPTBN2), [ITPR1](https://www.genecards.org/cgi-bin/carddisp.pl?gene=ITPR1), [PRKCG](https://www.genecards.org/cgi-bin/carddisp.pl?gene=PRKCG)는 Purkinje 세포에서 빈번하게 발견되어 있어, 이 질환의 핵심 병리가 Purkinje 세포 퇴행임을 분자 수준에서 확인해준다. 소아 뇌종양 중 가장 흔한 수모세포종(medulloblastoma)의 관련 유전자 [SUFU](https://www.genecards.org/cgi-bin/carddisp.pl?gene=SUFU), [ARID1B](https://www.genecards.org/cgi-bin/carddisp.pl?gene=ARID1B)는 전구세포에서 빈번하게 발견되어 있어, 이 종양이 변환된 전구세포에서 기원함을 시사한다. 각 질환이 소뇌의 특정 세포 유형에 선택적으로 영향을 미치며, 단일 세포 아틀라스가 그 이유를 설명하기 시작한 것이다.
 
