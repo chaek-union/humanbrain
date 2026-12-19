@@ -22,7 +22,7 @@ Purkinje 세포는 소뇌 피질의 유일한 출력 뉴런이다. 소뇌 피질
 
 Purkinje 세포는 몇 가지 아형으로 존재하는가? 마우스 배아기 소뇌의 단일 세포 RNA 시퀀싱, 순환 면역형광(cyclic immunofluorescence, 여러 차례에 걸쳐 서로 다른 단백질을 염색하여 하나의 조직에서 수십 가지 단백질의 분포를 동시에 파악하는 기법), 광시트 형광 현미경을 결합한 결과, 11개의 Purkinje 세포 아형이 정의되었다(Khouri-Farah et al. 2025). 이 아형들은 [FOXP1](https://www.genecards.org/cgi-bin/carddisp.pl?gene=FOXP1), [FOXP2](https://www.genecards.org/cgi-bin/carddisp.pl?gene=FOXP2), [FOXP4](https://www.genecards.org/cgi-bin/carddisp.pl?gene=FOXP4)의 조합적 발현과 8개의 카드헤린 계열 유전자에 의해 정의된다. 이 "FOXP 코드"는 배아기에 이미 결정되며, 성체의 Aldoc 줄무늬 패턴과 소엽(lobule) 정체성을 예측할 수 있다. 마치 이름표가 붙은 채로 태어나서, 성인이 된 후에도 그 이름표대로 자리를 잡는 셈이다.
 
-11개 아형 중 특히 눈에 띄는 것은 PC1이다. PC1은 [FOXP1](https://www.genecards.org/cgi-bin/carddisp.pl?gene=FOXP1)을 강하게 발현하며, 소뇌의 가장 외측, 즉 반구(hemisphere)에 위치한다. 종간 비교에서 PC1은 닭에서는 드물고, 마우스에서는 중간 정도이며, 인간 태아 소뇌에서는 크게 확장되어 있었다(P = 1.07 × 10⁻⁷). 닭에서 마우스, 마우스에서 인간으로 진화가 진행될수록 PC1 아형의 비율이 증가하는 패턴은, 이 아형의 확장이 소뇌 반구의 증대와 함께 일어났음을 보여준다.
+11개 아형 중 특히 눈에 띄는 것은 PC1이다. PC1은 [FOXP1](https://www.genecards.org/cgi-bin/carddisp.pl?gene=FOXP1)을 강하게 발현하며, 소뇌의 가장 외측, 즉 반구(hemisphere)에 위치한다. 종간 비교에서 PC1은 닭에서는 드물고, 마우스에서는 중간 정도이며, 인간 태아 소뇌에서는 크게 확장되어 있었다(P = 1.07 × 10⁻⁷). 닭에서 마우스, 마우스에서 인간으로 진화가 진행될수록 PC1 아형의 비율이 증가하며, 이 아형의 확장은 소뇌 반구의 증대와 함께 일어났다.
 
 | 아형 | 핵심 마커 | 위치 | 종간 비교 |
 |------|----------|------|----------|
@@ -45,7 +45,7 @@ FOXP 유전자가 Purkinje 세포에 얼마나 중요한지는 녹아웃 실험�
 
 등-내측에서 배-외측(dorsomedial-ventrolateral)으로의 축을 따라서도 네 가지 전구세포 아형이 존재한다. [EBF2](https://www.genecards.org/cgi-bin/carddisp.pl?gene=EBF2)를 발현하는 세포는 충부(vermis, 소뇌의 가운데 부분)에 풍부하고, [PRR35](https://www.genecards.org/cgi-bin/carddisp.pl?gene=PRR35)를 발현하는 세포는 반구에, [HEY1](https://www.genecards.org/cgi-bin/carddisp.pl?gene=HEY1)을 발현하는 세포는 소절(nodule)에 특이적으로 분포한다. 이 두 축이 교차하면서 과립세포에 마치 좌표계처럼 다차원적인 공간 정체성 코드를 부여한다.
 
-이 분석에서 특히 흥미로운 발견은 [PARM1](https://www.genecards.org/cgi-bin/carddisp.pl?gene=PARM1)이라는 유전자의 종간 역전이었다. PARM1은 인간 소뇌에서 후엽에 풍부하지만, 마우스에서는 정반대로 전엽에 풍부하다. 소뇌에서 같은 유전자의 공간적 발현이 종 사이에서 완전히 뒤바뀐 사례가 보고된 것은 이것이 처음이었다. 더 넓은 분석에서도 전후축 유전자 코호트의 인간-마우스 상관관계는 거의 0에 가까웠다. 마우스의 소뇌 앞쪽에서 켜지는 유전자들이 인간의 소뇌에서는 어디에서 켜질지 예측이 되지 않는다는 뜻으로, 과립세포의 공간 정체성이 종 사이에서 크게 달라졌음을 보여주는 결과다.
+이 분석에서 특히 흥미로운 발견은 [PARM1](https://www.genecards.org/cgi-bin/carddisp.pl?gene=PARM1)이라는 유전자의 종간 역전이었다. PARM1은 인간 소뇌에서 후엽에 풍부하지만, 마우스에서는 정반대로 전엽에 풍부하다. 소뇌에서 같은 유전자의 공간적 발현이 종 사이에서 완전히 뒤바뀐 사례가 보고된 것은 이것이 처음이었다. 더 넓은 분석에서도 전후축 유전자 코호트의 인간-마우스 상관관계는 거의 0에 가까웠다. 마우스의 소뇌 앞쪽에서 켜지는 유전자들이 인간의 소뇌에서는 어디에서 켜질지 예측이 되지 않는다는 뜻이다. 과립세포의 공간 정체성은 종 사이에서 크게 달라졌다.
 
 과립세포 전구세포도 세분화된다. 외과립층(external granular layer)의 바깥쪽에는 [ATOH1](https://www.genecards.org/cgi-bin/carddisp.pl?gene=ATOH1)을 발현하는 일차 증식 전구세포가 있고, 그 아래에는 [NEUROD1](https://www.genecards.org/cgi-bin/carddisp.pl?gene=NEUROD1)을 발현하는 전이 증폭 전구세포가 위치한다. 내과립층에서는 [PRPH](https://www.genecards.org/cgi-bin/carddisp.pl?gene=PRPH)가 유사분열 후 과립세포의 특이적 마커이며, [CPLX3](https://www.genecards.org/cgi-bin/carddisp.pl?gene=CPLX3)는 전엽 내과립층에만 국한되어 영역 특이적 이동 조절에 관여할 가능성이 제기되었다. 과립세포가 태어나서 최종 위치에 도달하기까지의 이동 과정도 영역에 따라 다른 분자적 프로그램에 의해 안내되는 것이다.
 
