@@ -32,8 +32,8 @@
 
 ## Part 4. 유전자의 기능적 수렴
 
-* [Chapter 18. 유전자는 홀로 작동하지 않는다](part4/chapter18.md)
-* [Chapter 19. 유전적 이질성에서 기능적 수렴으로](part4/chapter19.md)
+* [Chapter 18. 뇌의 유전자 네트워크](part4/chapter18.md)
+* [Chapter 19. 유전적 이질성과 기능적 수렴](part4/chapter19.md)
 * [Chapter 20. 시공간적 수렴 — 언제, 어디서 유전자들이 모이는가](part4/chapter20.md)
 * [Chapter 21. 다면발현 — 하나의 유전자, 여러 표현형](part4/chapter21.md)
 
