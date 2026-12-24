@@ -1,0 +1,1459 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pooled CRISPRi CROP-seq로 gRNA와 transcriptome을 함께 읽는 과정</title>
+</head>
+<body>
+<noscript><img src="perturb-seq-readout.png" alt="인간 iPSC 유래 excitatory neuron 24개에서 CRISPRi CROP-seq로 gRNA와 transcriptome을 함께 읽고 gRNA별로 묶어 대조군 대비 log2 발현 변화와 기능적 수렴을 구한 모의 데이터 그림" style="width:100%"></noscript>
+<script src="player.js"></script>
+<script>
+/*
+ * 30장. Pooled CRISPRi CROP-seq에서 세포마다 gRNA와 transcriptome을 함께 읽고
+ * gRNA 표지로 세로줄을 다시 모아 perturbation별 발현 변화와 기능적 수렴을 찾는 과정.
+ *
+ * 24개 뉴런의 억제 효율, 여섯 유전자의 UMI 수, 측정 순서의 무작위 배열, gRNA별 정렬 위치,
+ * 대조군 대비 log2 발현 변화는 모두 mulberry32(13979) 고정 씨앗과 수식으로 계산한다.
+ * 모든 화면 요소는 재생 시각 time만으로 정해진다.
+ */
+(() => {
+  const { clamp, mix, phase, seeded } = motion
+  const TAU = Math.PI * 2
+
+  /* ---- 색상 팔레트 (animation/index.md + part7/chapter30/colors.tsv) ---- */
+  const BG = '#e9eeee'
+  const INK = [38, 56, 58]
+  const TEAL = [45, 106, 106]
+  const MARK = [255, 205, 72]
+  const MUTED = [96, 114, 116]
+
+  const DISH_FILL = '#F8EFF2'
+  const SOMA_FILL = '#FBE6E2'
+  const BARCODE = [230, 159, 0] // cell_barcode #E69F00
+  const DCAS9 = [240, 220, 160] // protein:dcas9 #F0DCA0
+  const KRAB = [74, 20, 66] // domain:krab #4A1442
+  const DNA = [159, 179, 200] // chromatin:dna #9FB3C8
+  const HISTONE_REP = [122, 122, 122] // chromatin:histone_repressed #7A7A7A
+  const RNA = [60, 84, 136] // gene:exon / modality:rna #3C5488
+  const DOWN_C = [60, 84, 136] // log2FC < 0 #3C5488
+  const UP_C = [214, 106, 84] // log2FC > 0 #D66A54
+  const SLATE_LO = [247, 249, 251] // #F7F9FB
+  const SLATE_HI = [61, 85, 89] // #3D5559
+  const GRNA_C_DARK = [0, 122, 89] // gRNA C text/accent contrast
+
+  const GROUPS = [
+    { key: 'ctrl', label: '대조', full: '대조 gRNA', color: [0, 0, 0] },
+    { key: 'A', label: 'gRNA A', full: 'gRNA A', color: [213, 94, 0] },
+    { key: 'B', label: 'gRNA B', full: 'gRNA B', color: [86, 180, 233] },
+    { key: 'C', label: 'gRNA C', full: 'gRNA C', color: [0, 158, 115] },
+  ]
+  const GROUP_BY_KEY = Object.fromEntries(GROUPS.map((g, i) => [g.key, { ...g, idx: i }]))
+  const GENES = ['유전자 A', '유전자 B', '유전자 C', '유전자 1', '유전자 2', '유전자 3']
+  const GENES_SHORT = ['A', 'B', 'C', '1', '2', '3']
+  const PERTURBS = [GROUPS[1], GROUPS[2], GROUPS[3]]
+
+  const rgba = ([r, g, b], a = 1) => `rgba(${Math.round(r)},${Math.round(g)},${Math.round(b)},${a})`
+  const mixRGB = (a, b, t) => [mix(a[0], b[0], t), mix(a[1], b[1], t), mix(a[2], b[2], t)]
+  const relLum = ([r, g, b]) => {
+    const f = (v) => {
+      const s = v / 255
+      return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4
+    }
+    return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b)
+  }
+
+  /* ---- 모의 데이터 생성: mulberry32(13979), 고정 난수 소비 순서 ---- */
+  const N = 24
+  const MU0 = [24.0, 24.0, 24.0, 24.0, 4.5, 4.5]
+  const data = (() => {
+    const rng = seeded(13979)
+    const poisson = (lam) => {
+      const L = Math.exp(-lam)
+      let k = 0
+      let p = 1
+      do {
+        k++
+        p *= rng()
+      } while (p > L)
+      return k - 1
+    }
+    const cells = []
+    for (let gi = 0; gi < GROUPS.length; gi++) {
+      const grp = GROUPS[gi].key
+      for (let m = 0; m < 6; m++) {
+        const s = 0.88 + 0.24 * rng()
+        let e = 0
+        if (grp !== 'ctrl') {
+          if (rng() < 0.14) e = 0.42 + 0.12 * rng()
+          else e = 0.90 + 0.08 * rng()
+        }
+        const mu = MU0.slice()
+        if (grp === 'A') {
+          mu[0] = 24 * (1 - e)
+          mu[3] = 24 * (1 - 0.80 * e)
+          mu[4] = 4.5 + 20.5 * e
+        } else if (grp === 'B') {
+          mu[1] = 24 * (1 - e)
+          mu[3] = 24 * (1 - 0.80 * e)
+          mu[4] = 4.5 + 20.5 * e
+        } else if (grp === 'C') {
+          mu[2] = 24 * (1 - e)
+          mu[5] = 4.5 + 20.5 * e
+        }
+        const umi = mu.map((v) => poisson(s * v))
+        cells.push({
+          id: cells.length,
+          grp,
+          gIdx: gi,
+          m,
+          s,
+          e,
+          umi,
+          late: cells.length,
+          early: 0,
+        })
+      }
+    }
+    // 역방향 Fisher-Yates 섞기 (i = 23 -> 1)
+    const measured = cells.map((_, i) => i)
+    for (let i = N - 1; i >= 1; i--) {
+      const j = Math.floor(rng() * (i + 1))
+      ;[measured[i], measured[j]] = [measured[j], measured[i]]
+    }
+    measured.forEach((id, earlyIdx) => {
+      cells[id].early = earlyIdx
+    })
+
+    // 대조군 대비 log2 발현 변화
+    const meanByGroup = (grp) => {
+      const sub = cells.filter((c) => c.grp === grp)
+      return GENES.map((_, g) => sub.reduce((acc, c) => acc + c.umi[g], 0) / sub.length)
+    }
+    const ctrlMean = meanByGroup('ctrl')
+    const log2FC = ['A', 'B', 'C'].map((grp) => {
+      const gm = meanByGroup(grp)
+      return GENES.map((_, g) => Math.log2((gm[g] + 0.5) / (ctrlMean[g] + 0.5)))
+    })
+    const firstId = measured[0] // 뉴런 1 (id=15, gRNA B)
+    const partialId = cells.find((c) => c.grp === 'B' && c.e < 0.6).id // gRNA B 여섯째 세포 (id=17)
+    return { cells, measured, log2FC, firstId, partialId }
+  })()
+
+  // 접시 안 24개 뉴런의 고정 좌표 (데이터 난수와 분리된 결정적 배치, 서로 겹치지 않음)
+  const DISH_POS = (() => {
+    const pos = new Array(N)
+    // 뉴런 1은 접시 오른쪽 상단 가장자리에 두어 확대 창과 자연스럽게 잇는다.
+    const firstAngle = -0.18
+    const firstRad = 0.78
+    pos[data.firstId] = { nx: Math.cos(firstAngle) * firstRad, ny: Math.sin(firstAngle) * firstRad, rot: 0.12 }
+
+    // 나머지 23개 뉴런을 3개 동심원(2 + 7 + 14 = 23)에 넉넉한 간격으로 배치
+    const slots = [
+      { nx: -0.14, ny: -0.05, rot: -0.18 },
+      { nx: 0.14, ny: 0.08, rot: 0.22 },
+    ]
+    for (let k = 0; k < 7; k++) {
+      const a = (k / 7) * TAU + 0.34
+      slots.push({ nx: Math.cos(a) * 0.44, ny: Math.sin(a) * 0.44, rot: ((k % 3) - 1) * 0.24 })
+    }
+    // 바깥 고리 15자리 가운데 뉴런 1 자리(firstAngle)를 비워 14자리 사용
+    for (let k = 0; k < 15; k++) {
+      const a = firstAngle + ((k + 1) / 15) * TAU
+      if (k === 14) continue
+      const rad = k % 2 === 0 ? 0.79 : 0.73
+      slots.push({ nx: Math.cos(a) * rad, ny: Math.sin(a) * rad, rot: ((k % 5) - 2) * 0.16 })
+    }
+    const pr = seeded(3030)
+    // 슬롯을 섞어 네 종류 gRNA가 접시 안에 고르게 퍼지게 한다.
+    for (let i = slots.length - 1; i >= 1; i--) {
+      const j = Math.floor(pr() * (i + 1))
+      ;[slots[i], slots[j]] = [slots[j], slots[i]]
+    }
+    let si = 0
+    for (let id = 0; id < N; id++) {
+      if (id === data.firstId) continue
+      pos[id] = slots[si++]
+    }
+    return pos
+  })()
+
+  /* ---- 시각 구간 (전체 34.0초) ---- */
+  const T = {
+    dishEnd: 4.5,
+    zoomCellEnd: 6.7,
+    zoomReadEnd: 8.5,
+    zoomEnd: 9.5,
+    restEnd: 15.5,
+    sortStart: 15.5,
+    sortMoveStart: 16.9,
+    sortMoveEnd: 20.7,
+    sortEnd: 21.5,
+    fcA: [21.5, 23.2],
+    fcB: [23.2, 24.9],
+    fcC: [24.9, 26.5],
+    fcEnd: 26.5,
+    targetOn: 26.6,
+    convOn: 27.6,
+    sepOn: 28.9,
+    holdStart: 30.0,
+    end: 34.0,
+  }
+
+  /** 각 세포가 단일 세포 발현 표에 도착하는 시각 범위 [start, end] */
+  function readWindow(earlyIdx) {
+    if (earlyIdx === 0) return [8.5, 9.4]
+    if (earlyIdx === 1) return [9.6, 10.55]
+    if (earlyIdx === 2) return [10.6, 11.55]
+    if (earlyIdx === 3) return [11.6, 12.55]
+    const s = mix(12.6, 14.85, (earlyIdx - 4) / (N - 5))
+    return [s, s + 0.42]
+  }
+
+  /* ---- 배치 계산 ---- */
+  let P
+  function setup({ narrow, font }) {
+    if (!narrow) {
+      const W = 722
+      const H = 548
+      const dishCard = { x: 12, y: 34, w: 286, h: 192 }
+      const zoomCard = { x: 310, y: 34, w: 400, h: 192 }
+      const exprCard = { x: 12, y: 238, w: 422, h: 300 }
+      const fcCard = { x: 446, y: 238, w: 264, h: 300 }
+
+      const rowH = 22
+      const cellH = 20
+      const targetY = 317
+      const gapBandH = 26
+      const downY = targetY + 3 * rowH + gapBandH // 409
+      const rowY = [
+        targetY,
+        targetY + rowH,
+        targetY + 2 * rowH,
+        downY,
+        downY + rowH,
+        downY + 2 * rowH,
+      ]
+
+      P = {
+        W, H, narrow, font,
+        dishCard, zoomCard, exprCard, fcCard,
+        dish: { cx: 138, cy: 126, r: 58 },
+        zoom: {
+          inBox: { x: 320, y: 64, w: 188, h: 152 },
+          nucBox: { x: 328, y: 85, w: 172, h: 74 },
+          arrowX0: 512, arrowX1: 552, arrowY: 142,
+          readBox: { x: 556, y: 64, w: 144, h: 152 },
+        },
+        expr: {
+          labelX: 94,
+          barX: 28,
+          colX0: 102,
+          colW: 12.5,
+          grpGap: 6,
+          stripY: 291,
+          stripH: 20,
+          hdrY: 264,
+          hdrH: 18,
+          rowY,
+          cellH,
+          axisY: 494,
+          legY: 523,
+        },
+        fc: {
+          labelX: 474,
+          colX0: 482,
+          colW: 66,
+          colGap: 6,
+          hdrY: 264,
+          hdrH: 18,
+          rowY,
+          cellH,
+          gapBandY: targetY + 3 * rowH,
+          gapBandH,
+          sepLabelY: rowY[5] + cellH + 14,
+          legY: 523,
+        },
+      }
+    } else {
+      const W = 350
+      const H = 954
+      const topCard = { x: 10, y: 34, w: 330, h: 318 }
+      const exprCard = { x: 10, y: 362, w: 330, h: 314 }
+      const fcCard = { x: 10, y: 686, w: 330, h: 258 }
+
+      const eRowH = 20
+      const eCellH = 18
+      const eTargetY = 460
+      const eGapBandH = 22
+      const eDownY = eTargetY + 3 * eRowH + eGapBandH // 542
+      const eRowY = [
+        eTargetY,
+        eTargetY + eRowH,
+        eTargetY + 2 * eRowH,
+        eDownY,
+        eDownY + eRowH,
+        eDownY + 2 * eRowH,
+      ]
+
+      const fRowH = 20
+      const fCellH = 18
+      const fTargetY = 734
+      const fGapBandH = 24
+      const fDownY = fTargetY + 3 * fRowH + fGapBandH // 818
+      const fRowY = [
+        fTargetY,
+        fTargetY + fRowH,
+        fTargetY + 2 * fRowH,
+        fDownY,
+        fDownY + fRowH,
+        fDownY + 2 * fRowH,
+      ]
+
+      P = {
+        W, H, narrow, font,
+        dishCard: topCard,
+        zoomCard: topCard,
+        exprCard,
+        fcCard,
+        dish: { cx: 152, cy: 105, r: 44 },
+        zoom: {
+          inBox: { x: 14, y: 199, w: 158, h: 143 },
+          nucBox: { x: 19, y: 217, w: 148, h: 66 },
+          arrowX0: 177, arrowX1: 213, arrowY: 270,
+          readBox: { x: 218, y: 199, w: 118, h: 143 },
+        },
+        expr: {
+          labelX: 73,
+          colX0: 83,
+          colW: 10,
+          grpGap: 4,
+          stripY: 414,
+          stripH: 18,
+          hdrY: 388,
+          hdrH: 17,
+          rowY: eRowY,
+          cellH: eCellH,
+          targetHdrY: 452,
+          downHdrY: 534,
+          axisY: 622,
+          legY: 656,
+        },
+        fc: {
+          labelX: 76,
+          colX0: 84,
+          colW: 76,
+          colGap: 8,
+          hdrY: 710,
+          hdrH: 18,
+          rowY: fRowY,
+          cellH: fCellH,
+          gapBandY: fTargetY + 3 * fRowH,
+          gapBandH: fGapBandH,
+          sepLabelY: fRowY[5] + fCellH + 13,
+          legY: 930,
+        },
+      }
+    }
+  }
+
+  /* ---- 기본 도형 및 문자 도구 ---- */
+  function rrect(pen, x, y, w, h, r) {
+    const rr = Math.min(r, w / 2, h / 2)
+    pen.beginPath()
+    pen.moveTo(x + rr, y)
+    pen.arcTo(x + w, y, x + w, y + h, rr)
+    pen.arcTo(x + w, y + h, x, y + h, rr)
+    pen.arcTo(x, y + h, x, y, rr)
+    pen.arcTo(x, y, x + w, y, rr)
+    pen.closePath()
+  }
+
+  function card(pen, { x, y, w, h }) {
+    pen.save()
+    pen.shadowColor = 'rgba(38,56,58,0.09)'
+    pen.shadowBlur = 7
+    pen.shadowOffsetY = 2
+    pen.fillStyle = '#FFFFFF'
+    rrect(pen, x, y, w, h, 8)
+    pen.fill()
+    pen.restore()
+    pen.strokeStyle = 'rgba(38,56,58,0.13)'
+    pen.lineWidth = 1
+    rrect(pen, x, y, w, h, 8)
+    pen.stroke()
+  }
+
+  function text(pen, x, y, str, alpha = 1, { size = 11.5, weight = 600, align = 'left', color = INK, baseline = 'alphabetic' } = {}) {
+    if (alpha <= 0.005) return
+    pen.save()
+    pen.font = `${weight} ${size}px ${P.font}`
+    pen.textAlign = align
+    pen.textBaseline = baseline
+    pen.fillStyle = rgba(color, alpha)
+    pen.fillText(str, x, y)
+    pen.restore()
+  }
+
+  /** 색점 + 이름표 배지 */
+  function badge(pen, cx, y, h, label, color, alpha = 1, { maxW = 0, bg = '#F7F9FA', border = 'rgba(38,56,58,0.18)', textSize = 11 } = {}) {
+    if (alpha <= 0.005) return
+    pen.save()
+    pen.globalAlpha *= alpha
+    pen.font = `600 ${textSize}px ${P.font}`
+    const tw = pen.measureText(label).width
+    const dotR = 3.5
+    const padX = 6
+    const w = maxW ? Math.min(maxW, Math.max(tw + dotR * 2 + padX * 2 + 4, 40)) : tw + dotR * 2 + padX * 2 + 4
+    const x = cx - w / 2
+    pen.fillStyle = bg
+    pen.strokeStyle = border
+    pen.lineWidth = 1
+    rrect(pen, x, y, w, h, 4)
+    pen.fill()
+    pen.stroke()
+    const contentW = dotR * 2 + 4 + tw
+    const startX = cx - contentW / 2
+    pen.fillStyle = rgba(color)
+    pen.beginPath()
+    pen.arc(startX + dotR, y + h / 2, dotR, 0, TAU)
+    pen.fill()
+    pen.fillStyle = rgba(INK)
+    pen.textAlign = 'left'
+    pen.textBaseline = 'middle'
+    pen.fillText(label, startX + dotR * 2 + 4, y + h / 2 + 0.5)
+    pen.restore()
+  }
+
+  /** 뉴런 1 추적 테두리 색: 활성 구간(0~26.5초)은 노란 형광(#FFCD48), 26.5초 이후와 완성 정지 화면은 청록(#2D6A6A) */
+  function trackColor(time) {
+    const settle = phase(time, 25.8, T.fcEnd)
+    return mixRGB(MARK, TEAL, settle)
+  }
+
+  /* ---- 1. 배양 접시 카드 ---- */
+  function drawSmallNeuron(pen, x, y, scale, rot, gColor, dotAlpha, kdAlpha, isFirst, time) {
+    pen.save()
+    pen.translate(x, y)
+    pen.rotate(rot)
+    pen.scale(scale, scale)
+
+    // 짧은 돌기 (excitatory neuron 형태, 겹치지 않게 간결하게)
+    pen.strokeStyle = rgba(INK, 0.5)
+    pen.lineWidth = 1.15
+    pen.lineCap = 'round'
+    pen.beginPath()
+    pen.moveTo(0, -6)
+    pen.lineTo(0, -9.8)
+    pen.moveTo(-4.2, 4.2)
+    pen.lineTo(-7.2, 6.5)
+    pen.moveTo(4.2, 4.2)
+    pen.lineTo(7.2, 6.5)
+    pen.stroke()
+
+    // 삼각형 세포체 (비대조 뉴런은 억제 진행 중 미세하게 연한 바탕 변화)
+    pen.fillStyle = kdAlpha > 0.01 ? rgba(mixRGB([251, 230, 226], [244, 248, 249], kdAlpha * 0.45)) : SOMA_FILL
+    pen.strokeStyle = rgba(INK, 0.85)
+    pen.lineWidth = 1.15
+    pen.beginPath()
+    pen.moveTo(0, -6)
+    pen.lineTo(5.8, 4.8)
+    pen.quadraticCurveTo(0, 6.8, -5.8, 4.8)
+    pen.closePath()
+    pen.fill()
+    pen.stroke()
+
+    // 받은 gRNA 색점
+    if (dotAlpha > 0.01) {
+      pen.fillStyle = rgba(gColor, dotAlpha)
+      pen.beginPath()
+      pen.arc(0, 1.1, 2.75, 0, TAU)
+      pen.fill()
+    }
+    pen.restore()
+
+    // 뉴런 1 추적 테두리
+    if (isFirst) {
+      const ringOn = phase(time, 3.2, 4.0)
+      if (ringOn > 0.01) {
+        const tc = trackColor(time)
+        pen.save()
+        pen.strokeStyle = rgba(tc, ringOn)
+        pen.lineWidth = 2.4
+        pen.beginPath()
+        pen.arc(x, y, 11.2 * scale, 0, TAU)
+        pen.stroke()
+        pen.restore()
+      }
+    }
+  }
+
+  function paintDish(pen, time) {
+    const { dishCard, dish, narrow } = P
+    const headY = dishCard.y + 19
+    text(pen, dishCard.x + 10, headY, '배양 접시 (단일 gRNA 24개)', 1, { size: 11.5, weight: 700 })
+
+    // 시점 배지: Day 0 -> Day 10 (초반 감염 시 Day 0, 배양 중 Day 0 -> Day N)
+    const dayProg = phase(time, 1.4, 4.0)
+    const dayNum = Math.round(dayProg * 10)
+    const dayText = dayNum === 0 ? 'Day 0' : time < 4.2 ? `Day 0 → Day ${dayNum}` : 'Day 0 → Day 10'
+    const dayX = dishCard.x + dishCard.w - 10
+    text(pen, dayX, headY, dayText, 1, { size: 11, weight: 700, align: 'right', color: dayProg > 0 && time < 4.5 ? TEAL : INK })
+
+    // 둥근 배양 접시 (그림 30-1a 스타일)
+    pen.save()
+    // 바깥 접시 테두리
+    pen.fillStyle = '#FFFFFF'
+    pen.strokeStyle = rgba(INK, 0.78)
+    pen.lineWidth = 1.6
+    pen.beginPath()
+    pen.arc(dish.cx, dish.cy, dish.r + 4.5, 0, TAU)
+    pen.fill()
+    pen.stroke()
+    // 안쪽 배지
+    pen.fillStyle = DISH_FILL
+    pen.strokeStyle = rgba(INK, 0.5)
+    pen.lineWidth = 1.1
+    pen.beginPath()
+    pen.arc(dish.cx, dish.cy, dish.r, 0, TAU)
+    pen.fill()
+    pen.stroke()
+    pen.restore()
+
+    // 0.0~1.8초: 네 종류 lentivirus 입자가 접시 밖에서 들어와 각 뉴런에 gRNA를 전달
+    const infect = phase(time, 0.15, 1.75)
+    const dotOn = phase(time, 1.25, 2.0)
+    const nScale = narrow ? 0.66 : 0.80
+
+    // 뉴런 24개 좌표 계산 및 그리기
+    const cellCoords = new Array(N)
+    for (let id = 0; id < N; id++) {
+      const p = DISH_POS[id]
+      const cx = dish.cx + p.nx * (dish.r - 9)
+      const cy = dish.cy + p.ny * (dish.r - 9)
+      cellCoords[id] = [cx, cy]
+    }
+
+    // 날아드는 lentivirus 입자 (초반 0.0~1.7초)
+    if (time < 2.1) {
+      const vFade = phase(time, 0.0, 0.3) * (1 - phase(time, 1.35, 1.95))
+      if (vFade > 0.01) {
+        for (let id = 0; id < N; id++) {
+          const [tx, ty] = cellCoords[id]
+          const ang = Math.atan2(ty - dish.cy, tx - dish.cx)
+          const sx = dish.cx + Math.cos(ang) * (dish.r + 22)
+          const sy = dish.cy + Math.sin(ang) * (dish.r + 18)
+          const u = clamp((infect - (id % 6) * 0.04) / 0.76)
+          const vx = mix(sx, tx, u)
+          const vy = mix(sy, ty, u)
+          const col = GROUPS[data.cells[id].gIdx].color
+          pen.save()
+          pen.globalAlpha = vFade * (1 - u * 0.65)
+          pen.fillStyle = '#FFFFFF'
+          pen.strokeStyle = rgba(col)
+          pen.lineWidth = 1.3
+          pen.beginPath()
+          pen.arc(vx, vy, 3.6, 0, TAU)
+          pen.fill()
+          pen.stroke()
+          pen.fillStyle = rgba(col)
+          pen.beginPath()
+          pen.arc(vx, vy, 1.5, 0, TAU)
+          pen.fill()
+          pen.restore()
+        }
+      }
+    }
+
+    // 뉴런 그리기 (뉴런 1은 맨 마지막에 그려 링이 위에 오게 함)
+    const drawOrder = []
+    for (let id = 0; id < N; id++) if (id !== data.firstId) drawOrder.push(id)
+    drawOrder.push(data.firstId)
+
+    for (const id of drawOrder) {
+      const c = data.cells[id]
+      const [cx, cy] = cellCoords[id]
+      const col = GROUPS[c.gIdx].color
+      const kd = c.grp === 'ctrl' ? 0 : phase(time, 1.9 + (c.m % 4) * 0.15, 3.8)
+      drawSmallNeuron(pen, cx, cy, nScale, DISH_POS[id].rot, col, dotOn, kd, id === data.firstId, time)
+
+      // 9.5~15.5초: 현재 측정 중인 뉴런에 짧은 노란 형광 링
+      if (c.early > 0 && time >= 9.4 && time <= 15.6) {
+        const [rs, re] = readWindow(c.early)
+        const active = phase(time, rs - 0.15, rs + 0.08) * (1 - phase(time, re - 0.08, re + 0.12))
+        if (active > 0.01) {
+          pen.save()
+          pen.strokeStyle = rgba(MARK, active)
+          pen.lineWidth = 2.4
+          pen.beginPath()
+          pen.arc(cx, cy, 11.5 * nScale, 0, TAU)
+          pen.stroke()
+          pen.restore()
+        }
+      }
+    }
+
+    // 뉴런 1 지시선과 이름표
+    const callOn = phase(time, 3.3, 4.1)
+    if (callOn > 0.01) {
+      const [fx, fy] = cellCoords[data.firstId]
+      const tc = trackColor(time)
+      const lx = dish.cx + dish.r + (narrow ? 18 : 22)
+      const ly = fy - (narrow ? 2 : 4)
+      pen.save()
+      pen.strokeStyle = rgba(tc, callOn)
+      pen.lineWidth = 1.6
+      pen.beginPath()
+      pen.moveTo(fx + 11 * nScale, fy)
+      pen.lineTo(lx - 4, ly)
+      pen.stroke()
+      pen.restore()
+      text(pen, lx, ly + 4, '뉴런 1', callOn, { size: 11.5, weight: 700, color: mixRGB(INK, TEAL, phase(time, 25.8, T.fcEnd)) })
+    }
+
+    // 접시 카드 아래쪽 네 gRNA 범례 배지 (색 + 문자 병기)
+    const legY = narrow ? 156 : dishCard.y + dishCard.h - 27
+    const legH = 18
+    const widths = [44, 62, 62, 62]
+    const gap = 6
+    const totalW = widths.reduce((a, b) => a + b, 0) + gap * 3
+    let lx = dishCard.x + (dishCard.w - totalW) / 2
+    GROUPS.forEach((g, i) => {
+      badge(pen, lx + widths[i] / 2, legY, legH, g.label, g.color, 1, { maxW: widths[i], textSize: 11 })
+      lx += widths[i] + gap
+    })
+
+    return cellCoords
+  }
+
+  /* ---- 2. 뉴런 1 (gRNA B) 확대 창 ---- */
+  function drawNucleosome(pen, x, y, w, h) {
+    const ry = w * 0.24
+    pen.save()
+    pen.fillStyle = rgba(HISTONE_REP)
+    pen.strokeStyle = rgba(INK, 0.85)
+    pen.lineWidth = 0.85
+    pen.beginPath()
+    pen.ellipse(x, y, w / 2, ry, 0, 0, Math.PI)
+    pen.lineTo(x - w / 2, y - h)
+    pen.ellipse(x, y - h, w / 2, ry, 0, Math.PI, TAU)
+    pen.closePath()
+    pen.fill()
+    pen.stroke()
+    pen.beginPath()
+    pen.ellipse(x, y - h, w / 2, ry, 0, 0, Math.PI)
+    pen.stroke()
+    // DNA 감김
+    pen.strokeStyle = rgba(DNA)
+    pen.lineWidth = 1.4
+    pen.beginPath()
+    pen.ellipse(x, y - h * 0.48, w * 0.56, ry, 0, 0, Math.PI)
+    pen.stroke()
+    pen.restore()
+  }
+
+  function drawWavyRNA(pen, x0, y0, len, amp, color, cap = true) {
+    pen.save()
+    pen.strokeStyle = rgba(color)
+    pen.lineWidth = 2.0
+    pen.lineCap = 'round'
+    pen.beginPath()
+    const steps = 16
+    for (let i = 0; i <= steps; i++) {
+      const px = x0 + (len * i) / steps
+      const py = y0 + Math.sin(i * 1.15) * amp
+      if (i === 0) pen.moveTo(px, py)
+      else pen.lineTo(px, py)
+    }
+    pen.stroke()
+    if (cap) {
+      pen.fillStyle = '#DCE6F5'
+      pen.strokeStyle = rgba(INK, 0.85)
+      pen.lineWidth = 0.85
+      pen.beginPath()
+      pen.arc(x0 - 2.5, y0, 2.6, 0, TAU)
+      pen.fill()
+      pen.stroke()
+    }
+    pen.restore()
+  }
+
+  function paintZoom(pen, time) {
+    const { zoomCard, zoom, narrow } = P
+    const { inBox, nucBox, readBox, arrowX0, arrowX1, arrowY } = zoom
+
+    if (narrow) {
+      // 좁은 배치에서는 같은 카드 안에 수평 구분선으로 접시와 확대 창을 나눈다.
+      pen.strokeStyle = 'rgba(38,56,58,0.14)'
+      pen.lineWidth = 1
+      pen.beginPath()
+      pen.moveTo(zoomCard.x + 10, 179)
+      pen.lineTo(zoomCard.x + zoomCard.w - 10, 179)
+      pen.stroke()
+    }
+
+    const titleY = narrow ? 193 : zoomCard.y + 19
+    const titleX = narrow ? zoomCard.x + 12 : zoomCard.x + 12
+    const tc = trackColor(time)
+    // 뉴런 1 기호: gRNA B 하늘색 점 + 추적 테두리 링
+    pen.save()
+    pen.fillStyle = rgba(GROUP_BY_KEY.B.color)
+    pen.beginPath()
+    pen.arc(titleX + 5, titleY - 4, 3.2, 0, TAU)
+    pen.fill()
+    if (time >= 3.2) {
+      pen.strokeStyle = rgba(tc)
+      pen.lineWidth = 1.8
+      pen.beginPath()
+      pen.arc(titleX + 5, titleY - 4, 5.4, 0, TAU)
+      pen.stroke()
+    }
+    pen.restore()
+    text(pen, titleX + 15, titleY, '뉴런 1 (gRNA B) 확대', 1, { size: 11.5, weight: 700 })
+
+    // 구역 등장 시각 (초반 0~4.5초에도 연한 빈 틀을 유지해 화면 흔들림을 막는다)
+    const inOn = phase(time, 4.5, 5.2)
+    const nucOn = phase(time, 4.9, 5.8)
+    const cytoOn = phase(time, 5.6, 6.5)
+    const lyseOn = phase(time, 6.6, 7.2)
+    const readOn = phase(time, 7.0, 8.1)
+
+    // 활성 구간 노란 형광 테두리 (4.5~6.7초 세포 안, 6.9~8.6초 scRNA-seq 읽기)
+    const inGlow = phase(time, 4.5, 4.9) * (1 - phase(time, 6.4, 6.8))
+    const readGlow = phase(time, 6.9, 7.3) * (1 - phase(time, 8.3, 8.7))
+
+    /* -- 왼쪽 구역: 세포 안 (Day 0→10) -- */
+    pen.save()
+    pen.fillStyle = inOn > 0 ? SOMA_FILL : '#F7F9FA'
+    pen.globalAlpha = mix(0.45, 1, inOn)
+    rrect(pen, inBox.x, inBox.y, inBox.w, inBox.h, 6)
+    pen.fill()
+    pen.strokeStyle = inGlow > 0.05 ? rgba(mixRGB(INK, MARK, inGlow), 0.95) : rgba(INK, mix(0.22, 0.55, inOn))
+    pen.lineWidth = inGlow > 0.05 ? 2.4 : 1.1
+    pen.stroke()
+    pen.restore()
+
+    text(pen, inBox.x + 7, inBox.y + 14, '세포 안 (Day 0→10)', mix(0.45, 1, inOn), { size: 11, weight: 700 })
+
+    // 핵 영역
+    if (inOn > 0.01) {
+      pen.save()
+      pen.globalAlpha = inOn
+      pen.fillStyle = '#FFFFFF'
+      pen.strokeStyle = rgba(INK, 0.45)
+      pen.lineWidth = 1
+      rrect(pen, nucBox.x, nucBox.y, nucBox.w, nucBox.h, 10)
+      pen.fill()
+      pen.stroke()
+
+      if (nucOn > 0.01) {
+        pen.globalAlpha = nucOn
+        const dnaY = nucBox.y + (narrow ? 38 : 43)
+        const xL = nucBox.x + 7
+        const xR = nucBox.x + nucBox.w - 7
+
+        // DNA 가닥
+        pen.fillStyle = rgba(DNA)
+        pen.strokeStyle = rgba(INK, 0.75)
+        pen.lineWidth = 0.75
+        pen.fillRect(xL, dnaY - 2, xR - xL, 4)
+        pen.strokeRect(xL, dnaY - 2, xR - xL, 4)
+
+        // 표적 유전자 B exon
+        const exW = narrow ? 24 : 30
+        const exX = xR - exW - 2
+        pen.fillStyle = rgba(RNA)
+        pen.fillRect(exX, dnaY - 5, exW, 10)
+        pen.strokeRect(exX, dnaY - 5, exW, 10)
+
+        // 억제된 nucleosome 2개
+        const n1x = exX - (narrow ? 12 : 14)
+        const n2x = exX - (narrow ? 25 : 29)
+        drawNucleosome(pen, n1x, dnaY + 3, narrow ? 9 : 10, narrow ? 9 : 10)
+        drawNucleosome(pen, n2x, dnaY + 3, narrow ? 9 : 10, narrow ? 9 : 10)
+
+        // 억제된 TSS 점선 화살표
+        const tssX = nucBox.x + (narrow ? 16 : 18)
+        pen.save()
+        pen.strokeStyle = rgba(MUTED, 0.85)
+        pen.lineWidth = 1.1
+        pen.setLineDash([2.5, 2])
+        pen.beginPath()
+        pen.moveTo(tssX, dnaY - 3)
+        pen.lineTo(tssX, dnaY - 14)
+        pen.lineTo(tssX + 10, dnaY - 14)
+        pen.stroke()
+        pen.setLineDash([])
+        // 작은 X 표시 (전사 억제)
+        pen.strokeStyle = rgba(INK, 0.75)
+        pen.beginPath()
+        pen.moveTo(tssX + 11, dnaY - 17)
+        pen.lineTo(tssX + 16, dnaY - 11)
+        pen.moveTo(tssX + 16, dnaY - 17)
+        pen.lineTo(tssX + 11, dnaY - 11)
+        pen.stroke()
+        pen.restore()
+
+        // dCas9 몸체 (그림 30-2b 스타일, DNA TSS 근처 결합)
+        const casX = nucBox.x + (narrow ? 47 : 54)
+        const casY = dnaY - 2
+        pen.fillStyle = rgba(DCAS9)
+        pen.strokeStyle = rgba(INK, 0.85)
+        pen.lineWidth = 1.05
+        pen.beginPath()
+        pen.ellipse(casX, casY, narrow ? 15 : 17, narrow ? 9.5 : 10.5, 0, 0, TAU)
+        pen.fill()
+        pen.stroke()
+
+        // gRNA B hairpin (dCas9 왼쪽 위, KRAB 연결선과 떨어지게 배치)
+        const gbCol = GROUP_BY_KEY.B.color
+        pen.strokeStyle = rgba(gbCol)
+        pen.lineWidth = 2.0
+        pen.lineCap = 'round'
+        pen.beginPath()
+        pen.moveTo(casX - 9, casY + 1)
+        pen.lineTo(casX + 2, casY + 1)
+        pen.lineTo(casX - 3, casY - 13)
+        pen.arc(casX - 6, casY - 13, 3, 0, Math.PI, true)
+        pen.lineTo(casX - 9, casY - 2)
+        pen.stroke()
+
+        // KRAB 도메인 (dCas9 오른쪽 몸체에서 직접 연결, gRNA 줄기와 닿지 않음)
+        const krabX = casX + (narrow ? 28 : 32)
+        const krabY = casY - (narrow ? 12 : 14)
+        pen.strokeStyle = rgba(INK, 0.85)
+        pen.lineWidth = 1.25
+        pen.beginPath()
+        pen.moveTo(casX + (narrow ? 13 : 15), casY - 4)
+        pen.lineTo(krabX - 9, krabY + 2)
+        pen.stroke()
+
+        pen.fillStyle = rgba(KRAB)
+        pen.strokeStyle = rgba(INK, 0.85)
+        pen.lineWidth = 0.9
+        pen.beginPath()
+        pen.ellipse(krabX, krabY, narrow ? 10 : 12, narrow ? 5.8 : 6.5, 0, 0, TAU)
+        pen.fill()
+        pen.stroke()
+
+        // 핵 내부 이름표 (11px 이상, 겹침 없음)
+        text(pen, nucBox.x + 6, nucBox.y + 13, 'dCas9-KRAB', nucOn, { size: 11, weight: 700 })
+        text(pen, nucBox.x + nucBox.w - 6, nucBox.y + (narrow ? 60 : 66), '유전자 B 억제', nucOn, { size: 11, weight: 600, align: 'right', color: RNA })
+      }
+
+      // 세포질 구역: 세포 mRNA와 CROP-seq poly(A) gRNA B transcript
+      if (cytoOn > 0.01) {
+        pen.globalAlpha = cytoOn
+        const mY = nucBox.y + nucBox.h + (narrow ? 16 : 18)
+        drawWavyRNA(pen, inBox.x + (narrow ? 8 : 11), mY, narrow ? 13 : 26, 2.2, RNA, true)
+        const mLabel = narrow ? '세포 mRNA (B↓,1↓,2↑)' : '세포 mRNA (B↓, 1↓, 2↑)'
+        text(pen, inBox.x + (narrow ? 25 : 44), mY + 4, mLabel, cytoOn, { size: 11, weight: 600, color: INK })
+
+        const pY = nucBox.y + nucBox.h + (narrow ? 42 : 44)
+        // CROP-seq poly(A) gRNA B transcript: 5' cap + Pol II mRNA 몸체 + gRNA B 구간 + poly(A) 꼬리
+        const px0 = inBox.x + (narrow ? 9 : 11)
+        const barH = 7
+        // 5' cap
+        pen.fillStyle = '#DCE6F5'
+        pen.strokeStyle = rgba(INK, 0.8)
+        pen.lineWidth = 0.85
+        pen.beginPath()
+        pen.arc(px0, pY, 2.8, 0, TAU)
+        pen.fill()
+        pen.stroke()
+        // 몸체 + gRNA B 구간
+        const stemW = narrow ? 16 : 24
+        const gW = narrow ? 22 : 30
+        pen.fillStyle = rgba(RNA)
+        pen.fillRect(px0 + 3, pY - barH / 2, stemW, barH)
+        pen.fillStyle = rgba(GROUP_BY_KEY.B.color)
+        pen.fillRect(px0 + 3 + stemW, pY - barH / 2, gW, barH)
+        pen.strokeStyle = rgba(INK, 0.8)
+        pen.lineWidth = 0.8
+        pen.strokeRect(px0 + 3, pY - barH / 2, stemW + gW, barH)
+        // poly(A) 꼬리 점 4개
+        const dotStart = px0 + 3 + stemW + gW + 4
+        pen.fillStyle = rgba(RNA)
+        for (let k = 0; k < 4; k++) {
+          pen.beginPath()
+          pen.arc(dotStart + k * 4.2, pY, 1.4, 0, TAU)
+          pen.fill()
+        }
+        const labelX = dotStart + 18
+        if (narrow) {
+          text(pen, labelX, pY - 2, 'poly(A)', cytoOn, { size: 11, weight: 600, color: INK })
+          text(pen, labelX, pY + 11, 'gRNA B', cytoOn, { size: 11, weight: 700, color: INK })
+        } else {
+          text(pen, labelX + 2, pY + 4, 'poly(A) gRNA B', cytoOn, { size: 11, weight: 600, color: INK })
+        }
+      }
+      pen.restore()
+    }
+
+    /* -- 가운데 화살표: Day 10 / 용해 -- */
+    const arrAlpha = mix(0.28, 1, lyseOn)
+    const midX = (arrowX0 + arrowX1) / 2
+    text(pen, midX, arrowY - 22, 'Day 10', arrAlpha, { size: 11, weight: 700, align: 'center' })
+    text(pen, midX, arrowY - 8, '용해', arrAlpha, { size: 11, weight: 600, align: 'center', color: MUTED })
+    pen.save()
+    pen.strokeStyle = pen.fillStyle = rgba(INK, arrAlpha)
+    pen.lineWidth = 1.6
+    pen.beginPath()
+    pen.moveTo(arrowX0, arrowY + 4)
+    pen.lineTo(arrowX1 - 6, arrowY + 4)
+    pen.stroke()
+    pen.beginPath()
+    pen.moveTo(arrowX1, arrowY + 4)
+    pen.lineTo(arrowX1 - 7, arrowY)
+    pen.lineTo(arrowX1 - 7, arrowY + 8)
+    pen.closePath()
+    pen.fill()
+    pen.restore()
+
+    /* -- 오른쪽 구역: scRNA-seq 읽기 -- */
+    pen.save()
+    pen.fillStyle = '#F7F9FB'
+    pen.globalAlpha = mix(0.45, 1, readOn)
+    rrect(pen, readBox.x, readBox.y, readBox.w, readBox.h, 6)
+    pen.fill()
+    pen.strokeStyle = readGlow > 0.05 ? rgba(mixRGB(INK, MARK, readGlow), 0.95) : rgba(INK, mix(0.22, 0.55, readOn))
+    pen.lineWidth = readGlow > 0.05 ? 2.4 : 1.1
+    if (readGlow <= 0.05) pen.setLineDash([4, 3])
+    pen.stroke()
+    pen.setLineDash([])
+    pen.restore()
+
+    text(pen, readBox.x + 7, readBox.y + 14, 'scRNA-seq 읽기', mix(0.45, 1, readOn), { size: 11, weight: 700 })
+
+    if (readOn > 0.01) {
+      pen.save()
+      pen.globalAlpha = readOn
+      const bx = readBox.x + (narrow ? 7 : 10)
+      const bcW = narrow ? 20 : 25
+      const molW = readBox.w - (narrow ? 14 : 20) - bcW
+      const bH = narrow ? 21 : 23
+      const y1 = readBox.y + (narrow ? 30 : 33)
+      const y2 = y1 + bH + (narrow ? 10 : 12)
+      const bcX = bx + molW
+
+      // 1) 세포 mRNA + 3' 끝 cell barcode (#E69F00, 왼쪽 세포 안의 5'->3' 방향과 일치)
+      pen.fillStyle = rgba(RNA)
+      pen.strokeStyle = rgba(INK, 0.9)
+      pen.lineWidth = 1
+      pen.fillRect(bx, y1, molW, bH)
+      pen.strokeRect(bx, y1, molW, bH)
+      pen.fillStyle = rgba(BARCODE)
+      pen.fillRect(bcX, y1, bcW, bH)
+      pen.strokeRect(bcX, y1, bcW, bH)
+      text(pen, bx + molW / 2, y1 + bH / 2 + 0.5, '세포 mRNA', readOn, { size: 11, weight: 600, align: 'center', baseline: 'middle', color: [255, 255, 255] })
+
+      // 2) CROP-seq poly(A) gRNA B transcript (Pol II 몸체 + gRNA B 구간) + 같은 3' cell barcode
+      const stemW = narrow ? 14 : 20
+      const gBarW = molW - stemW
+      pen.fillStyle = rgba(RNA)
+      pen.fillRect(bx, y2, stemW, bH)
+      pen.strokeRect(bx, y2, stemW, bH)
+      pen.fillStyle = rgba(GROUP_BY_KEY.B.color)
+      pen.fillRect(bx + stemW, y2, gBarW, bH)
+      pen.strokeRect(bx + stemW, y2, gBarW, bH)
+      pen.fillStyle = rgba(BARCODE)
+      pen.fillRect(bcX, y2, bcW, bH)
+      pen.strokeRect(bcX, y2, bcW, bH)
+      text(pen, bx + stemW + gBarW / 2, y2 + bH / 2 + 0.5, 'gRNA B', readOn, { size: 11, weight: 700, align: 'center', baseline: 'middle', color: INK })
+
+      // 두 cell barcode 꼬리를 함께 묶는 연결선과 이름표
+      const bcMidX = bcX + bcW / 2
+      const brY = y2 + bH + 9
+      pen.strokeStyle = rgba(INK, 0.82)
+      pen.lineWidth = 1.25
+      // 두 주황 꼬리 사이를 잇는 연결 표시
+      pen.beginPath()
+      pen.moveTo(bcMidX, y1 + bH)
+      pen.lineTo(bcMidX, y2)
+      pen.stroke()
+      // 아래 이름표로 내려가는 지시선
+      pen.beginPath()
+      pen.moveTo(bcMidX, y2 + bH)
+      pen.lineTo(bcMidX, brY)
+      pen.lineTo(readBox.x + readBox.w / 2, brY)
+      pen.lineTo(readBox.x + readBox.w / 2, brY + 5)
+      pen.stroke()
+
+      if (narrow) {
+        text(pen, readBox.x + readBox.w / 2, brY + 19, '같은 cell', readOn, { size: 11, weight: 700, align: 'center', color: INK })
+        text(pen, readBox.x + readBox.w / 2, brY + 32, 'barcode', readOn, { size: 11, weight: 700, align: 'center', color: INK })
+      } else {
+        text(pen, readBox.x + readBox.w / 2, brY + 20, '같은 cell barcode', readOn, { size: 11, weight: 700, align: 'center', color: INK })
+        text(pen, readBox.x + readBox.w / 2, brY + 36, 'mRNA와 gRNA 짝지음', readOn, { size: 11, weight: 400, align: 'center', color: MUTED })
+      }
+      pen.restore()
+    }
+  }
+
+  /* ---- 3. 단일 세포 발현 표 ---- */
+  function exprColX(cell, time) {
+    const { colX0, colW, grpGap } = P.expr
+    // 섞인 상태에서는 24개 세로줄이 무리 여백 없이 가운데 정렬
+    const mixedLeft = colX0 + (3 * grpGap) / 2
+    const xEarly = mixedLeft + cell.early * colW
+    const xLate = colX0 + cell.late * colW + cell.gIdx * grpGap
+    const delay = 0.42 * (cell.late / N)
+    const u = phase(time, T.sortMoveStart + delay, T.sortMoveEnd - 0.42 + delay)
+    return mix(xEarly, xLate, u)
+  }
+
+  function paintExprTable(pen, time) {
+    const { exprCard, expr, narrow } = P
+    const { colX0, colW, grpGap, stripY, stripH, hdrY, hdrH, rowY, cellH, axisY, legY } = expr
+    const tableW = N * colW + 3 * grpGap
+
+    const headY = exprCard.y + 18
+    text(pen, exprCard.x + 10, headY, '단일 세포 발현 표', 1, { size: 11.5, weight: 700 })
+    text(pen, exprCard.x + exprCard.w - 10, headY, '세로줄 하나가 뉴런 하나', 1, { size: 11, weight: 400, align: 'right', color: MUTED })
+
+    // 무리 머리글 배지 (정렬 후반에 나타남)
+    const grpHdrOn = phase(time, 19.0, 21.1)
+    if (grpHdrOn > 0.01) {
+      GROUPS.forEach((g, gi) => {
+        const gx = colX0 + gi * (6 * colW + grpGap)
+        const gw = 6 * colW
+        badge(pen, gx + gw / 2, hdrY, hdrH, g.label, g.color, grpHdrOn, { maxW: gw, textSize: 11 })
+      })
+    }
+
+    // 왼쪽 행 이름 (함께 읽은 / gRNA + 여섯 유전자)
+    text(pen, expr.labelX, stripY + 9, '함께 읽은', 1, { size: 11, weight: 600, align: 'right', color: INK })
+    text(pen, expr.labelX, stripY + 20, 'gRNA', 1, { size: 11, weight: 700, align: 'right', color: INK })
+
+    if (!narrow) {
+      // 넓은 배치: 왼쪽 세로 구역 띠 (표적 / 하류)
+      const drawGroupBar = (y0, y1, ch1, ch2) => {
+        const bx = expr.barX
+        pen.strokeStyle = rgba(INK, 0.35)
+        pen.lineWidth = 1.2
+        pen.beginPath()
+        pen.moveTo(bx + 7, y0 + 2)
+        pen.lineTo(bx + 3, y0 + 2)
+        pen.lineTo(bx + 3, y1 - 2)
+        pen.lineTo(bx + 7, y1 - 2)
+        pen.stroke()
+        const mid = (y0 + y1) / 2
+        text(pen, bx - 5, mid - 7, ch1, 1, { size: 11, weight: 700, align: 'center', baseline: 'middle', color: MUTED })
+        text(pen, bx - 5, mid + 7, ch2, 1, { size: 11, weight: 700, align: 'center', baseline: 'middle', color: MUTED })
+      }
+      drawGroupBar(rowY[0], rowY[2] + cellH, '표', '적')
+      drawGroupBar(rowY[3], rowY[5] + cellH, '하', '류')
+    } else {
+      text(pen, exprCard.x + 10, expr.targetHdrY, '표적 유전자', 1, { size: 11, weight: 700, color: MUTED })
+      text(pen, exprCard.x + 10, expr.downHdrY, '하류 유전자', 1, { size: 11, weight: 700, color: MUTED })
+    }
+
+    GENES.forEach((name, g) => {
+      text(pen, expr.labelX, rowY[g] + cellH / 2 + 0.5, name, 1, { size: 11, weight: 600, align: 'right', baseline: 'middle', color: INK })
+    })
+
+    // 빈 표 틀 배경
+    const mixedLeft = colX0 + (3 * grpGap) / 2
+    const spread = phase(time, T.sortMoveStart, T.sortMoveEnd)
+    const boxLeft = mix(mixedLeft, colX0, spread)
+    const boxW = mix(N * colW, tableW, spread)
+    pen.fillStyle = '#F4F7F8'
+    pen.fillRect(boxLeft, stripY, boxW, stripH)
+    for (let g = 0; g < 6; g++) {
+      pen.fillRect(boxLeft, rowY[g], boxW, cellH)
+    }
+
+    // 24개 세포 세로줄 그리기 (뉴런 1은 나중에 그려 테두리가 위에 오도록)
+    const colOrder = data.cells.filter((c) => c.id !== data.firstId).concat([data.cells[data.firstId]])
+    for (const c of colOrder) {
+      const [, arrive] = readWindow(c.early)
+      const appear = phase(time, arrive - 0.12, arrive + 0.08)
+      if (appear <= 0.005) continue
+      const x = exprColX(c, time)
+      const cw = colW - 1.2
+      pen.save()
+      pen.globalAlpha = appear
+      // gRNA 색 띠
+      pen.fillStyle = rgba(GROUPS[c.gIdx].color)
+      pen.fillRect(x + 0.6, stripY + 1, cw, stripH - 2)
+      // 여섯 유전자 UMI 발현 칸 (중성 먹청 계조: 0 -> #F7F9FB, 28+ -> #3D5559)
+      for (let g = 0; g < 6; g++) {
+        const norm = clamp(c.umi[g] / 28)
+        const rgb = mixRGB(SLATE_LO, SLATE_HI, norm)
+        pen.fillStyle = rgba(rgb)
+        pen.fillRect(x + 0.6, rowY[g], cw, cellH)
+        pen.strokeStyle = 'rgba(38,56,58,0.14)'
+        pen.lineWidth = 0.5
+        pen.strokeRect(x + 0.6, rowY[g], cw, cellH)
+      }
+      pen.restore()
+    }
+
+    // 15.5~21.3초: 함께 읽은 gRNA 줄 노란 형광 강조 (재정렬 기준 표시)
+    const stripGlow = phase(time, T.sortStart, T.sortStart + 0.5) * (1 - phase(time, 20.6, 21.3))
+    if (stripGlow > 0.01) {
+      pen.save()
+      pen.strokeStyle = rgba(MARK, stripGlow)
+      pen.lineWidth = 2.4
+      pen.strokeRect(boxLeft - 1.5, stripY - 1.5, boxW + 3, stripH + 3)
+      pen.restore()
+    }
+
+    // gRNA B 여섯째 세포(부분 억제 46%) 점선 테두리
+    const partialOn = phase(time, 20.3, 21.2)
+    if (partialOn > 0.01) {
+      const pc = data.cells[data.partialId]
+      const px = exprColX(pc, time)
+      const py = rowY[1] // 유전자 B
+      pen.save()
+      pen.strokeStyle = rgba([255, 255, 255], 0.85 * partialOn)
+      pen.lineWidth = 2.6
+      pen.strokeRect(px + 0.6, py, colW - 1.2, cellH)
+      pen.strokeStyle = rgba(INK, partialOn)
+      pen.lineWidth = 1.6
+      pen.setLineDash([3, 2])
+      pen.strokeRect(px + 0.6, py, colW - 1.2, cellH)
+      pen.setLineDash([])
+      pen.restore()
+    }
+
+    // 21.5~26.5초: 대조군 기준 틀 + 현재 계산 중인 perturbation 무리 노란 형광 테두리
+    const refOn = phase(time, T.fcEnd - 5.0, T.fcEnd - 4.6) * (1 - phase(time, T.fcEnd - 0.1, T.fcEnd + 0.25))
+    const boxTop = stripY - 2.5
+    const boxBot = rowY[5] + cellH + 2.5
+    if (refOn > 0.01) {
+      pen.save()
+      pen.strokeStyle = rgba(INK, 0.65 * refOn)
+      pen.lineWidth = 1.6
+      pen.setLineDash([4, 2.5])
+      pen.strokeRect(colX0 - 2, boxTop, 6 * colW + 4, boxBot - boxTop)
+      pen.setLineDash([])
+      pen.restore()
+    }
+    const activeGrps = [
+      [1, T.fcA[0], T.fcA[1]],
+      [2, T.fcB[0], T.fcB[1]],
+      [3, T.fcC[0], T.fcC[1]],
+    ]
+    for (const [gi, t0, t1] of activeGrps) {
+      const gOn = phase(time, t0, t0 + 0.25) * (1 - phase(time, t1 - 0.22, t1))
+      if (gOn > 0.01) {
+        const gx = colX0 + gi * (6 * colW + grpGap)
+        pen.save()
+        pen.strokeStyle = rgba(MARK, gOn)
+        pen.lineWidth = 2.4
+        pen.strokeRect(gx - 2, boxTop, 6 * colW + 4, boxBot - boxTop)
+        pen.restore()
+      }
+    }
+
+    // 뉴런 1 세로줄 추적 테두리 (0~26.5초 노란 형광 -> 26.5초 이후 청록 #2D6A6A)
+    const firstOn = phase(time, 9.25, 9.6)
+    if (firstOn > 0.01) {
+      const fx = exprColX(data.cells[data.firstId], time)
+      const tc = trackColor(time)
+      pen.save()
+      pen.strokeStyle = rgba(tc, firstOn)
+      pen.lineWidth = 2.2
+      pen.strokeRect(fx - 0.5, stripY - 1, colW + 1, rowY[5] + cellH - stripY + 2)
+      pen.restore()
+    }
+
+    // 가로축 이름표 (앞 이름표가 완전히 사라진 뒤 새 이름표가 나타나 겹침 잔상을 막는다)
+    const oldAxisAlpha = 1 - phase(time, 18.2, 19.0)
+    const newAxisAlpha = phase(time, 19.1, 19.9)
+    const axisMid = colX0 + tableW / 2
+    const axisLineY = axisY - 12
+    pen.strokeStyle = rgba(INK, 0.45)
+    pen.lineWidth = 1.1
+    pen.beginPath()
+    pen.moveTo(boxLeft, axisLineY)
+    pen.lineTo(boxLeft + boxW, axisLineY)
+    pen.stroke()
+    text(pen, axisMid, axisY + 2, '측정한 순서 (섞인 집단)', oldAxisAlpha, { size: 11.5, weight: 600, align: 'center', color: INK })
+    text(pen, axisMid, axisY + 2, 'gRNA별로 묶은 세포', newAxisAlpha, { size: 11.5, weight: 700, align: 'center', color: INK })
+
+    // 하단 범례: 발현 적음->많음 + [점선 네모] 같은 gRNA 안 부분 억제
+    const lx0 = exprCard.x + 12
+    text(pen, lx0, legY, '발현 적음', 1, { size: 11, weight: 600, baseline: 'middle', color: MUTED })
+    const gBarX = lx0 + (narrow ? 46 : 48)
+    const gBarW = narrow ? 38 : 54
+    const grad = pen.createLinearGradient(gBarX, 0, gBarX + gBarW, 0)
+    grad.addColorStop(0, rgba(SLATE_LO))
+    grad.addColorStop(1, rgba(SLATE_HI))
+    pen.fillStyle = grad
+    pen.fillRect(gBarX, legY - 5, gBarW, 10)
+    pen.strokeStyle = 'rgba(38,56,58,0.35)'
+    pen.lineWidth = 0.8
+    pen.strokeRect(gBarX, legY - 5, gBarW, 10)
+    text(pen, gBarX + gBarW + 5, legY, '많음', 1, { size: 11, weight: 600, baseline: 'middle', color: MUTED })
+
+    const pLegAlpha = mix(0.35, 1, partialOn)
+    const pRight = exprCard.x + exprCard.w - 10
+    const pText = '같은 gRNA 안 부분 억제'
+    text(pen, pRight, legY, pText, pLegAlpha, { size: 11, weight: 600, align: 'right', baseline: 'middle', color: INK })
+    pen.save()
+    pen.font = `600 11px ${P.font}`
+    const pw = pen.measureText(pText).width
+    const pBoxX = pRight - pw - 16
+    pen.fillStyle = rgba(mixRGB(SLATE_LO, SLATE_HI, 0.43), pLegAlpha)
+    pen.fillRect(pBoxX, legY - 5, 11, 10)
+    pen.strokeStyle = rgba(INK, pLegAlpha)
+    pen.lineWidth = 1.4
+    pen.setLineDash([2.5, 1.8])
+    pen.strokeRect(pBoxX, legY - 5, 11, 10)
+    pen.setLineDash([])
+    pen.restore()
+  }
+
+  /* ---- 4. 대조군 대비 발현 변화 (log2) 표 ---- */
+  function fcColor(val) {
+    const mag = clamp(Math.abs(val) / 3.5)
+    return val < 0 ? mixRGB([255, 255, 255], DOWN_C, mag) : mixRGB([255, 255, 255], UP_C, mag)
+  }
+
+  function paintFCTable(pen, time) {
+    const { fcCard, fc, narrow } = P
+    const { labelX, colX0, colW, colGap, hdrY, hdrH, rowY, cellH, gapBandY, gapBandH, sepLabelY, legY } = fc
+
+    text(pen, fcCard.x + 10, fcCard.y + 18, '대조군 대비 발현 변화 (log2)', 1, { size: 11.5, weight: 700 })
+
+    // 열 머리글 배지 (gRNA A, gRNA B, gRNA C)
+    const colTimes = [T.fcA, T.fcB, T.fcC]
+    PERTURBS.forEach((g, pi) => {
+      const cx = colX0 + pi * (colW + colGap)
+      const active = phase(time, colTimes[pi][0], colTimes[pi][0] + 0.25) * (1 - phase(time, colTimes[pi][1] - 0.22, colTimes[pi][1]))
+      badge(pen, cx + colW / 2, hdrY, hdrH, g.label, g.color, 1, {
+        maxW: colW,
+        bg: active > 0.05 ? rgba(mixRGB([247, 249, 250], MARK, active * 0.45)) : '#F7F9FA',
+        border: active > 0.05 ? rgba(MARK, 0.95) : 'rgba(38,56,58,0.18)',
+        textSize: 11,
+      })
+    })
+
+    // 행 이름 (넓은 배치 A~3, 좁은 배치 유전자 A~유전자 3)
+    const names = narrow ? GENES : GENES_SHORT
+    names.forEach((nm, g) => {
+      text(pen, labelX, rowY[g] + cellH / 2 + 0.5, nm, 1, { size: 11, weight: 600, align: 'right', baseline: 'middle', color: INK })
+    })
+
+    // 6x3 칸 그리기
+    for (let pi = 0; pi < 3; pi++) {
+      const [t0, t1] = colTimes[pi]
+      const cx = colX0 + pi * (colW + colGap)
+      for (let g = 0; g < 6; g++) {
+        const cy = rowY[g]
+        const cellStart = mix(t0 + 0.15, t1 - 0.45, g / 5)
+        const fillOn = phase(time, cellStart, cellStart + 0.35)
+
+        // 기본 빈 칸 틀
+        pen.fillStyle = '#F7F9FA'
+        pen.fillRect(cx, cy, colW, cellH)
+        pen.strokeStyle = 'rgba(38,56,58,0.18)'
+        pen.lineWidth = 0.8
+        pen.strokeRect(cx, cy, colW, cellH)
+
+        if (fillOn > 0.01) {
+          const val = data.log2FC[pi][g]
+          const rgb = fcColor(val)
+          const blended = mixRGB([247, 249, 250], rgb, fillOn)
+          pen.fillStyle = rgba(blended)
+          pen.fillRect(cx, cy, colW, cellH)
+          pen.strokeStyle = 'rgba(38,56,58,0.22)'
+          pen.lineWidth = 0.8
+          pen.strokeRect(cx, cy, colW, cellH)
+
+          // |log2FC| > 1.0 칸에 방향 기호 (높은 대비 색 자동 선택)
+          if (Math.abs(val) > 1.0) {
+            const sym = val < 0 ? '↓' : '↑'
+            const symCol = relLum(blended) < 0.24 ? [255, 255, 255] : INK
+            text(pen, cx + colW / 2, cy + cellH / 2 + 0.5, sym, fillOn, { size: 12.5, weight: 700, align: 'center', baseline: 'middle', color: symCol })
+          }
+        }
+      }
+    }
+
+    // 26.6~27.6초: 대각선 세 칸 표적 억제 테두리
+    const targetOn = phase(time, T.targetOn, T.targetOn + 0.8)
+    if (targetOn > 0.01) {
+      pen.save()
+      pen.strokeStyle = rgba(INK, targetOn)
+      pen.lineWidth = 2.3
+      for (let pi = 0; pi < 3; pi++) {
+        const cx = colX0 + pi * (colW + colGap)
+        pen.strokeRect(cx + 0.5, rowY[pi] + 0.5, colW - 1, cellH - 1)
+      }
+      pen.restore()
+    }
+
+    // 27.6~28.9초: 유전자 1~2 × gRNA A~B 2x2 수렴 블록 (청록 테두리 + 위 여백 띠 표지)
+    const convOn = phase(time, T.convOn, T.convOn + 0.9)
+    if (convOn > 0.01) {
+      const bx = colX0 - 2
+      const bw = 2 * colW + colGap + 4
+      const by = rowY[3] - 2
+      const bh = rowY[4] + cellH - rowY[3] + 4
+      pen.save()
+      pen.strokeStyle = rgba(TEAL, convOn)
+      pen.lineWidth = 2.4
+      rrect(pen, bx, by, bw, bh, 3)
+      pen.stroke()
+      pen.restore()
+      text(pen, bx + bw / 2, gapBandY + gapBandH - 7, '같은 하류 반응 (수렴)', convOn, { size: 11, weight: 700, align: 'center', color: TEAL })
+    }
+
+    // 28.9~30.0초: 유전자 3 × gRNA C 별개 하류 반응 표지
+    const sepOn = phase(time, T.sepOn, T.sepOn + 0.85)
+    if (sepOn > 0.01) {
+      const sx = colX0 + 2 * (colW + colGap)
+      const sy = rowY[5]
+      pen.save()
+      pen.strokeStyle = rgba(GRNA_C_DARK, sepOn)
+      pen.lineWidth = 2.2
+      rrect(pen, sx - 1.5, sy - 1.5, colW + 3, cellH + 3, 3)
+      pen.stroke()
+      pen.restore()
+      const scx = sx + colW / 2
+      text(pen, scx, sepLabelY, '다른 하류', sepOn, { size: 11, weight: 700, align: 'center', color: GRNA_C_DARK })
+      text(pen, scx, sepLabelY + 13, '반응', sepOn, { size: 11, weight: 700, align: 'center', color: GRNA_C_DARK })
+    }
+
+    // 하단 범례: [굵은 네모] 표적 억제 + 감소 [파랑->흰] 0 [흰->주황] 증가
+    const lx = fcCard.x + 10
+    const tLegAlpha = mix(0.35, 1, targetOn)
+    pen.save()
+    pen.fillStyle = '#FFFFFF'
+    pen.fillRect(lx, legY - 5, 11, 10)
+    pen.strokeStyle = rgba(INK, tLegAlpha)
+    pen.lineWidth = 2.1
+    pen.strokeRect(lx, legY - 5, 11, 10)
+    pen.restore()
+    text(pen, lx + 15, legY, '표적 억제', tLegAlpha, { size: 11, weight: 600, baseline: 'middle', color: INK })
+
+    // 양방향 색 막대 (감소 [파랑->흰] 0 [흰->주황] 증가)
+    const rx = fcCard.x + fcCard.w - 10
+    text(pen, rx, legY, '증가', 1, { size: 11, weight: 600, align: 'right', baseline: 'middle', color: MUTED })
+    const halfW = narrow ? 32 : 26
+    const rightBarX = rx - 24 - halfW
+    const g2 = pen.createLinearGradient(rightBarX, 0, rightBarX + halfW, 0)
+    g2.addColorStop(0, '#FFFFFF')
+    g2.addColorStop(1, rgba(UP_C))
+    pen.fillStyle = g2
+    pen.fillRect(rightBarX, legY - 5, halfW, 10)
+    pen.strokeStyle = 'rgba(38,56,58,0.35)'
+    pen.lineWidth = 0.8
+    pen.strokeRect(rightBarX, legY - 5, halfW, 10)
+
+    const zeroX = rightBarX - 7
+    text(pen, zeroX, legY, '0', 1, { size: 11, weight: 700, align: 'center', baseline: 'middle', color: INK })
+
+    const leftBarX = zeroX - 7 - halfW
+    const g1 = pen.createLinearGradient(leftBarX, 0, leftBarX + halfW, 0)
+    g1.addColorStop(0, rgba(DOWN_C))
+    g1.addColorStop(1, '#FFFFFF')
+    pen.fillStyle = g1
+    pen.fillRect(leftBarX, legY - 5, halfW, 10)
+    pen.strokeStyle = 'rgba(38,56,58,0.35)'
+    pen.lineWidth = 0.8
+    pen.strokeRect(leftBarX, legY - 5, halfW, 10)
+
+    text(pen, leftBarX - 4, legY, '감소', 1, { size: 11, weight: 600, align: 'right', baseline: 'middle', color: MUTED })
+  }
+
+  /* ---- 이동하는 측정 토큰 (뉴런 -> 단일 세포 발현 표) ---- */
+  function paintFlights(pen, time, cellCoords) {
+    const { zoom, expr } = P
+    for (let earlyIdx = 0; earlyIdx < N; earlyIdx++) {
+      const [rs, re] = readWindow(earlyIdx)
+      const u = phase(time, rs, re)
+      if (u <= 0.005 || u >= 0.995) continue
+      const c = data.cells[data.measured[earlyIdx]]
+      let sx
+      let sy
+      if (earlyIdx === 0) {
+        sx = zoom.readBox.x + zoom.readBox.w / 2
+        sy = zoom.readBox.y + zoom.readBox.h - 16
+      } else {
+        ;[sx, sy] = cellCoords[c.id]
+      }
+      const tx = exprColX(c, time) + expr.colW / 2
+      const ty = expr.stripY + expr.stripH / 2
+      const px = mix(sx, tx, u)
+      const py = mix(sy, ty, u) - Math.sin(u * Math.PI) * (earlyIdx === 0 ? 18 : 12)
+      const col = GROUPS[c.gIdx].color
+      pen.save()
+      pen.fillStyle = rgba(col)
+      pen.strokeStyle = earlyIdx === 0 ? rgba(MARK) : '#FFFFFF'
+      pen.lineWidth = 1.6
+      pen.beginPath()
+      pen.arc(px, py, earlyIdx <= 3 ? 5.2 : 4.0, 0, TAU)
+      pen.fill()
+      pen.stroke()
+      pen.restore()
+    }
+  }
+
+  /* ---- 메인 그리기 ---- */
+  function paint(pen, time) {
+    const { W, H, narrow, dishCard, zoomCard, exprCard, fcCard } = P
+    pen.save()
+    pen.globalAlpha = 1
+    pen.setLineDash([])
+    pen.fillStyle = BG
+    pen.fillRect(0, 0, W, H)
+
+    // 상단 표시줄
+    const headLeft = narrow
+      ? '인간 iPSC 유래 뉴런 (2차원 배양, CRISPRi)'
+      : '인간 iPSC 유래 excitatory neuron (2차원 배양, CRISPRi CROP-seq)'
+    text(pen, narrow ? 10 : 14, 22, headLeft, 1, { size: narrow ? 11 : 12, weight: 700, color: INK })
+    text(pen, W - (narrow ? 10 : 14), 22, '모의 데이터', 1, { size: 11, weight: 600, align: 'right', color: MUTED })
+
+    // 카드 배경
+    card(pen, dishCard)
+    if (!narrow) card(pen, zoomCard)
+    card(pen, exprCard)
+    card(pen, fcCard)
+
+    // 각 패널 그리기
+    const cellCoords = paintDish(pen, time)
+    paintZoom(pen, time)
+    paintExprTable(pen, time)
+    paintFCTable(pen, time)
+    paintFlights(pen, time, cellCoords)
+
+    pen.restore()
+  }
+
+  conceptAnimation({
+    seconds: T.end,
+    size: ({ narrow }) => (narrow ? [350, 954] : [722, 548]),
+    setup,
+    paint,
+    caption(time) {
+      if (time < T.dishEnd) {
+        return 'dCas9-KRAB를 발현하는 인간 iPSC 유래 excitatory neuron을 2차원으로 배양하고 Day 0에 네 gRNA가 섞인 lentivirus library를 낮은 MOI로 넣는다. 단일 gRNA를 받은 뉴런 24개를 따라가면 열흘 동안 gRNA A, B, C 뉴런에서는 각 표적 유전자의 발현이 억제되고 대조 gRNA 뉴런은 기준 발현을 유지한다.'
+      }
+      if (time < T.zoomEnd) {
+        return '배양 중 뉴런 하나에서 dCas9-KRAB과 gRNA B가 유전자 B의 발현을 줄이고 하류 유전자 발현도 바꾼다. Day 10에 세포를 거두어 용해한 뒤 CROP-seq로 읽으면 세포 mRNA와 gRNA B 서열이 들어 있는 poly(A) transcript에 같은 cell barcode가 붙어 함께 기록된다.'
+      }
+      if (time < T.restEnd) {
+        return '한 접시에서 함께 거둔 뉴런 24개를 측정한 순서대로 세로줄에 놓았다. 서로 다른 gRNA를 받은 뉴런이 뒤섞여 있어 이 상태에서는 어느 유전자의 발현이 어떤 perturbation 때문에 바뀌었는지 드러나지 않는다.'
+      }
+      if (time < T.sortEnd) {
+        return '각 세포의 mRNA 값은 그대로 두고 함께 읽은 gRNA 표지로 세로줄의 자리만 다시 모았다. 같은 gRNA를 받은 뉴런끼리 모이자 표적 유전자 억제와 같은 gRNA 안의 억제 편차, 하류 발현 변화가 뚜렷한 띠로 나타난다.'
+      }
+      if (time < T.fcEnd) {
+        return '각 gRNA 무리의 평균 발현을 대조 gRNA 무리와 비교해 대조군 대비 발현 변화 표를 채운다. 같은 유전자 행을 따라 개별 세포의 발현이 perturbation별 변화로 요약된다.'
+      }
+      if (time < T.holdStart) {
+        return '대각선 칸은 각 gRNA가 자기 표적 유전자의 발현을 줄였음을 보여 준다. 서로 다른 두 유전자 A와 B의 억제는 유전자 1과 2를 같은 방향으로 바꾸는 기능적 수렴을 보이고 유전자 C의 억제는 유전자 3의 발현을 높이는 다른 하류 반응을 일으킨다.'
+      }
+      return '한 번의 pooled CRISPRi CROP-seq 실험에서 세포마다 gRNA와 transcriptome을 함께 읽고 gRNA별로 나누면 여러 유전자의 직접 억제 효과와 서로 다른 유전자가 모이는 하류 경로를 한 표에서 비교할 수 있다.'
+    },
+    alt: () => '2차원으로 배양한 인간 iPSC 유래 excitatory neuron 24개에 네 gRNA를 섞어 넣은 뒤 각 세포의 mRNA와 poly(A) gRNA transcript를 같은 cell barcode로 함께 읽고 gRNA별로 다시 모아 대조군 대비 log2 발현 변화와 기능적 수렴을 비교하는 과정. 모의 데이터.',
+  })
+})()
+</script>
+</body>
+</html>
