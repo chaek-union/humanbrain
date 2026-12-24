@@ -1,0 +1,2139 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>인간 hPSC 뇌 오가노이드의 self-organization과 피질 유사 층 형성</title>
+</head>
+<body>
+<noscript><img src="organoid-self-organization.png" alt="영역 지정 morphogen 없이 인간 hPSC가 피질 유사 bud를 이루고 안쪽 lumen의 VZ radial glia에서 바깥 SVZ의 IPC와 oRG, 바깥층 TBR1+ 뉴런이 차례로 쌓이는 self-organization 모식도. 모의 데이터." style="width:100%"></noscript>
+<script src="player.js"></script>
+<script>
+/*
+ * 25장. 인간 hPSC(hESC와 iPSC) 뇌 오가노이드의 unguided self-organization.
+ *
+ * 영역을 지정하는 외부 morphogen 없이 hPSC 48개가 모여 EB를 이루고(0~4.5초), 최소 neural induction 배지에서
+ * 바깥 24개가 neuroectoderm으로 분화하며(4.5~9.5초), Matrigel 포매로 위쪽 neuroectoderm이 4회 symmetric division을
+ * 거쳐 bud와 lumen(N-cadherin)을 연 뒤 위쪽 피질 유사 bud 하나를 확대한다(9.5~14.8초). 확대된 bud에서는 12개 VZ
+ * radial glia에서 총 40회 분열(1 -> 2 보존)을 거쳐 52개 세포(VZ 18, oRG 4, IPC 10, TBR1+ 뉴런 20)가 안쪽에서
+ * 바깥쪽으로 쌓인다(14.8~29.8초). 오른쪽(좁은 화면에서는 아래) 방사 방향 분포 곡선은 매 시각 화면에 그려진 실제
+ * 세포 좌표에서 가우시안 커널 밀도(sigma = 0.08, 61격자)를 직접 계산한다. 노란 형광(255,205,72)은 분열 순간에만
+ * 짧게 켜지고 마지막 정지 화면(29.8~35초)에는 남지 않는다.
+ */
+(() => {
+  const { clamp, mix, phase, seeded } = motion
+  const TAU = Math.PI * 2
+  const DEG = Math.PI / 180
+
+  /* ---- 색 팔레트 (25장 colors.tsv 및 animation/index.md 기준) ---- */
+  const BG = '#e9eeee'
+  const CARD = '#ffffff'
+  const INK = [38, 56, 58]
+  const SUB = [90, 109, 112]
+  const TEAL = [45, 106, 106]
+  const MARK = [255, 205, 72] // 활성 분열 순간에만 사용, 29.8~35초에는 0
+  const C_MEDIUM = [191, 215, 234]
+  const C_MATRIGEL = [252, 233, 200]
+  const C_MAT_EDGE = [199, 174, 131]
+  const C_TISSUE = [227, 224, 214]
+  const C_LUMEN = [238, 246, 250]
+  const C_NEURON_BG = [251, 230, 226]
+  const C_HPSC = [122, 106, 158]
+  const C_HPSC_N = [73, 64, 95]
+  const C_OTHER = [207, 207, 207]
+  const C_OTHER_N = [125, 125, 125]
+  const C_RG = [0, 160, 135]
+  const C_RG_N = [0, 96, 81]
+  const C_RG_TEXT = [0, 112, 95]
+  const C_IPC = [230, 159, 0]
+  const C_IPC_LINE = [199, 133, 0]
+  const C_IPC_N = [153, 106, 0]
+  const C_NEU = [230, 75, 53]
+  const C_NEU_N = [153, 50, 35]
+  const C_NEU_TEXT = [184, 50, 32]
+
+  const rgba = ([r, g, b], a = 1) => `rgba(${r},${g},${b},${a})`
+  const lerpColor = (a, b, t) => [Math.round(mix(a[0], b[0], t)), Math.round(mix(a[1], b[1], t)), Math.round(mix(a[2], b[2], t))]
+
+  /* ---- 구간 시각(초) ---- */
+  const T = {
+    ebEnd: 4.5,
+    niEnd: 9.5,
+    zoomBox: 11.4,
+    zoomStart: 12.3,
+    zoomEnd: 14.8,
+    midEnd: 22.3,
+    settle: 29.8,
+    end: 35.0,
+  }
+
+  /** 유한 구간 노란 형광: 분열 시점 at에서 0..0.75초 사이에만 켜지고 이후 정확히 0 */
+  const flashFinite = (time, at, dur = 0.75) => {
+    const dt = time - at
+    if (dt <= 0 || dt >= dur) return 0
+    const rise = clamp(dt / 0.14)
+    const fall = 1 - clamp((dt - 0.14) / (dur - 0.14))
+    return rise * fall * fall
+  }
+
+  /** 각도 보간 (최단 경로) */
+  const mixAngle = (a, b, t) => {
+    const d = ((b - a + Math.PI) % TAU + TAU) % TAU - Math.PI
+    return a + d * t
+  }
+
+  /* ---- 유기적 bud 경계 함수 ---- */
+  const lumenWave = (th) => 1 + 0.03 * Math.cos(2 * th + 0.35) + 0.018 * Math.sin(3 * th - 0.5)
+  const outerWave = (th) => 1 + 0.022 * Math.cos(2 * th - 0.25) + 0.015 * Math.sin(3 * th + 0.7)
+
+  /* ---- 모의 세포 데이터 생성 (고정 씨앗, 결정적 1->2 보존, 겹침 없음) ---- */
+  const GOLDEN = Math.PI * (3 - Math.sqrt(5))
+
+  // 1) EB 단계 세포 48개 + 위쪽 bud symmetric division 4회 -> 총 52개 (안쪽 24 + 바깥 28)
+  const ebData = (() => {
+    const rand = seeded(2501)
+    const inner = []
+    for (let i = 0; i < 24; i++) {
+      const uArea = (i + 0.5) / 48 // 0.0104 ~ 0.4896
+      const th0 = i * GOLDEN + 0.4
+      const th1 = th0 + (rand() - 0.5) * 0.16
+      inner.push({ id: i, uArea, rNorm: Math.sqrt(uArea), th0, th1 })
+    }
+    const outer = []
+    for (let k = 0; k < 24; k++) {
+      const uArea = (24 + k + 0.5) / 48 // 0.5104 ~ 0.9896
+      const thRing = -Math.PI / 2 + (k / 24) * TAU
+      const th0 = (24 + k) * GOLDEN + 0.4
+      outer.push({
+        id: 24 + k,
+        k,
+        uArea,
+        rNorm: Math.sqrt(uArea),
+        th0,
+        thRing,
+        uNuc: 0.52 + 0.44 * ((k * 7 + 3) % 24) / 23,
+      })
+    }
+    const topParents = [21, 22, 23, 0, 1, 2, 3, 4]
+    const rightGroup = [5, 6, 7, 8, 9, 10]
+    const bottomGroup = [11, 12, 13, 14]
+    const leftGroup = [15, 16, 17, 18, 19, 20]
+    const topDivParents = [22, 0, 2, 4]
+    const topDivTimes = [9.85, 10.25, 10.65, 11.05]
+
+    const topSlots = []
+    let slotIdx = 0
+    for (const pk of topParents) {
+      const divIdx = topDivParents.indexOf(pk)
+      topSlots.push({ parentK: pk, isNew: false, divTime: -1, slot: slotIdx++ })
+      if (divIdx !== -1) {
+        topSlots.push({ parentK: pk, isNew: true, divTime: topDivTimes[divIdx], slot: slotIdx++ })
+      }
+    }
+    return { inner, outer, topParents, rightGroup, bottomGroup, leftGroup, topDivParents, topDivTimes, topSlots }
+  })()
+
+  // 2) 확대 Bud 단계 세포 데이터 (12 VZ -> 52세포, 40회 분열, 겹침 없이 배치)
+  const budData = (() => {
+    const rand = seeded(2525)
+
+    // 18개 VZ radial glia: 초기 12개 + 6회 symmetric division
+    const vzAngles = Array.from({ length: 18 }, (_, i) => -90 * DEG + i * 20 * DEG + 1.8 * DEG * Math.sin(i * 2.1))
+    const newVzSet = new Set([0, 3, 6, 9, 12, 15]) // 6개 새 VZ
+    const vzUPattern = [0.11, 0.24, 0.16, 0.08, 0.26, 0.19, 0.13, 0.27, 0.09, 0.22, 0.15, 0.07, 0.25, 0.18, 0.10, 0.23, 0.14, 0.21]
+    const TRACKED_VZ_IDX = 2 // 약 -50도 (오른쪽 위)
+    const LABEL_VZ_IDX = 17  // 약 -110도 (초기부터 존재하는 VZ 세포, N-cadherin 지시선과 교차·점프 없음)
+
+    const vzCells = []
+    let initOrder = 0
+    for (let s = 0; s < 18; s++) {
+      const isNew = newVzSet.has(s)
+      const parentSlot = (s + 17) % 18
+      const divIdx = isNew ? Math.floor(s / 3) : -1
+      const birth = isNew ? 15.1 + divIdx * 0.36 : 0
+      const curInit = isNew ? -1 : initOrder++
+      vzCells.push({
+        id: `vz${s}`,
+        slot: s,
+        initSlot: curInit,
+        parentSlot,
+        isNew,
+        birth,
+        thStart: isNew ? vzAngles[parentSlot] : -90 * DEG + (curInit / 12) * TAU,
+        thEnd: vzAngles[s],
+        uTarget: vzUPattern[s],
+        tracked: s === TRACKED_VZ_IDX,
+      })
+    }
+
+    // 4구간 IPC 10개 (VZ asymmetric 10회, 16.5~20.5초)
+    // 6개는 5구간에 symmetric division -> 뉴런 12개, 4개는 SVZ에 유지
+    const ipc4Specs = [
+      { pv: 2, th: -48 * DEG, u: 0.50, birth: 17.2, divides: true, divTime: 23.4, tracked: true },  // [0] 추적 IPC
+      { pv: 5, th: 10 * DEG, u: 0.45, birth: 16.5, divides: true, divTime: 24.0, tracked: false },  // [1] 분열
+      { pv: 7, th: 52 * DEG, u: 0.55, birth: 16.9, divides: false, divTime: -1, tracked: false },   // [2] 유지
+      { pv: 9, th: 86 * DEG, u: 0.43, birth: 17.6, divides: true, divTime: 24.7, tracked: false },  // [3] 분열
+      { pv: 11, th: 126 * DEG, u: 0.49, birth: 18.0, divides: false, divTime: -1, tracked: false }, // [4] 유지 (SVZ 이름표 대상!)
+      { pv: 13, th: 176 * DEG, u: 0.57, birth: 18.4, divides: true, divTime: 25.3, tracked: false },// [5] 분열
+      { pv: 15, th: -152 * DEG, u: 0.46, birth: 18.9, divides: false, divTime: -1, tracked: false },// [6] 유지
+      { pv: 16, th: -124 * DEG, u: 0.54, birth: 19.3, divides: true, divTime: 26.0, tracked: false },// [7] 분열
+      { pv: 0, th: -88 * DEG, u: 0.42, birth: 19.8, divides: false, divTime: -1, tracked: false },  // [8] 유지
+      { pv: 4, th: -18 * DEG, u: 0.59, birth: 20.3, divides: true, divTime: 26.6, tracked: false }, // [9] 분열
+    ]
+    const ipcs = ipc4Specs.map((s, i) => ({
+      id: `ipc4_${i}`,
+      parentVz: s.pv,
+      tracked: s.tracked,
+      birth: s.birth,
+      arrive: s.birth + 1.85,
+      thStart: vzAngles[s.pv],
+      thEnd: s.th,
+      uTarget: s.u,
+      divides: s.divides,
+      divTime: s.divTime,
+      seed: rand(),
+    }))
+
+    // 5구간 VZ asymmetric 6회 -> 보충 IPC 6개 (유지 4개 + 보충 6개 = 10개, 모든 oRG/추적 자리와 20도 이상 이격)
+    const ipc5Specs = [
+      { pv: 1, th: -68 * DEG, u: 0.47, birth: 23.8 },
+      { pv: 4, th: -6 * DEG, u: 0.53, birth: 24.4 },
+      { pv: 8, th: 74 * DEG, u: 0.44, birth: 25.0 },
+      { pv: 13, th: 174 * DEG, u: 0.57, birth: 25.6 },
+      { pv: 16, th: -132 * DEG, u: 0.52, birth: 26.2 },
+      { pv: 3, th: -26 * DEG, u: 0.58, birth: 26.8 },
+    ]
+    ipc5Specs.forEach((s, i) => {
+      ipcs.push({
+        id: `ipc5_${i}`,
+        parentVz: s.pv,
+        tracked: false,
+        birth: s.birth,
+        arrive: s.birth + 1.85,
+        thStart: vzAngles[s.pv],
+        thEnd: s.th,
+        uTarget: s.u,
+        divides: false,
+        divTime: -1,
+        seed: rand(),
+      })
+    })
+    const LABEL_IPC_IDX = 4 // ipc4_4 (+126도, u=0.49, 유지)
+
+    // SOX2+ oRG 4개: 4구간 후반 2개 + 5구간 초반 2개 (주변 IPC/뉴런과 완전 분리)
+    const orgSpecs = [
+      { parentVz: 12, th: 150 * DEG, u: 0.58, birth: 19.6, arrive: 21.5, divTime: 25.0 }, // [0] +150도 (SOX2+ oRG 이름표 대상!)
+      { parentVz: 6, th: 24 * DEG, u: 0.55, birth: 20.4, arrive: 22.1, divTime: 26.2 },   // [1] +24도
+      { parentVz: 17, th: -104 * DEG, u: 0.60, birth: 22.6, arrive: 24.3, divTime: -1 },  // [2] -104도 (VZ 지시선과 분리)
+      { parentVz: 9, th: 98 * DEG, u: 0.54, birth: 23.4, arrive: 25.1, divTime: -1 },     // [3] +98도
+    ]
+    const orgs = orgSpecs.map((o, i) => ({
+      id: `org${i}`,
+      ...o,
+      thStart: vzAngles[o.parentVz],
+    }))
+
+    // TBR1+ 뉴런 20개 (17개 바깥층 u ∈ [0.70, 0.94] + 3개 경계 혼재 u ∈ [0.59, 0.67])
+    // 모든 뉴런은 부모 VZ/IPC/oRG에서 ±16도 이내 인접 basal process를 따라 방사 방향으로만 이주한다.
+    const neurons = []
+
+    // (a) 4구간 초기 VZ 직접 분화 4개
+    const earlySpec = [
+      { pv: 6, th: 40 * DEG, u: 0.84, birth: 19.2, arrive: 21.5 },    // +40도 (TBR1+ 뉴런 이름표 일관 대상!)
+      { pv: 10, th: 114 * DEG, u: 0.82, birth: 19.6, arrive: 21.8 },  // +114도
+      { pv: 14, th: -162 * DEG, u: 0.83, birth: 20.0, arrive: 22.0 }, // -162도
+      { pv: 0, th: -84 * DEG, u: 0.77, birth: 20.4, arrive: 22.2 },   // -84도
+    ]
+    earlySpec.forEach((s, i) => {
+      neurons.push({
+        id: `n_early_${i}`,
+        origin: 'vz',
+        parentVz: s.pv,
+        tracked: false,
+        birth: s.birth,
+        arrive: s.arrive,
+        uStart: 0.12,
+        thStart: vzAngles[s.pv],
+        uEnd: s.u,
+        thEnd: s.th,
+        seed: rand(),
+      })
+    })
+
+    // (b) 5구간 IPC 6개 symmetric division -> 12개 뉴런 (모두 부모 IPC 기준 ±16도 이내 방사 이주)
+    const ipcDaughterSpecs = [
+      // ipc 0 (추적 IPC, -48도, div 23.4) -> 갈래 뉴런 2개
+      { ipcIdx: 0, tracked: true, thEnd: -59 * DEG, uEnd: 0.80, dur: 3.4 },
+      { ipcIdx: 0, tracked: true, thEnd: -37 * DEG, uEnd: 0.88, dur: 3.6 },
+      // ipc 1 (+10도, div 24.0)
+      { ipcIdx: 1, tracked: false, thEnd: 4 * DEG, uEnd: 0.84, dur: 3.1 },
+      { ipcIdx: 1, tracked: false, thEnd: 26 * DEG, uEnd: 0.91, dur: 3.3 },
+      // ipc 3 (+86도, div 24.7)
+      { ipcIdx: 3, tracked: false, thEnd: 76 * DEG, uEnd: 0.84, dur: 3.1 },
+      { ipcIdx: 3, tracked: false, thEnd: 96 * DEG, uEnd: 0.77, dur: 2.9 },
+      // ipc 5 (+176도, div 25.3)
+      { ipcIdx: 5, tracked: false, thEnd: 166 * DEG, uEnd: 0.89, dur: 3.2 },
+      { ipcIdx: 5, tracked: false, thEnd: -174 * DEG, uEnd: 0.63, dur: 2.6 }, // 경계 혼재 #1 (u=0.63)
+      // ipc 7 (-124도, div 26.0)
+      { ipcIdx: 7, tracked: false, thEnd: -136 * DEG, uEnd: 0.85, dur: 3.0 },
+      { ipcIdx: 7, tracked: false, thEnd: -108 * DEG, uEnd: 0.90, dur: 3.1 },
+      // ipc 9 (-18도, div 26.6)
+      { ipcIdx: 9, tracked: false, thEnd: -24 * DEG, uEnd: 0.91, dur: 2.8 },
+      { ipcIdx: 9, tracked: false, thEnd: -12 * DEG, uEnd: 0.74, dur: 2.7 },
+    ]
+    ipcDaughterSpecs.forEach((s, i) => {
+      const p = ipcs[s.ipcIdx]
+      neurons.push({
+        id: `n_ipc_${i}`,
+        origin: 'ipc',
+        parentIpc: s.ipcIdx,
+        tracked: s.tracked,
+        birth: p.divTime,
+        arrive: p.divTime + s.dur,
+        uStart: p.uTarget,
+        thStart: p.thEnd,
+        uEnd: s.uEnd,
+        thEnd: s.thEnd,
+        seed: rand(),
+      })
+    })
+
+    // (c) 5구간 oRG 2개 방사 asymmetric division -> 바깥 딸세포 oRG 유지, 안쪽 딸세포 뉴런 2개
+    const orgDaughterSpecs = [
+      { orgIdx: 0, thEnd: 138 * DEG, uEnd: 0.84, dur: 3.5 }, // oRG[0] (+150도) -> +138도, u=0.84
+      { orgIdx: 1, thEnd: 18 * DEG, uEnd: 0.75, dur: 3.1 },  // oRG[1] (+24도) -> +18도, u=0.75
+    ]
+    orgDaughterSpecs.forEach((s, i) => {
+      const o = orgs[s.orgIdx]
+      neurons.push({
+        id: `n_org_${i}`,
+        origin: 'org',
+        parentOrg: s.orgIdx,
+        tracked: false,
+        birth: o.divTime,
+        arrive: o.divTime + s.dur,
+        uStart: o.u - 0.07, // 안쪽(apical 쪽) 딸세포에서 분열해 옆 basal process 따라 바깥으로 이주
+        thStart: o.th,
+        uEnd: s.uEnd,
+        thEnd: s.thEnd,
+        seed: rand(),
+      })
+    })
+
+    // (d) 5구간 VZ 직접 분화 2개 (경계 혼재 #2, #3 -> 총 3개 경계 혼재 u=0.63, 0.65, 0.64)
+    const lateVzSpec = [
+      { pv: 8, th: 64 * DEG, u: 0.65, birth: 25.2, arrive: 28.6 },  // 경계 혼재 #2 (u=0.65)
+      { pv: 10, th: 114 * DEG, u: 0.64, birth: 26.2, arrive: 29.0 }, // 경계 혼재 #3 (u=0.64)
+    ]
+    lateVzSpec.forEach((s, i) => {
+      neurons.push({
+        id: `n_vz5_${i}`,
+        origin: 'vz',
+        parentVz: s.pv,
+        tracked: false,
+        birth: s.birth,
+        arrive: s.arrive,
+        uStart: 0.12,
+        thStart: vzAngles[s.pv],
+        uEnd: s.u,
+        thEnd: s.th,
+        seed: rand(),
+      })
+    })
+    const LABEL_NEU_ID = 'n_early_0' // +40도, u=0.84 (초기 출현부터 35초까지 점프 없이 일관 지시)
+
+    return { vzCells, ipcs, orgs, neurons, TRACKED_VZ_IDX, LABEL_VZ_IDX, LABEL_IPC_IDX, LABEL_NEU_ID }
+  })()
+
+  /* ---- 커널 밀도 계산 (sigma = 0.08, 61 격자) ---- */
+  const GRID = 61
+  const SIGMA = 0.08
+  const INV2S2 = 1 / (2 * SIGMA * SIGMA)
+  const XS = Array.from({ length: GRID }, (_, i) => i / (GRID - 1))
+
+  function kdeEB(items) {
+    const out = new Float64Array(GRID)
+    for (let k = 0; k < items.length; k++) {
+      const { u, w } = items[k]
+      if (w <= 0) continue
+      for (let i = 0; i < GRID; i++) {
+        const x = XS[i]
+        const d0 = x - u
+        const d1 = x + u
+        const d2 = x - (2 - u)
+        out[i] += w * (Math.exp(-d0 * d0 * INV2S2) + Math.exp(-d1 * d1 * INV2S2) + Math.exp(-d2 * d2 * INV2S2))
+      }
+    }
+    return out
+  }
+
+  function kdeBud(items) {
+    const out = new Float64Array(GRID)
+    for (let k = 0; k < items.length; k++) {
+      const { u, w } = items[k]
+      if (w <= 0) continue
+      for (let i = 0; i < GRID; i++) {
+        const d = XS[i] - u
+        out[i] += w * Math.exp(-d * d * INV2S2)
+      }
+    }
+    return out
+  }
+
+  const EB_FLAT_VAL = (() => {
+    const arr = Array.from({ length: 48 }, (_, i) => ({ u: (i + 0.5) / 48, w: 1 }))
+    return Math.max(...kdeEB(arr))
+  })()
+  const EB_NORM = EB_FLAT_VAL / 0.62
+
+  const BUD_DMAX = (() => {
+    const rg = [
+      ...budData.vzCells.map((c) => ({ u: c.uTarget, w: 1 })),
+      ...budData.orgs.map((o) => ({ u: o.u, w: 1 })),
+    ]
+    const ipc = budData.ipcs.filter((c) => !c.divides).map((c) => ({ u: c.uTarget, w: 1 }))
+    const neu = budData.neurons.map((n) => ({ u: n.uEnd, w: 1 }))
+    return Math.max(...kdeBud(rg), ...kdeBud(ipc), ...kdeBud(neu))
+  })()
+
+  /* ---- 배치 치수 (설계안 4절 치수와 정확히 일치) ---- */
+  let P
+  function setup({ narrow, font }) {
+    if (narrow) {
+      P = {
+        narrow: true,
+        font,
+        W: 350,
+        H: 730,
+        secCard: { x: 8, y: 52, w: 334, h: 334 },
+        vp: { x: 14, y: 76, w: 322, h: 304 },
+        cx: 175,
+        cy: 226,
+        rLumen: 28,
+        rVZ: 52,
+        rSVZ: 77,
+        rOuter: 100,
+        ebR0: 54,
+        ebR1: 66,
+        plotCard: { x: 8, y: 394, w: 334, h: 228 },
+        plot: { x: 22, y: 438, w: 304, h: 100 },
+        stepCard: null,
+        legCard: { x: 8, y: 630, w: 334, h: 92 },
+        cellScale: 0.80,
+      }
+    } else {
+      P = {
+        narrow: false,
+        font,
+        W: 722,
+        H: 502,
+        secCard: { x: 12, y: 42, w: 392, h: 400 },
+        vp: { x: 20, y: 68, w: 376, h: 366 },
+        cx: 208,
+        cy: 250,
+        rLumen: 34,
+        rVZ: 66,
+        rSVZ: 98,
+        rOuter: 128,
+        ebR0: 66,
+        ebR1: 80,
+        plotCard: { x: 416, y: 42, w: 294, h: 272 },
+        plot: { x: 432, y: 98, w: 262, h: 158 },
+        stepCard: { x: 416, y: 324, w: 294, h: 118 },
+        legCard: { x: 12, y: 450, w: 698, h: 44 },
+        cellScale: 1.0,
+      }
+    }
+  }
+
+  /* ---- 공통 그리기 도우미 ---- */
+  function roundRect(pen, x, y, w, h, r) {
+    pen.beginPath()
+    pen.moveTo(x + r, y)
+    pen.arcTo(x + w, y, x + w, y + h, r)
+    pen.arcTo(x + w, y + h, x, y + h, r)
+    pen.arcTo(x, y + h, x, y, r)
+    pen.arcTo(x, y, x + w, y, r)
+    pen.closePath()
+  }
+
+  function card(pen, { x, y, w, h }, r = 8) {
+    pen.save()
+    pen.shadowColor = 'rgba(38,56,58,0.08)'
+    pen.shadowBlur = 8
+    pen.shadowOffsetY = 2
+    pen.fillStyle = CARD
+    roundRect(pen, x, y, w, h, r)
+    pen.fill()
+    pen.restore()
+    pen.strokeStyle = 'rgba(38,56,58,0.09)'
+    pen.lineWidth = 1
+    roundRect(pen, x, y, w, h, r)
+    pen.stroke()
+  }
+
+  function txt(pen, x, y, str, alpha = 1, { size = 11.5, weight = 600, align = 'left', color = INK, baseline = 'alphabetic', halo = false } = {}) {
+    if (alpha <= 0.01) return
+    pen.save()
+    pen.font = `${weight} ${size}px ${P.font}`
+    pen.textAlign = align
+    pen.textBaseline = baseline
+    if (halo) {
+      pen.lineJoin = 'round'
+      pen.strokeStyle = `rgba(255,255,255,${0.9 * alpha})`
+      pen.lineWidth = 3.2
+      pen.strokeText(str, x, y)
+    }
+    pen.fillStyle = rgba(color, alpha)
+    pen.fillText(str, x, y)
+    pen.restore()
+  }
+
+  function leader(pen, pts, alpha = 1, dot = true) {
+    if (alpha <= 0.01 || pts.length < 2) return
+    pen.save()
+    pen.lineCap = 'round'
+    pen.lineJoin = 'round'
+    pen.beginPath()
+    pts.forEach(([x, y], i) => (i ? pen.lineTo(x, y) : pen.moveTo(x, y)))
+    pen.strokeStyle = `rgba(255,255,255,${0.86 * alpha})`
+    pen.lineWidth = 2.8
+    pen.stroke()
+    pen.strokeStyle = rgba(INK, 0.72 * alpha)
+    pen.lineWidth = 1.05
+    pen.stroke()
+    if (dot) {
+      const [ex, ey] = pts[pts.length - 1]
+      pen.fillStyle = `rgba(255,255,255,${0.92 * alpha})`
+      pen.beginPath()
+      pen.arc(ex, ey, 3.0, 0, TAU)
+      pen.fill()
+      pen.fillStyle = rgba(INK, 0.85 * alpha)
+      pen.beginPath()
+      pen.arc(ex, ey, 2.0, 0, TAU)
+      pen.fill()
+    }
+    pen.restore()
+  }
+
+  function lineageRing(pen, x, y, rx, ry, angle, alpha = 1, emptySite = false) {
+    if (alpha <= 0.01) return
+    pen.save()
+    pen.translate(x, y)
+    pen.rotate(angle)
+    if (emptySite) {
+      pen.fillStyle = `rgba(255,255,255,${0.62 * alpha})`
+      pen.beginPath()
+      pen.ellipse(0, 0, rx, ry, 0, 0, TAU)
+      pen.fill()
+      pen.strokeStyle = `rgba(255,255,255,${0.9 * alpha})`
+      pen.lineWidth = 2.4
+      pen.beginPath()
+      pen.ellipse(0, 0, rx, ry, 0, 0, TAU)
+      pen.stroke()
+      pen.strokeStyle = rgba(INK, 0.78 * alpha)
+      pen.lineWidth = 1.5
+      pen.setLineDash([3.2, 2.6])
+      pen.beginPath()
+      pen.ellipse(0, 0, rx, ry, 0, 0, TAU)
+      pen.stroke()
+    } else {
+      pen.strokeStyle = `rgba(255,255,255,${0.96 * alpha})`
+      pen.lineWidth = 2.8
+      pen.beginPath()
+      pen.ellipse(0, 0, rx, ry, 0, 0, TAU)
+      pen.stroke()
+      pen.strokeStyle = rgba(INK, 0.95 * alpha)
+      pen.lineWidth = 1.8
+      pen.setLineDash([4.2, 2.8])
+      pen.beginPath()
+      pen.ellipse(0, 0, rx, ry, 0, 0, TAU)
+      pen.stroke()
+    }
+    pen.restore()
+  }
+
+  function mitosisGlow(pen, x, y, r, intensity) {
+    if (intensity <= 0.005) return
+    pen.save()
+    const g = pen.createRadialGradient(x, y, r * 0.15, x, y, r * 2.2)
+    g.addColorStop(0, rgba(MARK, 0.92 * intensity))
+    g.addColorStop(0.55, rgba(MARK, 0.48 * intensity))
+    g.addColorStop(1, rgba(MARK, 0))
+    pen.fillStyle = g
+    pen.beginPath()
+    pen.arc(x, y, r * 2.2, 0, TAU)
+    pen.fill()
+    pen.strokeStyle = rgba(MARK, 0.98 * intensity)
+    pen.lineWidth = 2.2
+    pen.beginPath()
+    pen.arc(x, y, r * (1.05 + 0.35 * (1 - intensity)), 0, TAU)
+    pen.stroke()
+    pen.restore()
+  }
+
+  /* ---- 개별 세포 모양 그리기 ---- */
+  function drawPolyCell(pen, x, y, r, fill, nucFill, seedAngle = 0, alpha = 1) {
+    if (alpha <= 0.01) return
+    pen.save()
+    pen.globalAlpha *= alpha
+    pen.translate(x, y)
+    pen.rotate(seedAngle)
+    pen.beginPath()
+    const n = 6
+    for (let i = 0; i < n; i++) {
+      const a0 = (i / n) * TAU
+      const a1 = ((i + 0.5) / n) * TAU
+      const a2 = ((i + 1) / n) * TAU
+      const rad = r * (0.94 + 0.08 * Math.sin(i * 2.3 + seedAngle))
+      const rad2 = r * (0.94 + 0.08 * Math.sin(((i + 1) % n) * 2.3 + seedAngle))
+      if (i === 0) pen.moveTo(Math.cos(a0) * rad, Math.sin(a0) * rad)
+      pen.quadraticCurveTo(Math.cos(a1) * rad * 1.07, Math.sin(a1) * rad * 1.07, Math.cos(a2) * rad2, Math.sin(a2) * rad2)
+    }
+    pen.closePath()
+    pen.fillStyle = rgba(fill)
+    pen.fill()
+    pen.strokeStyle = rgba(INK, 0.85)
+    pen.lineWidth = 0.95
+    pen.stroke()
+    pen.fillStyle = rgba(nucFill)
+    pen.beginPath()
+    pen.arc(0, 0, r * 0.42, 0, TAU)
+    pen.fill()
+    pen.restore()
+  }
+
+  function drawColumnarCell(pen, cx, cy, th, rIn, rOut, dTh, uNucFrac, alpha = 1) {
+    if (alpha <= 0.01) return
+    const h = dTh * 0.49
+    pen.save()
+    pen.globalAlpha *= alpha
+    pen.beginPath()
+    pen.arc(cx, cy, rOut, th - h, th + h)
+    pen.arc(cx, cy, rIn, th + h, th - h, true)
+    pen.closePath()
+    pen.fillStyle = rgba(C_RG)
+    pen.fill()
+    pen.strokeStyle = rgba(INK, 0.85)
+    pen.lineWidth = 0.9
+    pen.stroke()
+
+    const rN = mix(rIn + (rOut - rIn) * 0.25, rOut - (rOut - rIn) * 0.25, uNucFrac)
+    const nx = cx + Math.cos(th) * rN
+    const ny = cy + Math.sin(th) * rN
+    pen.save()
+    pen.translate(nx, ny)
+    pen.rotate(th)
+    pen.fillStyle = rgba(C_RG_N)
+    pen.beginPath()
+    pen.ellipse(0, 0, Math.max(2.2, (rOut - rIn) * 0.2), Math.max(1.7, rN * h * 0.56), 0, 0, TAU)
+    pen.fill()
+    pen.restore()
+    pen.restore()
+  }
+
+  function drawVzRadialGlia(pen, cx, cy, th, rL, rO, uSoma, alpha = 1, processGrow = 1) {
+    if (alpha <= 0.01) return
+    const s = P.cellScale
+    const rS = mix(rL, rO, uSoma)
+    const sx = cx + Math.cos(th) * rS
+    const sy = cy + Math.sin(th) * rS
+    const ax = cx + Math.cos(th) * rL
+    const ay = cy + Math.sin(th) * rL
+    const rTip = mix(rS + 10 * s, rO, processGrow)
+    const bx = cx + Math.cos(th) * rTip
+    const by = cy + Math.sin(th) * rTip
+
+    pen.save()
+    pen.globalAlpha *= alpha
+
+    // Basal process
+    pen.strokeStyle = rgba(C_RG, 0.72)
+    pen.lineWidth = 1.45 * s
+    pen.lineCap = 'round'
+    pen.beginPath()
+    pen.moveTo(sx, sy)
+    pen.lineTo(bx, by)
+    pen.stroke()
+
+    if (processGrow > 0.85) {
+      const px = -Math.sin(th) * 3.0 * s
+      const py = Math.cos(th) * 3.0 * s
+      pen.fillStyle = rgba(C_RG, 0.82)
+      pen.beginPath()
+      pen.moveTo(bx + px, by + py)
+      pen.lineTo(bx - px, by - py)
+      pen.lineTo(cx + Math.cos(th) * (rTip - 4.2 * s), cy + Math.sin(th) * (rTip - 4.2 * s))
+      pen.closePath()
+      pen.fill()
+    }
+
+    // Apical stalk
+    pen.strokeStyle = rgba(C_RG, 0.95)
+    pen.lineWidth = 2.0 * s
+    pen.beginPath()
+    pen.moveTo(ax, ay)
+    pen.lineTo(sx, sy)
+    pen.stroke()
+
+    // Soma
+    pen.save()
+    pen.translate(sx, sy)
+    pen.rotate(th)
+    pen.fillStyle = rgba(C_RG)
+    pen.strokeStyle = rgba(INK, 0.92)
+    pen.lineWidth = 1.0
+    pen.beginPath()
+    pen.ellipse(0, 0, 8.2 * s, 4.7 * s, 0, 0, TAU)
+    pen.fill()
+    pen.stroke()
+    pen.fillStyle = rgba(C_RG_N)
+    pen.beginPath()
+    pen.ellipse(0, 0, 4.3 * s, 2.4 * s, 0, 0, TAU)
+    pen.fill()
+    pen.restore()
+    pen.restore()
+  }
+
+  function drawOrgCell(pen, cx, cy, th, rL, rO, uSoma, alpha = 1) {
+    if (alpha <= 0.01) return
+    const s = P.cellScale
+    const rS = mix(rL, rO, uSoma)
+    const sx = cx + Math.cos(th) * rS
+    const sy = cy + Math.sin(th) * rS
+    const bx = cx + Math.cos(th) * rO
+    const by = cy + Math.sin(th) * rO
+
+    pen.save()
+    pen.globalAlpha *= alpha
+    // 바깥쪽 basal process만 그림 (apical 돌기 없음)
+    pen.strokeStyle = rgba(C_RG, 0.98)
+    pen.lineWidth = 1.95 * s
+    pen.lineCap = 'round'
+    pen.beginPath()
+    pen.moveTo(sx, sy)
+    pen.lineTo(bx, by)
+    pen.stroke()
+    const px = -Math.sin(th) * 3.6 * s
+    const py = Math.cos(th) * 3.6 * s
+    pen.fillStyle = rgba(C_RG, 0.92)
+    pen.beginPath()
+    pen.moveTo(bx + px, by + py)
+    pen.lineTo(bx - px, by - py)
+    pen.lineTo(cx + Math.cos(th) * (rO - 4.8 * s), cy + Math.sin(th) * (rO - 4.8 * s))
+    pen.closePath()
+    pen.fill()
+
+    // 물방울 모양 soma
+    pen.save()
+    pen.translate(sx, sy)
+    pen.rotate(th)
+    pen.fillStyle = rgba(C_RG)
+    pen.strokeStyle = rgba(INK, 0.96)
+    pen.lineWidth = 1.2
+    pen.beginPath()
+    pen.moveTo(9.8 * s, 0)
+    pen.bezierCurveTo(4.6 * s, 5.5 * s, -4.5 * s, 6.0 * s, -6.6 * s, 0)
+    pen.bezierCurveTo(-4.5 * s, -6.0 * s, 4.6 * s, -5.5 * s, 9.8 * s, 0)
+    pen.closePath()
+    pen.fill()
+    pen.stroke()
+    pen.fillStyle = rgba(C_RG_N)
+    pen.beginPath()
+    pen.ellipse(-1.0 * s, 0, 3.4 * s, 2.4 * s, 0, 0, TAU)
+    pen.fill()
+    pen.restore()
+    pen.restore()
+  }
+
+  function drawIpcCell(pen, x, y, seed, alpha = 1, colorMix = 1) {
+    if (alpha <= 0.01) return
+    const s = P.cellScale
+    const col = lerpColor(C_RG, C_IPC, colorMix)
+    const nuc = lerpColor(C_RG_N, C_IPC_N, colorMix)
+    pen.save()
+    pen.globalAlpha *= alpha
+    pen.translate(x, y)
+    pen.strokeStyle = rgba(col, 0.9)
+    pen.lineWidth = 1.2 * s
+    pen.lineCap = 'round'
+    for (let k = 0; k < 4; k++) {
+      const a = seed * TAU + (k * TAU) / 4 + 0.35 * Math.sin(k * 2 + seed * 5)
+      const len = (7.0 + 1.6 * Math.sin(k * 3.1 + seed * 7)) * s
+      pen.beginPath()
+      pen.moveTo(0, 0)
+      pen.lineTo(Math.cos(a) * len, Math.sin(a) * len)
+      pen.stroke()
+    }
+    pen.fillStyle = rgba(col)
+    pen.strokeStyle = rgba(INK, 0.9)
+    pen.lineWidth = 1.0
+    pen.beginPath()
+    pen.arc(0, 0, 4.6 * s, 0, TAU)
+    pen.fill()
+    pen.stroke()
+    pen.fillStyle = rgba(nuc)
+    pen.beginPath()
+    pen.arc(0, 0, 2.1 * s, 0, TAU)
+    pen.fill()
+    pen.restore()
+  }
+
+  function drawNeuronCell(pen, x, y, th, settled, seed, alpha = 1) {
+    if (alpha <= 0.01) return
+    const s = P.cellScale
+    pen.save()
+    pen.globalAlpha *= alpha
+    pen.translate(x, y)
+    pen.rotate(th)
+
+    if (settled < 0.7) {
+      pen.strokeStyle = rgba(C_NEU, 0.95)
+      pen.lineWidth = 1.35 * s
+      pen.lineCap = 'round'
+      pen.beginPath()
+      pen.moveTo(-10.0 * s, 0)
+      pen.lineTo(11.0 * s, 0)
+      pen.stroke()
+      pen.fillStyle = rgba(C_NEU)
+      pen.strokeStyle = rgba(INK, 0.9)
+      pen.lineWidth = 1.0
+      pen.beginPath()
+      pen.ellipse(0, 0, 6.0 * s, 3.2 * s, 0, 0, TAU)
+      pen.fill()
+      pen.stroke()
+      pen.fillStyle = rgba(C_NEU_N)
+      pen.beginPath()
+      pen.ellipse(0, 0, 2.8 * s, 1.5 * s, 0, 0, TAU)
+      pen.fill()
+    } else {
+      const g = clamp((settled - 0.7) / 0.3)
+      pen.strokeStyle = rgba(C_NEU, 0.95)
+      pen.lineWidth = 1.25 * s
+      pen.lineCap = 'round'
+      pen.beginPath()
+      pen.moveTo(4 * s, 0)
+      pen.lineTo((8.2 + 2.8 * g) * s, 0)
+      pen.moveTo((8.0 + 1.5 * g) * s, 0)
+      pen.lineTo((10.0 + 2.4 * g) * s, -3.4 * g * s)
+      pen.moveTo((8.0 + 1.5 * g) * s, 0)
+      pen.lineTo((10.0 + 2.4 * g) * s, 3.4 * g * s)
+      pen.moveTo(-3 * s, -2.6 * s)
+      pen.lineTo(-7.2 * s, (-4.8 - 1.0 * Math.sin(seed * 9)) * s)
+      pen.moveTo(-3 * s, 2.6 * s)
+      pen.lineTo(-7.2 * s, (4.8 + 1.0 * Math.cos(seed * 7)) * s)
+      pen.moveTo(-4 * s, 0)
+      pen.lineTo(-8.2 * s, 0)
+      pen.stroke()
+
+      pen.fillStyle = rgba(C_NEU)
+      pen.strokeStyle = rgba(INK, 0.92)
+      pen.lineWidth = 1.0
+      pen.beginPath()
+      pen.moveTo(6.0 * s, 0)
+      pen.lineTo(-4.2 * s, -4.5 * s)
+      pen.quadraticCurveTo(-5.6 * s, 0, -4.2 * s, 4.5 * s)
+      pen.closePath()
+      pen.fill()
+      pen.stroke()
+      pen.fillStyle = rgba(C_NEU_N)
+      pen.beginPath()
+      pen.arc(-1.0 * s, 0, 2.0 * s, 0, TAU)
+      pen.fill()
+    }
+    pen.restore()
+  }
+
+  /* ---- EB 단계 렌더링 및 실시간 EB 분포 수집 ---- */
+  function renderEBAndCollect(pen, time) {
+    const { cx, cy, vp, ebR0, ebR1, cellScale: s } = P
+    const pAgg = phase(time, 0.0, 2.2)
+    const pDiff = phase(time, 4.5, 6.8)
+    const pMat = phase(time, 9.5, 10.7)
+    const pBud = phase(time, 9.7, 12.1)
+    // 12.3~14.3초 사이에 위쪽 bud가 정확히 화면 중앙(cx, cy)과 rLumen 크기로 확대 완료되고,
+    // 14.2~14.7초 사이에 위치가 일치한 확대 bud로 매끄럽게 인계된다 (이중 겹침 방지!)
+    const pZoom = phase(time, T.zoomStart, 14.3)
+    const ebFade = 1 - phase(time, 14.15, 14.65)
+
+    const rEB = mix(ebR0 * 1.12, ebR0, pAgg) + (ebR1 - ebR0) * phase(time, 4.6, 8.8)
+    const topBudCy = cy - mix(rEB * 0.72, rEB * 0.92, pBud)
+    const topBudRIn = mix(0, 14.5 * s, phase(time, 10.1, 11.7))
+    const topBudROut = mix(rEB * 0.24, 34.5 * s, pBud)
+
+    const targetScale = P.rLumen / (14.5 * s)
+    const camScale = mix(1, targetScale, pZoom)
+    const camTx = cx
+    const camTy = mix(cy, topBudCy, pZoom)
+
+    pen.save()
+    roundRect(pen, vp.x, vp.y, vp.w, vp.h, 6)
+    pen.clip()
+
+    const bgCol = lerpColor(C_MEDIUM, C_MATRIGEL, pMat * 0.35 + pZoom * 0.2)
+    pen.fillStyle = rgba(bgCol, mix(0.42, 0.26, pZoom))
+    pen.fillRect(vp.x, vp.y, vp.w, vp.h)
+
+    pen.save()
+    pen.globalAlpha *= ebFade
+    pen.translate(cx, cy)
+    pen.scale(camScale, camScale)
+    pen.translate(-camTx, -camTy)
+
+    // Matrigel 방울
+    if (pMat > 0.01) {
+      const mRx = rEB * (1.28 + 0.14 * pBud)
+      const mRy = rEB * (1.26 + 0.22 * pBud)
+      pen.save()
+      pen.globalAlpha *= pMat * (1 - 0.6 * pZoom)
+      pen.fillStyle = rgba(C_MATRIGEL)
+      pen.strokeStyle = rgba(C_MAT_EDGE)
+      pen.lineWidth = 1.6 / Math.sqrt(camScale)
+      pen.beginPath()
+      pen.ellipse(cx, cy - 6 * s * pBud, mRx, mRy, 0, 0, TAU)
+      pen.fill()
+      pen.stroke()
+      pen.restore()
+    }
+
+    // EB 기본 배경
+    pen.save()
+    pen.globalAlpha *= 1 - pZoom * 0.7
+    pen.fillStyle = rgba(lerpColor(C_HPSC, C_TISSUE, pDiff), 0.85)
+    pen.beginPath()
+    pen.arc(cx, cy + 5 * s * pBud, rEB * (1 - 0.18 * pBud), 0, TAU)
+    pen.fill()
+    pen.restore()
+
+    const ebHpsc = []
+    const ebOther = []
+    const ebRg = []
+
+    // 1) 안쪽 24개 세포
+    const innerShiftY = 14 * s * pBud
+    const innerShrink = mix(1, 0.78, pBud)
+    const coreCy = cy + innerShiftY
+
+    ebData.inner.forEach((c) => {
+      const r0 = c.rNorm * rEB * innerShrink
+      const th = mixAngle(c.th0, c.th1, pDiff)
+      const x = cx + Math.cos(th) * r0
+      const y = coreCy + Math.sin(th) * r0
+      const col = lerpColor(C_HPSC, C_OTHER, pDiff)
+      const nuc = lerpColor(C_HPSC_N, C_OTHER_N, pDiff)
+      if (ebFade > 0.01) {
+        drawPolyCell(pen, x, y, (8.6 + 0.6 * pDiff) * s, col, nuc, c.th0, 1)
+      }
+      // 방향별 외곽 반지름으로 정규화한 면적 좌표 u_area: 중심부 다른 세포는 [0.01, 0.48] 유지
+      const uArea = mix(c.uArea, clamp((r0 / (rEB * 1.12)) ** 2), pBud)
+      if (1 - pDiff > 0.001) ebHpsc.push({ u: uArea, w: 1 - pDiff })
+      if (pDiff > 0.001) ebOther.push({ u: uArea, w: pDiff })
+    })
+
+    // 2) 바깥 24 -> 28개 세포
+    const rInRing = Math.sqrt(0.5) * rEB
+    const rOutRing = rEB
+    const sideBudY = cy + 8 * s * pBud
+    const sideBudDx = rEB * 0.86
+    const sideRIn = mix(0, 7.5 * s, phase(time, 10.3, 11.8))
+    const sideROut = mix(rEB * 0.22, 21.5 * s, pBud)
+
+    if (pBud > 0.15) {
+      for (const dir of [-1, 1]) {
+        const bx = cx + dir * sideBudDx
+        pen.save()
+        pen.globalAlpha *= phase(time, 10.2, 11.4)
+        pen.fillStyle = rgba(C_LUMEN)
+        pen.beginPath()
+        pen.arc(bx, sideBudY, sideRIn, 0, TAU)
+        pen.fill()
+        pen.restore()
+      }
+      pen.save()
+      pen.globalAlpha *= phase(time, 10.0, 11.2)
+      pen.fillStyle = rgba(C_LUMEN)
+      pen.beginPath()
+      pen.arc(cx, topBudCy, topBudRIn, 0, TAU)
+      pen.fill()
+      pen.restore()
+    }
+
+    const drawSideOrBottom = (group, mode) => {
+      group.forEach((k, idx) => {
+        const c = ebData.outer[k]
+        const thRing = mixAngle(c.th0, c.thRing, pDiff)
+        const rMid = c.rNorm * rEB
+        let x = cx + Math.cos(thRing) * rMid
+        let y = cy + Math.sin(thRing) * rMid
+
+        if (pBud > 0.001) {
+          if (mode === 'left' || mode === 'right') {
+            const dir = mode === 'right' ? 1 : -1
+            const bx = cx + dir * sideBudDx
+            const bTh = (idx / 6) * TAU + (dir > 0 ? -0.4 : 0.4)
+            const rB = (sideRIn + sideROut) * 0.5
+            x = mix(x, bx + Math.cos(bTh) * rB, pBud)
+            y = mix(y, sideBudY + Math.sin(bTh) * rB, pBud)
+            if (pBud > 0.55) {
+              drawColumnarCell(pen, bx, sideBudY, bTh, sideRIn, sideROut, TAU / 6, c.uNuc, clamp((pBud - 0.55) / 0.35))
+            }
+          } else {
+            const bTh = Math.PI / 2 + (idx - 1.5) * 0.34
+            const rB = rEB * 0.78
+            x = mix(x, cx + Math.cos(bTh) * rB, pBud)
+            y = mix(y, coreCy + Math.sin(bTh) * rB, pBud)
+          }
+        }
+
+        const colAlpha = mode === 'bottom' ? 1 : 1 - clamp((pBud - 0.55) / 0.35)
+        if (pDiff < 0.95 && colAlpha > 0.01) {
+          drawPolyCell(pen, x, y, 8.6 * s, lerpColor(C_HPSC, C_RG, pDiff), lerpColor(C_HPSC_N, C_RG_N, pDiff), c.th0, (1 - pDiff) * colAlpha)
+        }
+        if (pDiff > 0.05 && colAlpha > 0.01) {
+          if (mode === 'bottom' && pBud > 0.2) {
+            const bTh = mixAngle(thRing, Math.PI / 2 + (idx - 1.5) * 0.34, pBud)
+            drawColumnarCell(pen, cx, mix(cy, coreCy, pBud), bTh, mix(rInRing, rEB * 0.64, pBud), mix(rOutRing, rEB * 0.88, pBud), 0.31, c.uNuc, pDiff * colAlpha)
+          } else {
+            drawColumnarCell(pen, cx, cy, thRing, rInRing, rOutRing, TAU / 24, c.uNuc, pDiff * (1 - pBud * 0.85) * colAlpha)
+          }
+        }
+
+        // 중심(coreCy) 기준 방사 거리로 계산하되 바깥 bud의 실제 외곽 반지름으로 정규화
+        const distFromCore = Math.hypot(x - cx, y - coreCy)
+        const localMax = mode === 'bottom' ? rEB * 0.96 : rEB * 1.15
+        const uArea = mix(c.uArea, clamp((distFromCore / localMax) ** 2), pBud)
+        if (1 - pDiff > 0.001) ebHpsc.push({ u: uArea, w: 1 - pDiff })
+        if (pDiff > 0.001) ebRg.push({ u: uArea, w: pDiff })
+      })
+    }
+
+    drawSideOrBottom(ebData.leftGroup, 'left')
+    drawSideOrBottom(ebData.rightGroup, 'right')
+    drawSideOrBottom(ebData.bottomGroup, 'bottom')
+
+    // 좌우 작은 bud N-cadherin
+    if (pBud > 0.6) {
+      const na = clamp((pBud - 0.6) / 0.3)
+      for (const dir of [-1, 1]) {
+        const bx = cx + dir * sideBudDx
+        pen.save()
+        pen.strokeStyle = rgba(INK, 0.85 * na)
+        pen.lineWidth = 2.0 * s
+        pen.lineCap = 'round'
+        for (let i = 0; i < 6; i++) {
+          const a = (i / 6) * TAU
+          pen.beginPath()
+          pen.arc(bx, sideBudY, sideRIn + 0.8, a - 0.25, a + 0.25)
+          pen.stroke()
+        }
+        pen.restore()
+      }
+    }
+
+    // 위쪽 큰 bud (모세포 8개 + 4회 symmetric division -> 12개)
+    ebData.topSlots.forEach((slotObj) => {
+      const c = ebData.outer[slotObj.parentK]
+      const born = slotObj.isNew ? phase(time, slotObj.divTime, slotObj.divTime + 0.45) : 1
+      if (born <= 0.001) return
+
+      const thRing = mixAngle(c.th0, c.thRing, pDiff)
+      const rMid = c.rNorm * rEB
+      const xRing = cx + Math.cos(thRing) * rMid
+      const yRing = cy + Math.sin(thRing) * rMid
+
+      const budTh = -Math.PI / 2 + (slotObj.slot / 12) * TAU
+      const rMidBud = (topBudRIn + topBudROut) * 0.5
+      const xBud = cx + Math.cos(budTh) * rMidBud
+      const yBud = topBudCy + Math.sin(budTh) * rMidBud
+
+      const x = mix(xRing, xBud, pBud)
+      const y = mix(yRing, yBud, pBud)
+
+      if (!slotObj.isNew && pDiff < 0.95) {
+        drawPolyCell(pen, x, y, 8.6 * s, lerpColor(C_HPSC, C_RG, pDiff), lerpColor(C_HPSC_N, C_RG_N, pDiff), c.th0, 1 - pDiff)
+      }
+      if (pDiff > 0.05) {
+        if (pBud < 0.5 && !slotObj.isNew) {
+          drawColumnarCell(pen, cx, cy, thRing, rInRing, rOutRing, TAU / 24, c.uNuc, pDiff * (1 - pBud * 1.4))
+        }
+        if (pBud > 0.25) {
+          const ba = clamp((pBud - 0.25) / 0.45) * born
+          drawColumnarCell(pen, cx, topBudCy, budTh, topBudRIn, topBudROut, TAU / 12, c.uNuc, ba)
+        }
+      }
+      if (slotObj.isNew) {
+        const fl = flashFinite(time, slotObj.divTime, 0.75)
+        if (fl > 0) mitosisGlow(pen, xBud, yBud, 9 * s, fl)
+      }
+
+      const distFromCore = Math.hypot(x - cx, y - coreCy)
+      const topMax = rEB * 1.42
+      const uArea = mix(c.uArea, clamp((distFromCore / topMax) ** 2), pBud)
+      if (!slotObj.isNew && 1 - pDiff > 0.001) ebHpsc.push({ u: uArea, w: 1 - pDiff })
+      if (pDiff > 0.001) ebRg.push({ u: uArea, w: pDiff * born })
+    })
+
+    // 위쪽 bud lumen N-cadherin
+    const nCadAlpha = phase(time, 10.3, 11.4)
+    if (nCadAlpha > 0.01) {
+      pen.save()
+      pen.strokeStyle = rgba(INK, 0.92 * nCadAlpha)
+      pen.lineWidth = 2.6 * s
+      pen.lineCap = 'round'
+      for (let i = 0; i < 12; i++) {
+        const a = -Math.PI / 2 + (i / 12) * TAU
+        pen.beginPath()
+        pen.arc(cx, topBudCy, topBudRIn + 1.0, a - 0.14, a + 0.14)
+        pen.stroke()
+      }
+      pen.restore()
+    }
+
+    // 확대 영역 점선 상자 (11.4~11.75초에 완전히 켜지고, 12.3~13.0초에 부드럽게 사라짐)
+    const boxAlpha = phase(time, T.zoomBox, T.zoomBox + 0.35) * (1 - phase(time, T.zoomStart, T.zoomStart + 0.65))
+    if (boxAlpha > 0.01) {
+      const bw = topBudROut * 2.45
+      const bh = topBudROut * 2.35
+      pen.save()
+      pen.strokeStyle = `rgba(255,255,255,${0.92 * boxAlpha})`
+      pen.lineWidth = 3.2 / Math.sqrt(camScale)
+      roundRect(pen, cx - bw / 2, topBudCy - bh / 2, bw, bh, 8)
+      pen.stroke()
+      pen.strokeStyle = rgba(INK, 0.92 * boxAlpha)
+      pen.lineWidth = 1.6 / Math.sqrt(camScale)
+      pen.setLineDash([5, 4])
+      roundRect(pen, cx - bw / 2, topBudCy - bh / 2, bw, bh, 8)
+      pen.stroke()
+      pen.restore()
+    }
+
+    pen.restore() // camera transform 끝
+
+    // EB 단계 이름표
+    const fSize = P.narrow ? 11 : 11.5
+    const hpscLab = phase(time, 0.4, 1.0) * (1 - phase(time, 4.4, 5.0))
+    if (hpscLab > 0.01) {
+      const lx = P.narrow ? vp.x + 12 : vp.x + 18
+      const ly = P.narrow ? vp.y + 34 : vp.y + 42
+      txt(pen, lx, ly, 'hPSC', hpscLab, { size: fSize, weight: 700, color: C_HPSC_N })
+      leader(pen, [[lx + 36, ly - 4], [cx - rEB * 0.55, cy - rEB * 0.42]], hpscLab)
+    }
+
+    const niLab = phase(time, 5.2, 6.0) * (1 - phase(time, 12.1, 12.5))
+    if (niLab > 0.01) {
+      const lx = P.narrow ? vp.x + 10 : vp.x + 14
+      const ly = P.narrow ? vp.y + 30 : vp.y + 36
+      txt(pen, lx, ly, 'Neuroectoderm', niLab, { size: fSize, weight: 700, color: C_RG_TEXT })
+      const tx = mix(cx - rEB * 0.72, cx - topBudROut * 0.78, pBud)
+      const ty = mix(cy - rEB * 0.62, topBudCy - topBudROut * 0.4, pBud)
+      leader(pen, [[lx + (P.narrow ? 88 : 94), ly - 4], [tx, ty]], niLab)
+
+      const ox = P.narrow ? vp.x + 10 : vp.x + 14
+      const oy = P.narrow ? vp.y + vp.h - 20 : vp.y + vp.h - 26
+      txt(pen, ox, oy, '다른 세포', niLab, { size: fSize, weight: 700, color: INK })
+      leader(pen, [[ox + 52, oy - 4], [cx - rEB * 0.25, coreCy + rEB * 0.2]], niLab)
+    }
+
+    const matLab = phase(time, 9.9, 10.6) * (1 - phase(time, 12.1, 12.5))
+    if (matLab > 0.01) {
+      const rx = P.narrow ? vp.x + vp.w - 10 : vp.x + vp.w - 14
+      const ry = P.narrow ? vp.y + vp.h - 32 : vp.y + vp.h - 38
+      txt(pen, rx, ry, 'Matrigel', matLab, { size: fSize, weight: 700, align: 'right', color: [130, 102, 54] })
+      txt(pen, rx, ry + 14, '(ECM, basal)', matLab, { size: 11, weight: 400, align: 'right', color: SUB })
+      leader(pen, [[rx - 62, ry - 4], [cx + rEB * 0.85, cy + rEB * 0.65]], matLab)
+    }
+
+    const zoomLab = phase(time, T.zoomBox, T.zoomBox + 0.35) * (1 - phase(time, T.zoomStart, T.zoomStart + 0.4))
+    if (zoomLab > 0.01) {
+      const rx = P.narrow ? vp.x + vp.w - 10 : vp.x + vp.w - 14
+      const ry = P.narrow ? vp.y + 30 : vp.y + 36
+      txt(pen, rx, ry, '확대 영역', zoomLab, { size: fSize, weight: 700, align: 'right', color: INK })
+      leader(pen, [[rx - 52, ry - 4], [cx + topBudROut * 1.15, topBudCy - topBudROut * 0.55]], zoomLab)
+    }
+
+    pen.restore()
+
+    return { ebHpsc, ebOther, ebRg }
+  }
+
+  /* ---- 확대 Bud 단계 렌더링 및 실시간 Bud 분포 수집 ---- */
+  function renderBudAndCollect(pen, time) {
+    const { cx, cy, vp, rLumen, rVZ, rOuter, cellScale: s, narrow } = P
+    // 14.15~14.7초에 확대 완료된 EB 상단 bud와 정확히 같은 중심/반지름으로 매끄럽게 인계!
+    const pAppear = phase(time, 14.15, 14.7)
+    const pWall = phase(time, 14.2, 15.1)
+    const pNeuTint = phase(time, 20.0, 27.5)
+
+    const liveRg = []
+    const liveIpc = []
+    const liveNeu = []
+
+    pen.save()
+    roundRect(pen, vp.x, vp.y, vp.w, vp.h, 6)
+    pen.clip()
+
+    if (pAppear > 0.01) {
+      pen.save()
+      pen.globalAlpha *= pAppear
+
+      // 1) 바깥쪽 배경
+      pen.fillStyle = 'rgba(252, 233, 200, 0.24)'
+      pen.fillRect(vp.x, vp.y, vp.w, vp.h)
+
+      // 2) 하단 위치 맥락: 양옆 이웃 bud 호(바닥 모서리에 낮게 배치해 이름표 겹침 차단) + 회색 안쪽 조직 호
+      const ctxY = vp.y + vp.h
+      for (const dir of [-1, 1]) {
+        const nbx = cx + dir * (narrow ? 142 : 172)
+        const nby = ctxY + (narrow ? 28 : 34)
+        const nbR = narrow ? 46 : 58
+        pen.fillStyle = rgba(C_TISSUE, 0.9)
+        pen.strokeStyle = rgba(INK, 0.35)
+        pen.lineWidth = 1.05
+        pen.beginPath()
+        pen.arc(nbx, nby, nbR, 0, TAU)
+        pen.fill()
+        pen.stroke()
+        pen.strokeStyle = rgba(C_RG, 0.45)
+        pen.lineWidth = narrow ? 5.5 : 6.5
+        pen.beginPath()
+        pen.arc(nbx, nby, nbR - 10, Math.PI, TAU)
+        pen.stroke()
+      }
+      const arcR = narrow ? 136 : 168
+      const arcCy = ctxY + arcR - (narrow ? 24 : 30)
+      pen.fillStyle = rgba(C_TISSUE, 0.96)
+      pen.strokeStyle = rgba(INK, 0.45)
+      pen.lineWidth = 1.1
+      pen.beginPath()
+      pen.arc(cx, arcCy, arcR, Math.PI * 1.12, Math.PI * 1.88)
+      pen.lineTo(vp.x + vp.w, ctxY)
+      pen.lineTo(vp.x, ctxY)
+      pen.closePath()
+      pen.fill()
+      pen.stroke()
+      for (let i = -3; i <= 3; i++) {
+        const gx = cx + i * (narrow ? 24 : 30)
+        const gy = ctxY - (narrow ? 10 : 12) + (Math.abs(i) % 2) * 2.5
+        pen.fillStyle = rgba(C_OTHER, 0.65)
+        pen.strokeStyle = rgba(INK, 0.22)
+        pen.lineWidth = 0.75
+        pen.beginPath()
+        pen.arc(gx, gy, 4.2 * s, 0, TAU)
+        pen.fill()
+        pen.stroke()
+      }
+
+      // 3) 확대된 피질 유사 bud 유기적 본체
+      const traceLoop = (rBase, waveFn) => {
+        pen.beginPath()
+        const steps = 96
+        for (let i = 0; i <= steps; i++) {
+          const th = (i / steps) * TAU
+          const r = rBase * waveFn(th)
+          const px = cx + Math.cos(th) * r
+          const py = cy + Math.sin(th) * r
+          if (i === 0) pen.moveTo(px, py)
+          else pen.lineTo(px, py)
+        }
+        pen.closePath()
+      }
+
+      const curROuter = mix(rVZ + 20 * s, rOuter, pWall)
+      traceLoop(curROuter + 6 * s, outerWave)
+      pen.fillStyle = rgba(C_MATRIGEL, 0.75)
+      pen.fill()
+
+      const grad = pen.createRadialGradient(cx, cy, rLumen, cx, cy, curROuter)
+      const uVZ = (rVZ - rLumen) / (rOuter - rLumen)
+      const stop0 = clamp((rVZ - rLumen) / (curROuter - rLumen))
+      const stop60 = clamp((rLumen + 0.60 * (rOuter - rLumen) - rLumen) / (curROuter - rLumen))
+      const stop76 = clamp((rLumen + 0.76 * (rOuter - rLumen) - rLumen) / (curROuter - rLumen))
+      const outerTint = lerpColor(C_TISSUE, C_NEURON_BG, pNeuTint)
+      grad.addColorStop(0, 'rgba(0,160,135,0.16)')
+      grad.addColorStop(Math.min(0.95, stop0), 'rgba(0,160,135,0.14)')
+      grad.addColorStop(Math.min(0.97, stop0 + 0.03), rgba(C_TISSUE))
+      grad.addColorStop(Math.min(0.98, stop60), rgba(C_TISSUE))
+      grad.addColorStop(Math.min(0.99, stop76), rgba(outerTint))
+      grad.addColorStop(1, rgba(outerTint))
+
+      traceLoop(curROuter, outerWave)
+      pen.fillStyle = grad
+      pen.fill()
+      pen.strokeStyle = rgba(INK, 0.85)
+      pen.lineWidth = 1.4
+      pen.stroke()
+
+      // VZ 바깥쪽 참고 점선 링
+      traceLoop(rVZ, (th) => mix(lumenWave(th), outerWave(th), uVZ))
+      pen.strokeStyle = rgba(C_RG_N, 0.22)
+      pen.lineWidth = 0.9
+      pen.setLineDash([3, 3])
+      pen.stroke()
+      pen.setLineDash([])
+
+      // 4) Lumen + N-cadherin
+      traceLoop(rLumen, lumenWave)
+      pen.fillStyle = rgba(C_LUMEN)
+      pen.fill()
+      pen.strokeStyle = rgba(INK, 0.75)
+      pen.lineWidth = 1.2
+      pen.stroke()
+
+      pen.save()
+      pen.strokeStyle = rgba(INK, 0.95)
+      pen.lineWidth = 3.0 * s
+      pen.lineCap = 'round'
+      for (let i = 0; i < 18; i++) {
+        const a0 = -Math.PI / 2 + (i / 18) * TAU - 0.08
+        const a1 = a0 + 0.16
+        const r0 = rLumen * lumenWave(a0) + 0.6
+        const r1 = rLumen * lumenWave(a1) + 0.6
+        pen.beginPath()
+        pen.moveTo(cx + Math.cos(a0) * r0, cy + Math.sin(a0) * r0)
+        pen.lineTo(cx + Math.cos(a1) * r1, cy + Math.sin(a1) * r1)
+        pen.stroke()
+      }
+      pen.restore()
+
+      // ---- 세포 위치 계산 및 그리기 ----
+      const rLAt = (th) => rLumen * lumenWave(th)
+      const rOAt = (th) => curROuter * outerWave(th)
+      const posOf = (th, u) => {
+        const r = mix(rLAt(th), rOAt(th), u)
+        return [cx + Math.cos(th) * r, cy + Math.sin(th) * r, r]
+      }
+      const recordU = (arr, x, y, w = 1) => {
+        const dx = x - cx
+        const dy = y - cy
+        const th = Math.atan2(dy, dx)
+        const dist = Math.hypot(dx, dy)
+        const u = clamp((dist - rLAt(th)) / Math.max(1, rOAt(th) - rLAt(th)))
+        arr.push({ u, w })
+      }
+
+      // (1) VZ radial glia 18개
+      const vzState = []
+      const procGrow = phase(time, 14.5, 16.5)
+      budData.vzCells.forEach((c) => {
+        let alpha = 1
+        let th = c.thEnd
+        let u = c.uTarget
+        let flash = 0
+        if (c.isNew) {
+          if (time < c.birth) {
+            vzState.push(null)
+            return
+          }
+          const pBorn = phase(time, c.birth, c.birth + 0.65)
+          alpha = clamp(pBorn * 1.4)
+          th = mixAngle(c.thStart, c.thEnd, pBorn)
+          u = mix(0.08, c.uTarget, pBorn)
+          flash = flashFinite(time, c.birth, 0.75)
+        } else {
+          const pShift = phase(time, 15.0, 17.5)
+          th = mixAngle(c.thStart, c.thEnd, pShift)
+        }
+        const [x, y] = posOf(th, u)
+        drawVzRadialGlia(pen, cx, cy, th, rLAt(th), rOAt(th), u, alpha, procGrow)
+        if (flash > 0) mitosisGlow(pen, x, y, 8.5 * s, flash)
+        if (time >= T.zoomEnd - 0.05) recordU(liveRg, x, y, alpha)
+        vzState.push({ x, y, th, u, alpha })
+      })
+
+      // (2) 추적 계보 방사 점선 궤적
+      const trackOn = phase(time, 16.0, 16.6)
+      const tVz = vzState[budData.TRACKED_VZ_IDX]
+      const tIpc = budData.ipcs[0]
+      const tNeu0 = budData.neurons.find((n) => n.tracked && n.id === 'n_ipc_0')
+      const tNeu1 = budData.neurons.find((n) => n.tracked && n.id === 'n_ipc_1')
+      let trackAnchor = null
+
+      if (trackOn > 0.01 && tVz) {
+        const pIpcMig = phase(time, tIpc.birth, tIpc.arrive)
+        const [ipcSiteX, ipcSiteY] = posOf(tIpc.thEnd, tIpc.uTarget)
+        trackAnchor = [tVz.x + 6 * s, tVz.y - 6 * s]
+        if (pIpcMig > 0.02) {
+          const curTh = mixAngle(tIpc.thStart, tIpc.thEnd, pIpcMig)
+          const curU = mix(0.10, tIpc.uTarget, pIpcMig)
+          const [ix, iy] = posOf(curTh, curU)
+          trackAnchor = [ix + 5 * s, iy - 5 * s]
+          const drawTrackLine = (pts) => {
+            pen.save()
+            pen.lineCap = 'round'
+            pen.beginPath()
+            pts.forEach(([a, b], i) => (i ? pen.lineTo(a, b) : pen.moveTo(a, b)))
+            pen.strokeStyle = `rgba(255,255,255,${0.9 * trackOn})`
+            pen.lineWidth = 3.2
+            pen.stroke()
+            pen.strokeStyle = rgba(INK, 0.85 * trackOn)
+            pen.lineWidth = 1.45
+            pen.setLineDash([3.5, 3])
+            pen.stroke()
+            pen.restore()
+          }
+          drawTrackLine([[tVz.x, tVz.y], [ix, iy]])
+
+          if (time >= tIpc.divTime) {
+            for (const dn of [tNeu0, tNeu1]) {
+              const pN = phase(time, dn.birth, dn.arrive)
+              if (pN > 0.02) {
+                const nTh = mixAngle(dn.thStart, dn.thEnd, pN)
+                const nU = mix(dn.uStart, dn.uEnd, pN)
+                const [nx, ny] = posOf(nTh, nU)
+                const midTh = mixAngle(dn.thStart, dn.thEnd, pN * 0.6)
+                const midU = mix(dn.uStart, dn.uEnd, pN * 0.5)
+                const [mx, my] = posOf(midTh, midU)
+                drawTrackLine([[ipcSiteX, ipcSiteY], [mx, my], [nx, ny]])
+                // 추적 계보 이름표는 오른쪽 갈래 점선의 가운데를 가리켜 세포 고리를 가리지 않게 함
+                if (dn === tNeu1 && pN > 0.35) {
+                  trackAnchor = [mx, my]
+                }
+              }
+            }
+          }
+        }
+      }
+
+      // (3) SOX2+ oRG 4개
+      let labelOrgPos = null
+      budData.orgs.forEach((o, idx) => {
+        if (time < o.birth) return
+        const pMig = phase(time, o.birth, o.arrive)
+        const th = mixAngle(o.thStart, o.th, pMig)
+        const u = mix(0.14, o.u, pMig)
+        const alpha = clamp(pMig * 3.0)
+        const [x, y] = posOf(th, u)
+        if (idx === 0) labelOrgPos = [x, y]
+        drawOrgCell(pen, cx, cy, th, rLAt(th), rOAt(th), u, alpha)
+
+        const flBirth = flashFinite(time, o.birth, 0.65)
+        if (flBirth > 0) {
+          const [bx, by] = posOf(o.thStart, 0.10)
+          mitosisGlow(pen, bx, by, 7.5 * s, flBirth)
+        }
+        if (o.divTime > 0) {
+          const flDiv = flashFinite(time, o.divTime, 0.75)
+          if (flDiv > 0) mitosisGlow(pen, x, y, 8.5 * s, flDiv)
+        }
+        if (time >= T.zoomEnd - 0.05) recordU(liveRg, x, y, alpha)
+      })
+
+      // (4) SVZ TBR2+ IPC
+      let labelIpcPos = null
+      budData.ipcs.forEach((c, idx) => {
+        if (time < c.birth) return
+        if (c.divides && time >= c.divTime + 0.35) {
+          if (c.tracked) {
+            const [sx, sy] = posOf(c.thEnd, c.uTarget)
+            lineageRing(pen, sx, sy, 6.2 * s, 6.2 * s, 0, phase(time, c.divTime + 0.15, c.divTime + 0.65), true)
+          }
+          return
+        }
+        const pMig = phase(time, c.birth, c.arrive)
+        const fadeOut = c.divides ? 1 - phase(time, c.divTime, c.divTime + 0.35) : 1
+        const alpha = clamp(pMig * 3.0) * fadeOut
+        const th = mixAngle(c.thStart, c.thEnd, pMig)
+        const u = mix(0.10, c.uTarget, pMig)
+        const [x, y] = posOf(th, u)
+        if (idx === budData.LABEL_IPC_IDX) labelIpcPos = [x, y]
+        drawIpcCell(pen, x, y, c.seed, alpha, clamp(pMig * 1.6))
+
+        if (c.tracked && fadeOut > 0.05) {
+          lineageRing(pen, x, y, 7.4 * s, 7.4 * s, 0, fadeOut * trackOn, false)
+        }
+        const flBirth = flashFinite(time, c.birth, 0.65)
+        if (flBirth > 0) {
+          const [bx, by] = posOf(c.thStart, 0.09)
+          mitosisGlow(pen, bx, by, 7.5 * s, flBirth)
+        }
+        if (c.divides) {
+          const flDiv = flashFinite(time, c.divTime, 0.75)
+          if (flDiv > 0) mitosisGlow(pen, x, y, 9.2 * s, flDiv)
+        }
+        if (time >= T.zoomEnd - 0.05) recordU(liveIpc, x, y, alpha)
+      })
+
+      // (5) TBR1+ 어린 뉴런 20개
+      let labelNeuPos = null
+      let fallbackNeuPos = null
+      budData.neurons.forEach((n) => {
+        if (time < n.birth) return
+        const pMig = phase(time, n.birth, n.arrive)
+        const alpha = clamp(pMig * 3.5)
+        const th = mixAngle(n.thStart, n.thEnd, n.origin === 'org' ? clamp(pMig * 1.4) : pMig)
+        const u = mix(n.uStart, n.uEnd, pMig)
+        const [x, y] = posOf(th, u)
+        if (n.id === budData.LABEL_NEU_ID) labelNeuPos = [x, y]
+        if (n.id === 'n_early_0') fallbackNeuPos = [x, y]
+        drawNeuronCell(pen, x, y, th, pMig, n.seed, alpha)
+
+        if (n.tracked) {
+          lineageRing(pen, x, y, 8.2 * s, 7.0 * s, th, alpha * trackOn, false)
+        }
+        if (n.origin === 'vz') {
+          const flBirth = flashFinite(time, n.birth, 0.65)
+          if (flBirth > 0) {
+            const [bx, by] = posOf(n.thStart, 0.09)
+            mitosisGlow(pen, bx, by, 7.5 * s, flBirth)
+          }
+        }
+        if (time >= T.zoomEnd - 0.05) recordU(liveNeu, x, y, alpha)
+      })
+
+      // (6) 추적 VZ radial glia의 점선 고리
+      if (trackOn > 0.01 && tVz) {
+        lineageRing(pen, tVz.x, tVz.y, 10.2 * s, 6.8 * s, tVz.th, trackOn, false)
+      }
+
+      // ---- 확대 Bud 이름표 (실제 세포 좌표를 직접 가리킴, 바닥 호와 겹침 없음) ----
+      const labBase = phase(time, 14.55, 15.2)
+      const labSvz = phase(time, 18.2, 19.0)
+      const labOrg = phase(time, 20.6, 21.5)
+      const labNeu = phase(time, 21.0, 22.0)
+      const labTrack = phase(time, 16.4, 17.2)
+
+      // Lumen 안쪽 2줄 이름표
+      txt(pen, cx, cy - 3, 'Lumen', labBase, { size: narrow ? 11 : 11.5, weight: 700, align: 'center', color: INK })
+      txt(pen, cx, cy + 10, '(apical)', labBase, { size: 11, weight: 400, align: 'center', color: SUB })
+
+      // 하단 회색 오가노이드 안쪽 조직 이름표
+      txt(pen, cx, vp.y + vp.h - (narrow ? 7 : 9), '오가노이드 안쪽 조직', labBase, { size: 11, weight: 600, align: 'center', color: INK })
+
+      const vzLabCell = vzState[budData.LABEL_VZ_IDX]
+      const vzTarget = vzLabCell ? [vzLabCell.x, vzLabCell.y] : posOf(-110 * DEG, 0.21)
+      const ncTarget = posOf(-168 * DEG, 0.01)
+      const bsTarget = posOf(-64 * DEG, 1.00)
+      const trTarget = trackAnchor || posOf(-46 * DEG, 0.50)
+      const ogTarget = labelOrgPos || posOf(150 * DEG, 0.58)
+      const svTarget = labelIpcPos || posOf(126 * DEG, 0.49)
+      const neTarget = labelNeuPos || posOf(40 * DEG, 0.84)
+
+      if (narrow) {
+        // 왼쪽 위: VZ + N-cadherin
+        txt(pen, vp.x + 6, vp.y + 18, 'VZ', labBase, { size: 11, weight: 700, color: C_RG_TEXT })
+        txt(pen, vp.x + 6, vp.y + 31, '(PAX6+ SOX2+)', labBase, { size: 11, weight: 400, color: INK })
+        leader(pen, [[vp.x + 86, vp.y + 24], vzTarget], labBase)
+
+        txt(pen, vp.x + 6, vp.y + 52, 'N-cadherin', labBase, { size: 11, weight: 700, color: INK })
+        leader(pen, [[vp.x + 68, vp.y + 49], ncTarget], labBase)
+
+        // 오른쪽 위: 바깥쪽 표면 + 추적 계보
+        txt(pen, vp.x + vp.w - 6, vp.y + 18, '바깥쪽 표면', labBase, { size: 11, weight: 700, align: 'right', color: INK })
+        txt(pen, vp.x + vp.w - 6, vp.y + 31, '(basal)', labBase, { size: 11, weight: 400, align: 'right', color: SUB })
+        leader(pen, [[vp.x + vp.w - 66, vp.y + 22], bsTarget], labBase)
+
+        txt(pen, vp.x + vp.w - 6, vp.y + 54, '추적 계보', labTrack, { size: 11, weight: 700, align: 'right', color: INK })
+        leader(pen, [[vp.x + vp.w - 56, vp.y + 51], trTarget], labTrack)
+
+        // 왼쪽 아래: SOX2+ oRG + SVZ (바닥 이웃 bud 호 위로 충분히 띄움)
+        txt(pen, vp.x + 6, vp.y + 226, 'SOX2+ oRG', labOrg, { size: 11, weight: 700, color: C_RG_TEXT })
+        leader(pen, [[vp.x + 70, vp.y + 223], ogTarget], labOrg)
+
+        txt(pen, vp.x + 6, vp.y + 250, 'SVZ', labSvz, { size: 11, weight: 700, color: C_IPC_N })
+        txt(pen, vp.x + 6, vp.y + 263, '(TBR2+ IPC)', labSvz, { size: 11, weight: 400, color: INK })
+        leader(pen, [[vp.x + 74, vp.y + 255], svTarget], labSvz)
+
+        // 오른쪽 아래: TBR1+ 뉴런
+        txt(pen, vp.x + vp.w - 6, vp.y + 254, 'TBR1+ 뉴런', labNeu, { size: 11, weight: 700, align: 'right', color: C_NEU_TEXT })
+        leader(pen, [[vp.x + vp.w - 70, vp.y + 250], neTarget], labNeu)
+      } else {
+        // 왼쪽 위: VZ + N-cadherin
+        txt(pen, vp.x + 10, vp.y + 22, 'VZ', labBase, { size: 11.5, weight: 700, color: C_RG_TEXT })
+        txt(pen, vp.x + 10, vp.y + 36, '(PAX6+ SOX2+)', labBase, { size: 11, weight: 400, color: INK })
+        leader(pen, [[vp.x + 92, vp.y + 28], vzTarget], labBase)
+
+        txt(pen, vp.x + 10, vp.y + 62, 'N-cadherin', labBase, { size: 11.5, weight: 700, color: INK })
+        leader(pen, [[vp.x + 76, vp.y + 58], ncTarget], labBase)
+
+        // 오른쪽 위: 바깥쪽 표면 + 추적 계보
+        txt(pen, vp.x + vp.w - 10, vp.y + 22, '바깥쪽 표면', labBase, { size: 11.5, weight: 700, align: 'right', color: INK })
+        txt(pen, vp.x + vp.w - 10, vp.y + 36, '(basal)', labBase, { size: 11, weight: 400, align: 'right', color: SUB })
+        leader(pen, [[vp.x + vp.w - 72, vp.y + 26], bsTarget], labBase)
+
+        txt(pen, vp.x + vp.w - 10, vp.y + 64, '추적 계보', labTrack, { size: 11.5, weight: 700, align: 'right', color: INK })
+        leader(pen, [[vp.x + vp.w - 64, vp.y + 60], trTarget], labTrack)
+
+        // 왼쪽 아래: SOX2+ oRG + SVZ (바닥 이웃 bud 호 위로 충분히 띄움)
+        txt(pen, vp.x + 10, vp.y + 270, 'SOX2+ oRG', labOrg, { size: 11.5, weight: 700, color: C_RG_TEXT })
+        leader(pen, [[vp.x + 78, vp.y + 266], ogTarget], labOrg)
+
+        txt(pen, vp.x + 10, vp.y + 298, 'SVZ', labSvz, { size: 11.5, weight: 700, color: C_IPC_N })
+        txt(pen, vp.x + 10, vp.y + 312, '(TBR2+ IPC)', labSvz, { size: 11, weight: 400, color: INK })
+        leader(pen, [[vp.x + 80, vp.y + 303], svTarget], labSvz)
+
+        // 오른쪽 아래: TBR1+ 뉴런
+        txt(pen, vp.x + vp.w - 10, vp.y + 294, 'TBR1+ 뉴런', labNeu, { size: 11.5, weight: 700, align: 'right', color: C_NEU_TEXT })
+        leader(pen, [[vp.x + vp.w - 76, vp.y + 290], neTarget], labNeu)
+      }
+
+      pen.restore()
+    }
+
+    pen.restore()
+
+    return { liveRg, liveIpc, liveNeu }
+  }
+
+  /* ---- 오른쪽(좁은 배치에서는 아래) 실시간 분포 곡선 카드 ---- */
+  function renderPlotCard(pen, time, ebLive, budLive) {
+    const { plotCard: pc, plot: pl, narrow } = P
+    card(pen, pc)
+
+    const isBudAxis = time >= T.zoomStart
+    const titleStr = isBudAxis ? 'Bud 벽의 방사 방향 세포 분포' : 'EB 반지름 방향 세포 분포'
+    txt(pen, pc.x + 12, pc.y + (narrow ? 19 : 21), titleStr, 1, { size: narrow ? 11.5 : 12.5, weight: 700 })
+    txt(pen, pc.x + 12, pc.y + (narrow ? 36 : 42), '상대 세포 밀도 (모의)', 1, { size: 11, weight: 400, color: SUB })
+
+    pen.save()
+    pen.fillStyle = '#fbfcfd'
+    pen.fillRect(pl.x, pl.y, pl.w, pl.h)
+
+    const budAlpha = phase(time, T.zoomEnd - 0.1, T.zoomEnd + 0.35)
+    if (budAlpha > 0.01) {
+      const pNeuTint = phase(time, 20.0, 27.5)
+      const bgGrad = pen.createLinearGradient(pl.x, 0, pl.x + pl.w, 0)
+      bgGrad.addColorStop(0, `rgba(0,160,135,${0.08 * budAlpha})`)
+      bgGrad.addColorStop(0.34, `rgba(0,160,135,${0.07 * budAlpha})`)
+      bgGrad.addColorStop(0.36, `rgba(227,224,214,${0.32 * budAlpha})`)
+      bgGrad.addColorStop(0.60, `rgba(227,224,214,${0.32 * budAlpha})`)
+      bgGrad.addColorStop(0.76, `rgba(251,230,226,${(0.18 + 0.36 * pNeuTint) * budAlpha})`)
+      bgGrad.addColorStop(1, `rgba(251,230,226,${(0.18 + 0.36 * pNeuTint) * budAlpha})`)
+      pen.fillStyle = bgGrad
+      pen.fillRect(pl.x, pl.y, pl.w, pl.h)
+    }
+
+    pen.strokeStyle = 'rgba(38,56,58,0.08)'
+    pen.lineWidth = 1
+    for (const frac of [0.25, 0.5, 0.75]) {
+      const gy = pl.y + pl.h * frac
+      pen.beginPath()
+      pen.moveTo(pl.x, gy)
+      pen.lineTo(pl.x + pl.w, gy)
+      pen.stroke()
+    }
+
+    const maxH = pl.h * (narrow ? 0.74 : 0.78) // 위쪽 N-cadherin 및 봉우리 이름표 여유 확보
+    const baseY = pl.y + pl.h
+
+    const plotCurve = (vals, norm, color, fillAlpha, { dashed = false, width = 2.0, alpha = 1 } = {}) => {
+      if (alpha <= 0.01) return
+      pen.save()
+      pen.beginPath()
+      pen.rect(pl.x, pl.y, pl.w, pl.h)
+      pen.clip()
+      pen.globalAlpha *= alpha
+
+      pen.beginPath()
+      pen.moveTo(pl.x, baseY)
+      for (let i = 0; i < GRID; i++) {
+        const px = pl.x + XS[i] * pl.w
+        const py = baseY - clamp(vals[i] / norm) * maxH
+        pen.lineTo(px, py)
+      }
+      pen.lineTo(pl.x + pl.w, baseY)
+      pen.closePath()
+      pen.fillStyle = rgba(color, fillAlpha)
+      pen.fill()
+
+      pen.beginPath()
+      for (let i = 0; i < GRID; i++) {
+        const px = pl.x + XS[i] * pl.w
+        const py = baseY - clamp(vals[i] / norm) * maxH
+        if (i === 0) pen.moveTo(px, py)
+        else pen.lineTo(px, py)
+      }
+      pen.strokeStyle = rgba(color, 1)
+      pen.lineWidth = width
+      pen.lineJoin = 'round'
+      if (dashed) pen.setLineDash([5, 3.5])
+      pen.stroke()
+      pen.setLineDash([])
+      pen.restore()
+    }
+
+    // 0~12.3초 EB 곡선 / 12.3~14.8초 비움 / 14.8~35.0초 Bud 곡선
+    if (time < T.zoomStart) {
+      const ebFade = 1 - phase(time, T.zoomStart - 0.25, T.zoomStart)
+      const dHpsc = kdeEB(ebLive.ebHpsc)
+      const dOther = kdeEB(ebLive.ebOther)
+      const dRg = kdeEB(ebLive.ebRg)
+
+      const maxHpsc = Math.max(...dHpsc)
+      const maxOther = Math.max(...dOther)
+      const maxRg = Math.max(...dRg)
+
+      if (maxHpsc > 0.05) {
+        plotCurve(dHpsc, EB_NORM, C_HPSC, 0.14, { width: 2.1, alpha: ebFade })
+        const a = clamp(maxHpsc / (EB_FLAT_VAL * 0.4)) * ebFade
+        const py = baseY - clamp(dHpsc[30] / EB_NORM) * maxH - 8
+        txt(pen, pl.x + pl.w * 0.5, py, 'hPSC', a, { size: 11, weight: 700, align: 'center', color: C_HPSC_N, halo: true })
+      }
+      if (maxOther > 0.05) {
+        plotCurve(dOther, EB_NORM, C_OTHER_N, 0.11, { dashed: true, width: 2.0, alpha: ebFade })
+        const a = clamp(maxOther / (EB_FLAT_VAL * 0.4)) * ebFade
+        // 왼쪽 구간 최고점 위로 동적 배치해 곡선과 겹치지 않음
+        let oi = 0
+        for (let i = 1; i <= 25; i++) if (dOther[i] > dOther[oi]) oi = i
+        const py = Math.max(pl.y + 13, baseY - clamp(dOther[oi] / EB_NORM) * maxH - 8)
+        txt(pen, pl.x + pl.w * 0.22, py, '다른 세포', a, { size: 11, weight: 700, align: 'center', color: INK, halo: true })
+      }
+      if (maxRg > 0.05) {
+        plotCurve(dRg, EB_NORM, C_RG, 0.14, { width: 2.1, alpha: ebFade })
+        const a = clamp(maxRg / (EB_FLAT_VAL * 0.4)) * ebFade
+        let ri = 35
+        for (let i = 36; i < GRID; i++) if (dRg[i] > dRg[ri]) ri = i
+        const py = Math.max(pl.y + 13, baseY - clamp(dRg[ri] / EB_NORM) * maxH - 8)
+        txt(pen, pl.x + pl.w * 0.77, py, 'Neuroectoderm', a, { size: 11, weight: 700, align: 'center', color: C_RG_TEXT, halo: true })
+      }
+    } else if (time >= T.zoomEnd - 0.05) {
+      const dRg = kdeBud(budLive.liveRg)
+      const dIpc = kdeBud(budLive.liveIpc)
+      const dNeu = kdeBud(budLive.liveNeu)
+
+      // N-cadherin apical 기준선 (u = 0)
+      pen.save()
+      pen.strokeStyle = rgba(INK, 0.9 * budAlpha)
+      pen.lineWidth = 2.6
+      pen.beginPath()
+      pen.moveTo(pl.x + 1.3, pl.y + 2)
+      pen.lineTo(pl.x + 1.3, baseY)
+      pen.stroke()
+      pen.restore()
+      txt(pen, pl.x + 6, pl.y + 11, 'N-cadherin', budAlpha, { size: 11, weight: 600, color: INK, halo: true })
+
+      // 세 곡선
+      plotCurve(dRg, BUD_DMAX, C_RG, 0.14, { width: 2.0, alpha: budAlpha })
+      plotCurve(dIpc, BUD_DMAX, C_IPC_LINE, 0.18, { dashed: true, width: 2.0, alpha: budAlpha })
+      plotCurve(dNeu, BUD_DMAX, C_NEU, 0.14, { width: 2.4, alpha: budAlpha })
+
+      // 1) VZ 주봉우리
+      let vzIdx = 0
+      for (let i = 1; i <= 24; i++) if (dRg[i] > dRg[vzIdx]) vzIdx = i
+      if (dRg[vzIdx] > 0.5) {
+        const vx = pl.x + XS[vzIdx] * pl.w
+        const vy = baseY - clamp(dRg[vzIdx] / BUD_DMAX) * maxH
+        pen.fillStyle = rgba(C_RG, budAlpha)
+        pen.strokeStyle = '#fff'
+        pen.lineWidth = 1.4
+        pen.beginPath()
+        pen.arc(vx, vy, 3.8, 0, TAU)
+        pen.fill()
+        pen.stroke()
+        // N-cadherin(왼쪽 위)과 겹치지 않게 꼭짓점 오른쪽 위 여유 공간에 배치
+        txt(pen, vx + (narrow ? 15 : 14), vy - (narrow ? 2 : 5), 'VZ', budAlpha, { size: 11, weight: 700, align: 'center', color: INK, halo: true })
+      }
+
+      // 2) IPC 봉우리
+      let ipcIdx = 18
+      for (let i = 19; i <= 43; i++) if (dIpc[i] > dIpc[ipcIdx]) ipcIdx = i
+      const ipcVis = clamp(dIpc[ipcIdx] / (BUD_DMAX * 0.14)) * budAlpha
+      if (ipcVis > 0.05) {
+        const ix = pl.x + XS[ipcIdx] * pl.w
+        const iy = baseY - clamp(dIpc[ipcIdx] / BUD_DMAX) * maxH
+        pen.fillStyle = rgba(C_IPC_LINE, ipcVis)
+        pen.strokeStyle = '#fff'
+        pen.lineWidth = 1.3
+        pen.fillRect(ix - 3.4, iy - 3.4, 6.8, 6.8)
+        pen.strokeRect(ix - 3.4, iy - 3.4, 6.8, 6.8)
+        txt(pen, ix - 2, iy - 8, 'IPC', ipcVis, { size: 11, weight: 700, align: 'center', color: INK, halo: true })
+      }
+
+      // 3) oRG 바깥 어깨 (u = 0.567 -> 위쪽 열린 공간에 짧은 지시선으로 배치해 빨간 뉴런 곡선·가로축과 겹침 차단)
+      const orgVis = phase(time, 23.0, 25.0) * budAlpha
+      if (orgVis > 0.05) {
+        const orgIdx = 34 // u = 0.567
+        const ox = pl.x + XS[orgIdx] * pl.w
+        const oy = baseY - clamp(dRg[orgIdx] / BUD_DMAX) * maxH
+        pen.fillStyle = rgba(C_RG, orgVis)
+        pen.strokeStyle = '#fff'
+        pen.lineWidth = 1.3
+        pen.beginPath()
+        pen.arc(ox, oy, 3.2, 0, TAU)
+        pen.fill()
+        pen.stroke()
+        // IPC 봉우리 오른쪽 위 열린 공간(u ≈ 0.625, 곡선 위 여백)으로 짧은 지시선 연결
+        const lx = pl.x + pl.w * (narrow ? 0.64 : 0.645)
+        const ly = pl.y + (narrow ? 34 : 56)
+        pen.save()
+        pen.lineCap = 'round'
+        pen.beginPath()
+        pen.moveTo(ox + 1.5, oy - 3.5)
+        pen.lineTo(lx - 2, ly + 4)
+        pen.strokeStyle = `rgba(255,255,255,${0.88 * orgVis})`
+        pen.lineWidth = 2.6
+        pen.stroke()
+        pen.strokeStyle = rgba(C_RG_TEXT, 0.8 * orgVis)
+        pen.lineWidth = 1.0
+        pen.stroke()
+        pen.restore()
+        txt(pen, lx, ly, 'oRG', orgVis, { size: 11, weight: 700, align: 'center', color: C_RG_TEXT, halo: true })
+      }
+
+      // 4) 뉴런 봉우리 (u >= 0.72 바깥 구간 기준, 초기에도 IPC 곡선과 겹치지 않게 오른쪽 여백 유지)
+      let neuIdx = 44
+      for (let i = 45; i < GRID; i++) if (dNeu[i] > dNeu[neuIdx]) neuIdx = i
+      const neuVis = clamp(dNeu[neuIdx] / (BUD_DMAX * 0.14)) * budAlpha
+      if (neuVis > 0.05) {
+        const nx = pl.x + XS[neuIdx] * pl.w
+        const ny = baseY - clamp(dNeu[neuIdx] / BUD_DMAX) * maxH
+        pen.fillStyle = rgba(C_NEU, neuVis)
+        pen.strokeStyle = '#fff'
+        pen.lineWidth = 1.3
+        pen.beginPath()
+        pen.moveTo(nx, ny - 4.4)
+        pen.lineTo(nx + 4.0, ny + 3.2)
+        pen.lineTo(nx - 4.0, ny + 3.2)
+        pen.closePath()
+        pen.fill()
+        pen.stroke()
+        const nlx = Math.max(pl.x + pl.w * 0.80, nx)
+        txt(pen, nlx, Math.max(pl.y + 13, ny - 9), '뉴런', neuVis, { size: 11, weight: 700, align: 'center', color: INK, halo: true })
+      }
+    }
+
+    // 축선
+    pen.strokeStyle = rgba(INK, 0.55)
+    pen.lineWidth = 1.1
+    pen.beginPath()
+    pen.moveTo(pl.x, pl.y)
+    pen.lineTo(pl.x, pl.y + pl.h)
+    pen.lineTo(pl.x + pl.w, pl.y + pl.h)
+    pen.stroke()
+    pen.fillStyle = rgba(INK, 0.65)
+    pen.beginPath()
+    pen.moveTo(pl.x + pl.w + 2, pl.y + pl.h)
+    pen.lineTo(pl.x + pl.w - 5, pl.y + pl.h - 3)
+    pen.lineTo(pl.x + pl.w - 5, pl.y + pl.h + 3)
+    pen.closePath()
+    pen.fill()
+
+    const axY = pl.y + pl.h + 15
+    const leftAxis = isBudAxis ? 'Lumen (apical)' : 'EB 중심'
+    const rightAxis = isBudAxis ? (narrow ? '표면 (basal)' : '바깥쪽 표면 (basal)') : 'EB 표면'
+    txt(pen, pl.x, axY, leftAxis, 1, { size: 11, weight: 600, color: INK })
+    txt(pen, pl.x + pl.w, axY, rightAxis, 1, { size: 11, weight: 600, align: 'right', color: INK })
+    txt(pen, pl.x + pl.w * 0.5, axY, '→', 0.7, { size: 11, weight: 400, align: 'center', color: SUB })
+
+    if (narrow) {
+      const divY = pl.y + pl.h + 25
+      pen.strokeStyle = 'rgba(38,56,58,0.1)'
+      pen.lineWidth = 1
+      pen.beginPath()
+      pen.moveTo(pc.x + 10, divY)
+      pen.lineTo(pc.x + pc.w - 10, divY)
+      pen.stroke()
+
+      const stepIdx = activeStep(time)
+      const shortSteps = ['1. EB 형성', '2. Neuroectoderm', '3. Matrigel, lumen', '4. Bioreactor 층 형성']
+      shortSteps.forEach((label, i) => {
+        const col = i % 2
+        const row = Math.floor(i / 2)
+        const bx = pc.x + 10 + col * 158
+        const by = divY + 6 + row * 22
+        const active = i === stepIdx
+        const done = i < stepIdx
+        if (active) {
+          pen.fillStyle = rgba(TEAL, 0.13)
+          roundRect(pen, bx, by, 154, 19, 4)
+          pen.fill()
+        }
+        pen.beginPath()
+        pen.arc(bx + 7, by + 9.5, 2.8, 0, TAU)
+        if (active || done) {
+          pen.fillStyle = rgba(TEAL, active ? 1 : 0.6)
+          pen.fill()
+        } else {
+          pen.strokeStyle = rgba(SUB, 0.55)
+          pen.lineWidth = 1.1
+          pen.stroke()
+        }
+        txt(pen, bx + 14, by + 13.5, label, 1, {
+          size: 11,
+          weight: active ? 700 : 400,
+          color: active ? TEAL : done ? INK : SUB,
+        })
+      })
+    } else {
+      if (isBudAxis && budAlpha > 0.05) {
+        const guideY = pl.y + pl.h + 34
+        txt(pen, pl.x + pl.w * 0.17, guideY, 'VZ', budAlpha * 0.85, { size: 11, weight: 600, align: 'center', color: C_RG_TEXT })
+        txt(pen, pl.x + pl.w * 0.51, guideY, 'SVZ', budAlpha * 0.85, { size: 11, weight: 600, align: 'center', color: C_IPC_N })
+        txt(pen, pl.x + pl.w * 0.84, guideY, '바깥 뉴런 층', budAlpha * 0.85, { size: 11, weight: 600, align: 'center', color: C_NEU_TEXT })
+      }
+    }
+
+    pen.restore()
+  }
+
+  /* ---- 4단계 진행 카드 (넓은 배치 전용) ---- */
+  function activeStep(time) {
+    if (time < T.ebEnd) return 0
+    if (time < T.niEnd) return 1
+    if (time < T.zoomEnd) return 2
+    return 3
+  }
+
+  function renderStepCard(pen, time) {
+    if (P.narrow) return
+    const sc = P.stepCard
+    card(pen, sc)
+    const idx = activeStep(time)
+    const rows = [
+      '1. 0~5일: hPSC EB 형성 (low bFGF)',
+      '2. 6~10일: 최소 배지, neuroectoderm',
+      '3. 11~15일: Matrigel, lumen 형성',
+      '4. 15~35일: spinning bioreactor, 층 형성',
+    ]
+    rows.forEach((label, i) => {
+      const rx = sc.x + 10
+      const ry = sc.y + 10 + i * 25
+      const rw = sc.w - 20
+      const rh = 22
+      const active = i === idx
+      const done = i < idx
+      if (active) {
+        pen.fillStyle = rgba(TEAL, 0.12)
+        roundRect(pen, rx, ry, rw, rh, 5)
+        pen.fill()
+        pen.fillStyle = rgba(TEAL, 1)
+        roundRect(pen, rx, ry + 2, 3, rh - 4, 1.5)
+        pen.fill()
+      }
+      pen.beginPath()
+      pen.arc(rx + 12, ry + rh / 2, 3.0, 0, TAU)
+      if (active || done) {
+        pen.fillStyle = rgba(TEAL, active ? 1 : 0.6)
+        pen.fill()
+      } else {
+        pen.strokeStyle = rgba(SUB, 0.5)
+        pen.lineWidth = 1.1
+        pen.stroke()
+      }
+      txt(pen, rx + 21, ry + 15, label, 1, {
+        size: 11,
+        weight: active ? 700 : 400,
+        color: active ? TEAL : done ? INK : SUB,
+      })
+    })
+  }
+
+  /* ---- 하단 범례 카드 ---- */
+  function renderLegend(pen) {
+    const lc = P.legCard
+    card(pen, lc)
+    const items = [
+      { key: 'hpsc', label: 'hPSC' },
+      { key: 'other', label: '다른 세포' },
+      { key: 'mat', label: 'Matrigel (ECM)' },
+      { key: 'ncad', label: 'N-cadherin' },
+      { key: 'rg', label: 'Radial glia (SOX2+)' },
+      { key: 'ipc', label: 'IPC (TBR2+)' },
+      { key: 'neu', label: '뉴런 (TBR1+)' },
+      { key: 'track', label: '추적 계보 (점선 고리)' },
+    ]
+
+    const drawSwatch = (key, x, y) => {
+      pen.save()
+      if (key === 'hpsc') {
+        pen.fillStyle = rgba(C_HPSC)
+        pen.strokeStyle = rgba(INK, 0.85)
+        pen.lineWidth = 0.9
+        pen.beginPath()
+        pen.arc(x + 6, y, 5, 0, TAU)
+        pen.fill()
+        pen.stroke()
+        pen.fillStyle = rgba(C_HPSC_N)
+        pen.beginPath()
+        pen.arc(x + 6, y, 2.2, 0, TAU)
+        pen.fill()
+      } else if (key === 'other') {
+        pen.fillStyle = rgba(C_OTHER)
+        pen.strokeStyle = rgba(INK, 0.85)
+        pen.lineWidth = 0.9
+        pen.beginPath()
+        pen.arc(x + 6, y, 5, 0, TAU)
+        pen.fill()
+        pen.stroke()
+        pen.fillStyle = rgba(C_OTHER_N)
+        pen.beginPath()
+        pen.arc(x + 6, y, 2.2, 0, TAU)
+        pen.fill()
+      } else if (key === 'mat') {
+        pen.fillStyle = rgba(C_MATRIGEL)
+        pen.strokeStyle = rgba(C_MAT_EDGE)
+        pen.lineWidth = 1.1
+        roundRect(pen, x, y - 4.5, 13, 9, 2.5)
+        pen.fill()
+        pen.stroke()
+      } else if (key === 'ncad') {
+        pen.strokeStyle = rgba(INK, 0.95)
+        pen.lineWidth = 3.2
+        pen.lineCap = 'round'
+        pen.beginPath()
+        pen.moveTo(x + 1, y)
+        pen.lineTo(x + 13, y)
+        pen.stroke()
+      } else if (key === 'rg') {
+        pen.strokeStyle = rgba(C_RG)
+        pen.lineWidth = 2.0
+        pen.beginPath()
+        pen.moveTo(x, y)
+        pen.lineTo(x + 15, y)
+        pen.stroke()
+        pen.fillStyle = rgba(C_RG)
+        pen.strokeStyle = '#fff'
+        pen.lineWidth = 1.0
+        pen.beginPath()
+        pen.arc(x + 7.5, y, 3.6, 0, TAU)
+        pen.fill()
+        pen.stroke()
+      } else if (key === 'ipc') {
+        pen.strokeStyle = rgba(C_IPC_LINE)
+        pen.lineWidth = 2.0
+        pen.setLineDash([4, 2.5])
+        pen.beginPath()
+        pen.moveTo(x, y)
+        pen.lineTo(x + 15, y)
+        pen.stroke()
+        pen.setLineDash([])
+        pen.fillStyle = rgba(C_IPC)
+        pen.strokeStyle = '#fff'
+        pen.lineWidth = 1.0
+        pen.fillRect(x + 4.3, y - 3.2, 6.4, 6.4)
+        pen.strokeRect(x + 4.3, y - 3.2, 6.4, 6.4)
+      } else if (key === 'neu') {
+        pen.strokeStyle = rgba(C_NEU)
+        pen.lineWidth = 2.3
+        pen.beginPath()
+        pen.moveTo(x, y)
+        pen.lineTo(x + 15, y)
+        pen.stroke()
+        pen.fillStyle = rgba(C_NEU)
+        pen.strokeStyle = '#fff'
+        pen.lineWidth = 1.0
+        pen.beginPath()
+        pen.moveTo(x + 7.5, y - 4.0)
+        pen.lineTo(x + 11.2, y + 3.0)
+        pen.lineTo(x + 3.8, y + 3.0)
+        pen.closePath()
+        pen.fill()
+        pen.stroke()
+      } else if (key === 'track') {
+        lineageRing(pen, x + 7.5, y, 5.5, 5.5, 0, 1, false)
+      }
+      pen.restore()
+    }
+
+    if (P.narrow) {
+      items.forEach((it, i) => {
+        const col = i % 2
+        const row = Math.floor(i / 2)
+        const ix = lc.x + 12 + col * 162
+        const iy = lc.y + 16 + row * 21
+        drawSwatch(it.key, ix, iy - 3.5)
+        txt(pen, ix + 20, iy, it.label, 1, { size: 11, weight: 600, color: INK })
+      })
+    } else {
+      const colX = [lc.x + 14, lc.x + 178, lc.x + 350, lc.x + 522]
+      items.forEach((it, i) => {
+        const col = i % 4
+        const row = Math.floor(i / 4)
+        const ix = colX[col]
+        const iy = lc.y + 16 + row * 20
+        drawSwatch(it.key, ix, iy - 3.5)
+        txt(pen, ix + 21, iy, it.label, 1, { size: 11, weight: 600, color: INK })
+      })
+    }
+  }
+
+  /* ---- 상단 헤더 및 배양 일수 배지 ---- */
+  function dayBadgeText(time) {
+    if (time < T.ebEnd) return '배양 0~5일'
+    if (time < T.niEnd) return '배양 6~10일'
+    if (time < T.zoomEnd) return '배양 11~15일'
+    if (time < T.midEnd) return '배양 15~25일'
+    if (time < T.settle) return '배양 25~35일'
+    return '약 30~35일'
+  }
+
+  function renderHeader(pen, time) {
+    const { W, narrow } = P
+    const badge = dayBadgeText(time)
+    if (narrow) {
+      txt(pen, 10, 20, '인간 hPSC (unguided 오가노이드)', 1, { size: 11.5, weight: 700, color: INK })
+      txt(pen, W - 10, 20, '모의 데이터', 1, { size: 11, weight: 400, align: 'right', color: SUB })
+      txt(pen, 10, 39, '영역 지정 morphogen 없음', 1, { size: 11, weight: 400, color: SUB })
+      const bw = 84
+      const bx = W - 10 - bw
+      pen.fillStyle = rgba(TEAL, 0.12)
+      pen.strokeStyle = rgba(TEAL, 0.38)
+      pen.lineWidth = 1
+      roundRect(pen, bx, 26, bw, 19, 9.5)
+      pen.fill()
+      pen.stroke()
+      txt(pen, bx + bw / 2, 39, badge, 1, { size: 11, weight: 700, align: 'center', color: TEAL })
+    } else {
+      txt(pen, 14, 26, '인간 hPSC (unguided 오가노이드, 영역 지정 morphogen 없음)', 1, { size: 12.5, weight: 700, color: INK })
+      txt(pen, W - 14, 26, '모의 데이터', 1, { size: 11.5, weight: 400, align: 'right', color: SUB })
+      const bw = 92
+      const bx = W - 82 - bw
+      pen.fillStyle = rgba(TEAL, 0.12)
+      pen.strokeStyle = rgba(TEAL, 0.38)
+      pen.lineWidth = 1
+      roundRect(pen, bx, 10, bw, 22, 11)
+      pen.fill()
+      pen.stroke()
+      txt(pen, bx + bw / 2, 25, badge, 1, { size: 11.5, weight: 700, align: 'center', color: TEAL })
+    }
+  }
+
+  /* ---- 메인 그리기 함수 (오직 time만의 함수) ---- */
+  function paint(pen, time) {
+    const { W, H, secCard: sc, narrow } = P
+    pen.globalAlpha = 1
+    pen.setLineDash([])
+    pen.fillStyle = BG
+    pen.fillRect(0, 0, W, H)
+
+    renderHeader(pen, time)
+
+    card(pen, sc)
+    let secTitle = 'Embryoid body (EB) 단면'
+    if (time >= 14.3) secTitle = '확대한 피질 유사 bud 단면'
+    else if (time >= T.niEnd) secTitle = 'Matrigel 포매와 bud 출현'
+    txt(pen, sc.x + 12, sc.y + (narrow ? 19 : 21), secTitle, 1, { size: narrow ? 11.5 : 12.5, weight: 700, color: INK })
+
+    let ebLive = { ebHpsc: [], ebOther: [], ebRg: [] }
+    let budLive = { liveRg: [], liveIpc: [], liveNeu: [] }
+
+    if (time < 14.7) {
+      ebLive = renderEBAndCollect(pen, time)
+    }
+    if (time > 14.15) {
+      budLive = renderBudAndCollect(pen, time)
+    }
+
+    renderPlotCard(pen, time, ebLive, budLive)
+    renderStepCard(pen, time)
+    renderLegend(pen)
+  }
+
+  conceptAnimation({
+    seconds: T.end,
+    size: ({ narrow }) => (narrow ? [350, 730] : [722, 502]),
+    setup,
+    paint,
+    caption(time) {
+      if (time < T.ebEnd) return '영역 지정 morphogen 없이 hPSC가 모여 EB를 이룬다. 아직 안팎 극성이 없다.'
+      if (time < T.niEnd) return '최소 neural induction 배지에서 바깥이 neuroectoderm, 안쪽은 다른 세포가 된다.'
+      if (time < T.zoomEnd) return 'Matrigel이 바깥(basal)을 받치자 bud 안에 lumen(apical)이 열린다. Bud 하나를 확대한다.'
+      if (time < T.midEnd) return 'Lumen 둘레 VZ의 radial glia가 분열해 SVZ의 TBR2+ IPC와 초기 TBR1+ 뉴런을 만든다. 점선 고리가 한 계보를 따른다.'
+      if (time < T.settle) return '점선 고리의 IPC가 분열하고 oRG도 더해지며 새 TBR1+ 뉴런이 basal process를 따라 바깥층으로 이주한다.'
+      return '영역 지정 morphogen 없이도 안쪽부터 VZ, SVZ, TBR1+ 뉴런이 쌓인다. 바깥 경계는 생체보다 흐리다.'
+    },
+    alt: () => '영역 지정 morphogen 없이 인간 hPSC가 EB와 neuroectoderm, Matrigel 속 lumen을 품은 bud를 이루고, 확대된 피질 유사 bud에서 안쪽 VZ의 PAX6+ SOX2+ radial glia가 분열해 SVZ의 TBR2+ IPC와 SOX2+ oRG, 바깥층 TBR1+ 뉴런을 차례로 쌓으며 방사 방향 분포 곡선이 세 봉우리로 갈라지는 self-organization 과정. 모의 데이터.',
+  })
+})()
+</script>
+</body>
+</html>
