@@ -17,6 +17,14 @@ Adjacency matrix에서는 다시 topological overlap을 계산한다. Topologica
 
 모듈이 정해지면 모듈마다 module eigengene과 hub gene을 구한다(그림 4-1e). Module eigengene은 모듈에 속한 유전자들의 발현을 대표하는 값으로, 발현 값의 first principal component(첫 번째 주성분)다. 유전자 수백 개의 발현을 곡선 하나로 줄여 주므로 모듈이 나이, 뇌 영역, 질환과 어떤 관계인지를 살필 때 쓴다. Hub gene은 모듈 안에서 다른 유전자들과 가장 강하게 연결된 유전자다. 많은 노선이 모이는 공항 허브를 떠올리면 된다. Hub gene의 발현은 대체로 module eigengene과 correlation이 높으므로 모듈의 생물학적 기능을 짐작하는 단서가 된다. 뇌 발달 네트워크에서는 transcription factor(전사인자, TF)가 hub gene인 모듈이 보고되었다. Kang et al. 연구의 한 모듈에서는 *TBR1*, *FEZF2*, *FOXG1*, *SATB2*, *NEUROD6*, *EMX1* 같은 TF가 hub gene이었다. 다만 hub gene은 correlation으로 정해지므로 모듈의 다른 유전자를 조절한다는 증거는 되지 못한다(van Dam et al., 2018). Hub gene을 억제했을 때 모듈 전체가 변하는지는 실험으로 따로 확인해야 한다.
 
+<iframe src="../assets/animations/modules-emerge.html" title="표본이 쌓이면서 co-expression 모듈이 드러나는 과정" loading="lazy" style="display:block;width:100%;height:560px;margin:1.5em 0 1em;border:0">
+
+![표본이 쌓이면서 co-expression 모듈이 드러나는 과정](../assets/animations/modules-emerge.png)
+
+</iframe>
+
+위 애니메이션은 표본이 쌓이면서 모듈이 드러나는 과정을 보여 준다. 나이가 다른 사람의 뇌 표본을 하나씩 더할 때마다 유전자 24개의 모든 쌍에서 correlation을 다시 계산했다(모의 데이터). 표본이 4개뿐이면 따로 변하는 유전자 사이에도 우연히 강한 correlation이 나오고 이런 연결은 거듭제곱해도 남는다. 표본이 40개로 늘면 우연히 생긴 연결은 사라지고 여러 표본에서 함께 오르내리는 유전자 사이의 연결이 남아 모듈 세 개로 묶인다. 유전자 7개는 어느 모듈에도 들지 않는다. 아래에 남겨 둔 표본 4개의 네트워크도 표본 40개로 정한 모듈의 색으로 칠했다. 표본을 나이순으로 놓으면 모듈 1은 태아기 초반, 모듈 2는 태아기 후반, 모듈 3은 출생 후에 발현이 높다. 표본 40개는 이 예를 위해 고른 수다.
+
 
 # 뇌 발달의 transcriptome 타임라인
 
