@@ -9,7 +9,7 @@
 * [Chapter 1. 왜 뇌 유전체를 연구하는가](part1/chapter1.md)
 * [Chapter 2. 시공간 전사체의 탄생](part1/chapter2.md)
 * [Chapter 3. BrainSpan과 태아 뇌 전사체](part1/chapter3.md)
-* [Chapter 4. 유전자 co-expression 네트워크와 뇌 발달](part1/chapter4.md)
+* [Chapter 4. 유전자 co-expression network와 뇌 발달](part1/chapter4.md)
 
 ## Part 2. 단일 세포 시대의 뇌 아틀라스
 
