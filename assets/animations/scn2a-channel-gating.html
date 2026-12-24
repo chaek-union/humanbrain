@@ -1,0 +1,1438 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SCN2A 변이 방향에 따른 Nav1.2 채널 개폐와 뉴런 발화 변화</title>
+</head>
+<body>
+<noscript><img src="scn2a-channel-gating.png" alt="발달 중인 피질 pyramidal neuron의 AIS 계산 모델에서 GoF 변이, Typical, LoF 변이의 Nav1.2 채널 개폐, Na⁺ 유입 전류, membrane potential, 자극 세기별 발화 수와 누적 Na⁺ 유입량이 반대로 갈라진다" style="width:100%"></noscript>
+<script src="player.js"></script>
+<script>
+/*
+ * 21장. 같은 SCN2A 유전자의 변이라도 Nav1.2 채널 개폐 동역학을 어느 방향으로 바꾸느냐에 따라
+ * 나트륨 이온 유입과 뉴런의 발화 문턱, 발화 수가 반대로 갈라지는 과정.
+ *
+ * 단일 구획 피질 pyramidal neuron AIS 계산 모델(Pospischil et al. 2008 계열 Traub-Miles 속도식)을
+ * 4차 Runge-Kutta(RK4, dt = 0.01 ms)로 직접 풀어 모든 파형, 개폐 변수, 발화 문턱, 발화 수,
+ * 누적 Na+ 유입량과 자극 세기별 발화 수 곡선을 계산한다. 모든 그림은 time만으로 정해진다.
+ */
+(() => {
+  const { clamp, mix, phase } = motion
+  const TAU = Math.PI * 2
+
+  /* ---- 색 규칙 (animation/index.md + part4/chapter21/colors.tsv) ---- */
+
+  const BG = '#e9eeee'
+  const INK = [38, 56, 58]
+  const TEAL = [45, 106, 106]
+  const MARK = [255, 205, 72] // 활성 동작 중에만 사용, 마지막 정지 화면(t=35)에는 0픽셀
+  const MEMB = [246, 223, 164] // colors.tsv tissue:membrane (#F6DFA4)
+  const C_WT = [166, 166, 166] // colors.tsv channel:nav12 (#A6A6A6)
+  const C_GOF = [140, 29, 24] // colors.tsv variant:gof (#8C1D18)
+  const C_TYP = [102, 115, 117] // Typical 파형 및 막대 (#667375)
+  const C_LOF = [0, 114, 178] // colors.tsv variant:lof (#0072B2)
+  const rgba = ([r, g, b], a = 1) => `rgba(${r},${g},${b},${a})`
+
+  /* ---- Hodgkin-Huxley RK4 ODE 계산 ---- */
+
+  const Cm = 1.0
+  const gNa = 46.0
+  const gK = 18.0
+  const gL = 0.35
+  const ENa = 50
+  const EK = -90
+  const EL = -70
+  const VT = -55
+  const xexp = (x) => (Math.abs(x) < 1e-6 ? 1 / (1 + x / 2 + (x * x) / 6) : x / (Math.exp(x) - 1))
+  const am = (V) => 0.32 * 4 * xexp((13 - (V - VT)) / 4)
+  const bm = (V) => 0.28 * 5 * xexp((V - VT - 40) / 5)
+  const ah = (V) => 0.128 * Math.exp((17 - (V - VT)) / 18)
+  const bh = (V) => 4 / (1 + Math.exp((40 - (V - VT)) / 5))
+  const an = (V) => 0.032 * 5 * xexp((15 - (V - VT)) / 5)
+  const bn = (V) => 0.5 * Math.exp((10 - (V - VT)) / 40)
+
+  function deriv(s, Iinj, cond) {
+    const [V, mw, hw, mg, hg, n] = s
+    const gHalf = gNa / 2
+    const Ina1 = gHalf * mw * mw * mw * hw * (V - ENa)
+    let Ina2 = 0
+    if (cond === 'typ') Ina2 = Ina1
+    else if (cond === 'gof') {
+      const heff = 0.985 * hg + 0.015
+      Ina2 = gHalf * mg * mg * mg * heff * (V - ENa)
+    }
+    const IK = gK * n * n * n * n * (V - EK)
+    const IL = gL * (V - EL)
+    const dV = (Iinj - (Ina1 + Ina2) - IK - IL) / Cm
+    const dmw = am(V) * (1 - mw) - bm(V) * mw
+    const dhw = ah(V) * (1 - hw) - bh(V) * hw
+    const Vg = V + 5.0
+    const dmg = am(Vg) * (1 - mg) - bm(Vg) * mg
+    const dhg = 2.0 * ah(V) * (1 - hg) - 0.52 * bh(V) * hg
+    const dn = an(V) * (1 - n) - bn(V) * n
+    return [dV, dmw, dhw, dmg, dhg, dn]
+  }
+
+  function stepRK4(s, Iinj, cond, dt) {
+    const k1 = deriv(s, Iinj, cond)
+    const s2 = [s[0] + 0.5 * dt * k1[0], s[1] + 0.5 * dt * k1[1], s[2] + 0.5 * dt * k1[2], s[3] + 0.5 * dt * k1[3], s[4] + 0.5 * dt * k1[4], s[5] + 0.5 * dt * k1[5]]
+    const k2 = deriv(s2, Iinj, cond)
+    const s3 = [s[0] + 0.5 * dt * k2[0], s[1] + 0.5 * dt * k2[1], s[2] + 0.5 * dt * k2[2], s[3] + 0.5 * dt * k2[3], s[4] + 0.5 * dt * k2[4], s[5] + 0.5 * dt * k2[5]]
+    const k3 = deriv(s3, Iinj, cond)
+    const s4 = [s[0] + dt * k3[0], s[1] + dt * k3[1], s[2] + dt * k3[2], s[3] + dt * k3[3], s[4] + dt * k3[4], s[5] + dt * k3[5]]
+    const k4 = deriv(s4, Iinj, cond)
+    const c = dt / 6
+    return [
+      s[0] + c * (k1[0] + 2 * k2[0] + 2 * k3[0] + k4[0]),
+      s[1] + c * (k1[1] + 2 * k2[1] + 2 * k3[1] + k4[1]),
+      s[2] + c * (k1[2] + 2 * k2[2] + 2 * k3[2] + k4[2]),
+      s[3] + c * (k1[3] + 2 * k2[3] + 2 * k3[3] + k4[3]),
+      s[4] + c * (k1[4] + 2 * k2[4] + 2 * k3[4] + k4[4]),
+      s[5] + c * (k1[5] + 2 * k2[5] + 2 * k3[5] + k4[5]),
+    ]
+  }
+
+  const CONDS = ['gof', 'typ', 'lof']
+  const DT = 0.01
+
+  // 조건별 resting potential 안정화(I_inj = 0, 60 ms) 1회 계산
+  const REST_STATE = {}
+  for (const c of CONDS) {
+    let s = [-70, 0.01, 0.99, 0.01, 0.99, 0.01]
+    for (let i = 0; i < 6000; i++) s = stepRK4(s, 0, c, DT)
+    REST_STATE[c] = s
+  }
+
+  function runSim(cond, totalMs, t0, t1, amp, saveEvery = 0) {
+    let s = REST_STATE[cond].slice()
+    const steps = Math.round(totalMs / DT)
+    let Qna = 0
+    const spikes = []
+    let above = false
+    let thrV = null
+    const rec = saveEvery ? [] : null
+    for (let i = 0; i <= steps; i++) {
+      const t = i * DT
+      const I = t >= t0 && t <= t1 ? amp : 0
+      const [V, mw, hw, mg, hg] = s
+      const gHalf = gNa / 2
+      const Ina1 = gHalf * mw * mw * mw * hw * (V - ENa)
+      const heff = 0.985 * hg + 0.015
+      const Ina2 = cond === 'typ' ? Ina1 : cond === 'gof' ? gHalf * mg * mg * mg * heff * (V - ENa) : 0
+      const Ina = Ina1 + Ina2
+      if (i < steps) Qna += -Ina * DT
+      if (thrV === null && V > -55) {
+        const dV = deriv(s, I, cond)[0]
+        if (dV > 15) thrV = V
+      }
+      if (!above && V > 0) {
+        above = true
+        spikes.push(t)
+      }
+      if (above && V < -20) above = false
+      if (saveEvery && i % saveEvery === 0) {
+        rec.push({ t, V, Ina, Ina1, Ina2, mw3: mw * mw * mw, hw, mg3: mg * mg * mg, hg, heff, Qna })
+      }
+      if (i < steps) s = stepRK4(s, I, cond, DT)
+    }
+    return { spikes, Qna, thrV, rec, totalMs, t0, t1, amp }
+  }
+
+  // 1회 짧은 자극(0.4~3.4 ms, I=22, 총 5.6 ms)
+  const SINGLE = {}
+  for (const c of CONDS) SINGLE[c] = runSim(c, 5.6, 0.4, 3.4, 22.0, 2)
+
+  // 지속 자극 12개 격자(5.50~8.25, 간격 0.25) 및 3개 대표 자극 파형 저장
+  const I_GRID = Array.from({ length: 12 }, (_, i) => +(5.5 + 0.25 * i).toFixed(2))
+  const FI_CURVE = { gof: [], typ: [], lof: [] }
+  const SUST = { weak: {}, mid: {}, strong: {} }
+  const THR_V = {}
+  for (const c of CONDS) {
+    for (const amp of I_GRID) {
+      const save = amp === 6.5 || amp === 7.5 || amp === 8.25 ? 5 : 0
+      const res = runSim(c, 70.0, 5.0, 65.0, amp, save)
+      FI_CURVE[c].push({ amp, count: res.spikes.length, Qna: res.Qna })
+      if (THR_V[c] === undefined && res.thrV !== null) THR_V[c] = res.thrV
+      if (amp === 6.5) SUST.weak[c] = res
+      if (amp === 7.5) SUST.mid[c] = res
+      if (amp === 8.25) SUST.strong[c] = res
+    }
+  }
+
+  // 시뮬레이션 기록 선형 보간
+  function sampleRec(rec, t) {
+    if (t <= rec[0].t) return rec[0]
+    const last = rec[rec.length - 1]
+    if (t >= last.t) return last
+    const dtRec = rec[1].t - rec[0].t
+    const f = (t - rec[0].t) / dtRec
+    const i = Math.min(rec.length - 2, Math.max(0, Math.floor(f)))
+    const u = f - i
+    const a = rec[i]
+    const b = rec[i + 1]
+    return {
+      t,
+      V: mix(a.V, b.V, u),
+      Ina: mix(a.Ina, b.Ina, u),
+      Ina1: mix(a.Ina1, b.Ina1, u),
+      Ina2: mix(a.Ina2, b.Ina2, u),
+      mw3: mix(a.mw3, b.mw3, u),
+      hw: mix(a.hw, b.hw, u),
+      mg3: mix(a.mg3, b.mg3, u),
+      hg: mix(a.hg, b.hg, u),
+      heff: mix(a.heff, b.heff, u),
+      Qna: mix(a.Qna, b.Qna, u),
+    }
+  }
+
+  // 완성 화면 ▼ 시점: 강한 자극 마지막 발화 + 0.5 ms의 실제 RK4 ODE 상태
+  const HOLD_MARK = {}
+  for (const c of CONDS) {
+    const sp = SUST.strong[c].spikes
+    const tMark = sp[sp.length - 1] + 0.5
+    HOLD_MARK[c] = { t: tMark, sample: sampleRec(SUST.strong[c].rec, tMark) }
+  }
+
+  // 기준 Qna
+  const Q_SINGLE_REF = SINGLE.typ.Qna
+  const Q_STRONG_REF = SUST.strong.typ.Qna
+
+  const ROW_META = [
+    { key: 'gof', name: 'GoF 변이 (정상 + GoF)', short: 'GoF', color: C_GOF, fill: rgba(C_GOF, 0.22), lineW: 2.3, shape: 'tri', allele2: 'gof' },
+    { key: 'typ', name: 'Typical (정상 + 정상)', short: 'Typical', color: C_TYP, fill: rgba(C_TYP, 0.18), lineW: 1.8, shape: 'dot', allele2: 'wt' },
+    { key: 'lof', name: 'LoF 변이 (정상 + LoF)', short: 'LoF', color: C_LOF, fill: rgba(C_LOF, 0.22), lineW: 2.0, shape: 'sq', allele2: 'lof' },
+  ]
+
+  /* ---- 시간표 (초) ---- */
+
+  const T = {
+    restEnd: 4.0,
+    openEnd: 8.0,
+    inactEnd: 12.0,
+    recEnd: 16.0,
+    weakEnd: 20.5,
+    midEnd: 25.0,
+    strongEnd: 30.5,
+    end: 35.0,
+  }
+
+  /* ---- 배치 ---- */
+
+  let P
+  function setup({ narrow, font }) {
+    if (narrow) {
+      P = {
+        narrow: true,
+        font,
+        W: 350,
+        H: 1094,
+        head: { y1: 18, y2: 38 },
+        chCard: { x: 10, y: 54, w: 330, h: 342, rowY0: 82, rowH: 92, rowGap: 4, footY: 384 },
+        wfCard: { x: 10, y: 404, w: 330, h: 350, rowY0: 432, rowH: 94, rowGap: 4, traceW: 250, countW: 52, footY: 738 },
+        botCard: {
+          x: 10,
+          y: 762,
+          w: 330,
+          h: 266,
+          plot: { x: 42, y: 790, w: 216, h: 80 },
+          divY: 916,
+          bar: { x: 20, y: 922, w: 310, labelW: 48, trackW: 170, valW: 82, rowH: 21 },
+        },
+        legY: 1040,
+      }
+    } else {
+      P = {
+        narrow: false,
+        font,
+        W: 722,
+        H: 608,
+        head: { y: 21 },
+        chCard: { x: 10, y: 40, w: 294, h: 364, rowY0: 70, rowH: 98, rowGap: 4, footY: 392 },
+        wfCard: { x: 312, y: 40, w: 400, h: 364, rowY0: 70, rowH: 98, rowGap: 4, traceW: 326, countW: 48, footY: 392 },
+        botCard: {
+          x: 10,
+          y: 412,
+          w: 702,
+          h: 162,
+          divX: 454,
+          plot: { x: 48, y: 442, w: 320, h: 90 },
+          bar: { x: 464, y: 422, w: 238, labelW: 48, trackW: 108, valW: 76, rowH: 30 },
+        },
+        legY: 590,
+      }
+    }
+  }
+
+  /* ---- 그리기 보조 도구 ---- */
+
+  function card(pen, x, y, w, h) {
+    pen.save()
+    pen.shadowColor = 'rgba(28,52,56,0.14)'
+    pen.shadowBlur = 8
+    pen.shadowOffsetY = 2
+    pen.fillStyle = '#ffffff'
+    pen.beginPath()
+    pen.roundRect(x, y, w, h, 6)
+    pen.fill()
+    pen.restore()
+  }
+
+  function text(pen, str, x, y, { size = 12, weight = 400, color = INK, a = 1, align = 'left', baseline = 'middle', italic = false } = {}) {
+    if (a <= 0) return
+    pen.font = `${italic ? 'italic ' : ''}${weight} ${size}px ${P.font}`
+    pen.textAlign = align
+    pen.textBaseline = baseline
+    pen.fillStyle = rgba(color, a)
+    pen.fillText(str, x, y)
+  }
+
+  /** *SCN2A*처럼 이탤릭 구간을 포함한 한 줄 글자 그리기 */
+  function richText(pen, parts, x, y, { size = 12, weight = 600, color = INK, a = 1, align = 'left', baseline = 'middle' } = {}) {
+    if (a <= 0) return
+    pen.save()
+    pen.textAlign = 'left'
+    pen.textBaseline = baseline
+    pen.fillStyle = rgba(color, a)
+    let total = 0
+    const widths = parts.map(([s, it]) => {
+      pen.font = `${it ? 'italic ' : ''}${weight} ${size}px ${P.font}`
+      const w = pen.measureText(s).width
+      total += w
+      return w
+    })
+    let cur = align === 'center' ? x - total / 2 : align === 'right' ? x - total : x
+    parts.forEach(([s, it], i) => {
+      pen.font = `${it ? 'italic ' : ''}${weight} ${size}px ${P.font}`
+      pen.fillText(s, cur, y)
+      cur += widths[i]
+    })
+    pen.restore()
+  }
+
+  function marker(pen, shape, x, y, r, color, stroke = null) {
+    pen.save()
+    pen.fillStyle = rgba(color)
+    pen.beginPath()
+    if (shape === 'tri') {
+      pen.moveTo(x, y - r * 1.15)
+      pen.lineTo(x + r * 1.05, y + r * 0.85)
+      pen.lineTo(x - r * 1.05, y + r * 0.85)
+      pen.closePath()
+    } else if (shape === 'dot') {
+      pen.arc(x, y, r * 0.92, 0, TAU)
+    } else if (shape === 'sq') {
+      pen.rect(x - r * 0.85, y - r * 0.85, r * 1.7, r * 1.7)
+    } else if (shape === 'dia') {
+      pen.moveTo(x, y - r * 1.2)
+      pen.lineTo(x + r * 1.1, y)
+      pen.lineTo(x, y + r * 1.2)
+      pen.lineTo(x - r * 1.1, y)
+      pen.closePath()
+    }
+    pen.fill()
+    if (stroke) {
+      pen.strokeStyle = stroke
+      pen.lineWidth = 1.2
+      pen.stroke()
+    }
+    pen.restore()
+  }
+
+  /* ---- 현재 시각의 상태 계산 (순수 time 함수) ---- */
+
+  function getMode(time) {
+    if (time < T.restEnd) {
+      return { stage: 'rest', badge: '안정 상태', sim: SINGLE, simT: 0, maxSimT: 5.6, pulseAmp: 0 }
+    }
+    if (time < T.recEnd) {
+      let simT
+      if (time < T.openEnd) {
+        simT = mix(0.4, 2.65, (time - T.restEnd) / (T.openEnd - T.restEnd))
+      } else if (time < T.inactEnd) {
+        simT = mix(2.65, 3.45, (time - T.openEnd) / (T.inactEnd - T.openEnd))
+      } else {
+        simT = mix(3.45, 5.6, (time - T.inactEnd) / (T.recEnd - T.inactEnd))
+      }
+      return { stage: 'single', badge: '1회 자극 (느린 배속)', sim: SINGLE, simT, maxSimT: 5.6, pulseAmp: 22.0 }
+    }
+    if (time < T.weakEnd) {
+      const u = clamp((time - T.recEnd) / (T.weakEnd - T.recEnd))
+      return { stage: 'weak', badge: '약한 자극', sim: SUST.weak, simT: u * 70, maxSimT: 70, pulseAmp: 6.5, stimIdx: 0, segU: u }
+    }
+    if (time < T.midEnd) {
+      const u = clamp((time - T.weakEnd) / (T.midEnd - T.weakEnd))
+      return { stage: 'mid', badge: '중간 자극', sim: SUST.mid, simT: u * 70, maxSimT: 70, pulseAmp: 7.5, stimIdx: 1, segU: u }
+    }
+    if (time < T.strongEnd) {
+      const u = clamp((time - T.midEnd) / (T.strongEnd - T.midEnd))
+      return { stage: 'strong', badge: '강한 자극', sim: SUST.strong, simT: u * 70, maxSimT: 70, pulseAmp: 8.25, stimIdx: 2, segU: u }
+    }
+    return { stage: 'hold', badge: '강한 자극', sim: SUST.strong, simT: 70, maxSimT: 70, pulseAmp: 8.25, stimIdx: 2, segU: 1 }
+  }
+
+  /** 노란 형광 강조 알파값 (완성 정지 화면 t >= 30.8에서 정확히 0) */
+  function getSlowMark(time) {
+    return phase(time, 8.0, 8.4) * (1 - phase(time, 11.7, 12.15))
+  }
+  function getStimYellow(time) {
+    return phase(time, 16.0, 16.35) * (1 - phase(time, 30.25, 30.75))
+  }
+
+  /* ---- 개별 Nav1.2 채널 그리기 ---- */
+
+  function drawChannel(pen, cx, memTop, memH, type, state, time, { slowMark = 0, holdFocus = 0, ionSeed = 0 } = {}) {
+    const chW = P.narrow ? 38 : 36
+    const chH = memH + 6
+    const top = memTop - 3
+    const bot = top + chH
+    const col = type === 'gof' ? C_GOF : type === 'lof' ? C_LOF : C_WT
+
+    // 통로 열림 정도(0..1) 및 빠른 inactivation 마개 닫힘 정도(0..1)
+    const open = type === 'lof' ? 0 : clamp(state.open)
+    const plug = type === 'lof' ? 0 : clamp(state.plug)
+    const flux = type === 'lof' ? 0 : clamp(state.flux)
+
+    // 세포 밖 Na+ 이온 대기 점 (줄 제목과 겹치지 않게 채널 입구 바로 위에 배치)
+    pen.save()
+    pen.fillStyle = rgba(INK, 0.85)
+    for (let k = 0; k < 3; k++) {
+      const dx = (k - 1) * 7.5 + 1.2 * Math.sin(time * 2.1 + ionSeed * 3.1 + k * 2.0)
+      const dy = -5.5 - (k % 2) * 2.8 + 0.9 * Math.cos(time * 2.6 + ionSeed + k * 1.7)
+      pen.beginPath()
+      pen.arc(cx + dx, top + dy, 1.9, 0, TAU)
+      pen.fill()
+    }
+    pen.restore()
+
+    // 통로 안쪽 유입 흐름 배경 + 통과하는 Na+ 이온 점
+    if (type !== 'lof' && flux > 0.04) {
+      const poreHalf = mix(2.0, 5.8, open)
+      pen.save()
+      pen.fillStyle = type === 'gof' ? rgba(C_GOF, 0.16 * flux) : rgba(TEAL, 0.15 * flux)
+      pen.fillRect(cx - poreHalf, top + 1, poreHalf * 2, chH + 12)
+
+      const nIons = flux > 0.45 ? 4 : 2
+      const speed = 1.6 + 1.8 * flux
+      pen.fillStyle = type === 'gof' ? rgba(C_GOF, 0.92) : rgba(INK, 0.88)
+      for (let k = 0; k < nIons; k++) {
+        const p = (time * speed + ionSeed * 0.37 + k / nIons) % 1
+        const iy = mix(top - 1, bot + 15, p)
+        const ix = cx + (p > 0.72 ? (k % 2 ? 1 : -1) * (p - 0.72) * 18 : Math.sin(p * 8 + k) * 1.1)
+        const alpha = p < 0.1 ? p / 0.1 : p > 0.82 ? (1 - p) / 0.18 : 1
+        pen.globalAlpha = alpha * Math.min(1, flux * 1.4)
+        pen.beginPath()
+        pen.arc(ix, iy, 2.0, 0, TAU)
+        pen.fill()
+      }
+      pen.restore()
+    }
+
+    // 세포 안쪽 빠른 inactivation 마개 좌표 사전 계산(강조 고리를 채널 본체보다 먼저 그려 경계 침범 방지)
+    const halfW = chW / 2
+    const midY = (top + bot) / 2
+    const anchorX = cx - halfW * 0.62
+    const anchorY = bot
+    const ballR = 4.5
+    const uPlug = Math.pow(plug, 1.35)
+    const openBx = cx - 12.5
+    const openBy = bot + 12.6
+    const shutBx = cx
+    const shutBy = bot + 3.8
+    const bx = mix(openBx, shutBx, uPlug)
+    const by = mix(openBy, shutBy, uPlug) + Math.sin(uPlug * Math.PI) * 2.8
+
+    // 활성 동작 중(8~12초) GoF 마개 노란 형광 고리 (채널 본체 아래 흰 공간, 본체보다 먼저 그림)
+    if (type === 'gof' && slowMark > 0.01) {
+      const hy = Math.max(memTop + memH + 11.8, by)
+      pen.save()
+      pen.fillStyle = rgba(MARK, 0.92 * slowMark)
+      pen.strokeStyle = rgba(INK, 0.85 * slowMark)
+      pen.lineWidth = 1.1
+      pen.beginPath()
+      pen.arc(bx, hy, ballR + 3.8, 0, TAU)
+      pen.fill()
+      pen.stroke()
+      pen.restore()
+    }
+
+    // 완성 정지 화면(t=30.5~35) GoF 마개 표시: 노란 형광 0픽셀, 연한 적갈색 음영 + 점선 적갈색 고리
+    if (type === 'gof' && holdFocus > 0.01) {
+      const hy = Math.max(memTop + memH + 11.8, by)
+      pen.save()
+      pen.fillStyle = rgba(C_GOF, 0.14 * holdFocus)
+      pen.strokeStyle = rgba(C_GOF, 0.85 * holdFocus)
+      pen.lineWidth = 1.2
+      pen.setLineDash([2.5, 2])
+      pen.beginPath()
+      pen.arc(bx, hy, ballR + 3.8, 0, TAU)
+      pen.fill()
+      pen.stroke()
+      pen.setLineDash([])
+      pen.restore()
+    }
+
+    // 채널 좌우 막관통 소단위 (열림 문은 중앙 통로의 물리적 개방으로 표현)
+    const waist = type === 'lof' ? 0.5 : mix(1.0, 5.6, open)
+    const mouth = type === 'lof' ? 3.8 : mix(4.0, 6.8, open)
+
+    pen.save()
+    pen.fillStyle = rgba(col)
+    pen.strokeStyle = rgba(INK)
+    pen.lineWidth = 1.15
+    for (const side of [-1, 1]) {
+      const outer = cx + side * halfW
+      const innerMouth = cx + side * mouth
+      const innerWaist = cx + side * waist
+      const r = 4.2
+      pen.beginPath()
+      pen.moveTo(innerMouth, top)
+      pen.lineTo(outer - side * r, top)
+      pen.quadraticCurveTo(outer, top, outer, top + r)
+      pen.lineTo(outer, bot - r)
+      pen.quadraticCurveTo(outer, bot, outer - side * r, bot)
+      pen.lineTo(innerMouth, bot)
+      pen.quadraticCurveTo(innerWaist, midY + 4.5, innerWaist, midY)
+      pen.quadraticCurveTo(innerWaist, midY - 4.5, innerMouth, top)
+      pen.closePath()
+      pen.fill()
+      pen.stroke()
+    }
+
+    // LoF 통로 막힘 표시: 통로 중앙 영구 차단 마개와 X 기호
+    if (type === 'lof') {
+      pen.fillStyle = '#d7eaf6'
+      pen.fillRect(cx - 4.2, top + 5, 8.4, chH - 10)
+      pen.strokeStyle = rgba(INK)
+      pen.lineWidth = 1.6
+      pen.beginPath()
+      pen.moveTo(cx - 4.2, midY - 4.2)
+      pen.lineTo(cx + 4.2, midY + 4.2)
+      pen.moveTo(cx + 4.2, midY - 4.2)
+      pen.lineTo(cx - 4.2, midY + 4.2)
+      pen.stroke()
+      pen.restore()
+      return
+    }
+
+    // 고리(tether)
+    pen.strokeStyle = rgba(INK, 0.9)
+    pen.lineWidth = 1.35
+    pen.beginPath()
+    pen.moveTo(anchorX, anchorY)
+    pen.quadraticCurveTo(anchorX - 2.5, by + 4.5, bx, by)
+    pen.stroke()
+
+    // 마개 공(inactivation plug)
+    pen.fillStyle = type === 'gof' ? '#b83c34' : '#7e888a'
+    pen.strokeStyle = rgba(INK)
+    pen.lineWidth = 1.15
+    pen.beginPath()
+    pen.arc(bx, by, ballR, 0, TAU)
+    pen.fill()
+    pen.stroke()
+    pen.restore()
+  }
+
+  /** 각 줄의 4개 채널 개폐 상태와 오른쪽 상태 표지를 ODE 결과에서 계산 */
+  function getRowChannelState(cond, mode, time) {
+    const holdBlend = phase(time, T.strongEnd, T.strongEnd + 0.5)
+
+    // 1) 안정 상태
+    if (mode.stage === 'rest') {
+      return {
+        wt: { open: 0, plug: 0, flux: 0 },
+        alt: { open: 0, plug: 0, flux: 0 },
+        status: '닫힘',
+        statusColor: INK,
+      }
+    }
+
+    // 2) 1회 자극(느린 배속): 실제 RK4 ODE 값(m^3, h, I_Na)에 직접 연동
+    if (mode.stage === 'single') {
+      const sm = sampleRec(SINGLE[cond].rec, mode.simT)
+      const spT = SINGLE[cond].spikes[0]
+      const wt = {
+        open: Math.pow(clamp(sm.mw3), 0.55),
+        plug: clamp(1 - sm.hw),
+        flux: clamp(-sm.Ina1 / 340),
+      }
+      const alt =
+        cond === 'gof'
+          ? {
+              open: Math.pow(clamp(sm.mg3), 0.55),
+              plug: clamp(1 - sm.heff),
+              flux: clamp(-sm.Ina2 / 340),
+            }
+          : cond === 'typ'
+            ? { ...wt }
+            : { open: 0, plug: 0, flux: 0 }
+
+      let status = '닫힘'
+      let statusColor = INK
+      const maxOpen = Math.max(wt.open, alt.open)
+      if (mode.simT < spT + 0.18) {
+        if (maxOpen >= 0.25) {
+          status = '열림'
+          statusColor = cond === 'gof' ? C_GOF : TEAL
+        } else {
+          status = '닫힘'
+        }
+      } else if (cond === 'gof') {
+        if (sm.hg < 0.52) {
+          status = '느린 inactivation'
+          statusColor = C_GOF
+        } else {
+          status = '회복'
+          statusColor = TEAL
+        }
+      } else {
+        if (sm.hw < 0.52) {
+          status = '빠른 inactivation'
+          statusColor = C_TYP
+        } else {
+          status = '회복'
+          statusColor = TEAL
+        }
+      }
+      return { wt, alt, status, statusColor }
+    }
+
+    // 3) 지속 자극 구간(16~30.5초) 및 완성 정지 화면(30.5~35초)
+    const run = mode.sim[cond]
+    const fires = run.spikes.length > 0
+    const hm = HOLD_MARK[cond].sample
+    const holdWt = {
+      open: Math.pow(clamp(hm.mw3), 0.55),
+      plug: clamp(1 - hm.hw),
+      flux: clamp(-hm.Ina1 / 340),
+    }
+    const holdAlt =
+      cond === 'gof'
+        ? {
+            open: Math.pow(clamp(hm.mg3), 0.55),
+            plug: clamp(1 - hm.heff),
+            flux: clamp(-hm.Ina2 / 340),
+          }
+        : cond === 'typ'
+          ? { ...holdWt }
+          : { open: 0, plug: 0, flux: 0 }
+
+    if (mode.stage === 'hold' && holdBlend >= 0.99) {
+      return {
+        wt: holdWt,
+        alt: holdAlt,
+        status: cond === 'gof' ? '느린 inactivation' : '빠른 inactivation',
+        statusColor: cond === 'gof' ? C_GOF : C_TYP,
+      }
+    }
+
+    if (!fires) {
+      return {
+        wt: { open: 0, plug: 0, flux: 0 },
+        alt: { open: 0, plug: 0, flux: 0 },
+        status: mode.simT < 10 ? '닫힘' : '닫힘 (문턱 아래)',
+        statusColor: mode.simT < 10 ? INK : C_TYP,
+      }
+    }
+
+    // 첫 발화 전(simT < firstSpike - 1.5 ms)에는 닫힘을 유지해 오른쪽 파형과 인과·시점을 일치시킨다
+    const firstSp = run.spikes[0]
+    const activeRamp = mode.stage === 'hold' ? 1 : phase(mode.simT, firstSp - 1.5, firstSp + 0.5)
+
+    // 발화 중인 줄: 고속 깜빡임 대신 대표 개폐 상태를 안정적으로 유지하고 발화마다 220 ms 부드러운 Na+ 펄스
+    const segDur = mode.stage === 'strong' ? T.strongEnd - T.midEnd : 4.5
+    const segStart = mode.stage === 'weak' ? T.recEnd : mode.stage === 'mid' ? T.weakEnd : T.midEnd
+    let pulse = 0
+    for (const spMs of run.spikes) {
+      const spReal = segStart + (spMs / 70) * segDur
+      const dtReal = time - spReal
+      if (dtReal >= 0 && dtReal <= 0.24) {
+        const env = Math.sin((dtReal / 0.24) * Math.PI)
+        pulse = Math.max(pulse, env)
+      }
+    }
+    const repWt = {
+      open: (0.72 + 0.25 * pulse) * activeRamp,
+      plug: (0.78 - 0.22 * pulse) * activeRamp,
+      flux: (0.12 + 0.72 * pulse) * activeRamp,
+    }
+    const repAlt =
+      cond === 'gof'
+        ? {
+            open: (0.85 + 0.15 * pulse) * activeRamp,
+            plug: (0.42 - 0.18 * pulse) * activeRamp,
+            flux: (0.36 + 0.64 * pulse) * activeRamp,
+          }
+        : cond === 'typ'
+          ? { ...repWt }
+          : { open: 0, plug: 0, flux: 0 }
+
+    const wt = {
+      open: mix(repWt.open, holdWt.open, holdBlend),
+      plug: mix(repWt.plug, holdWt.plug, holdBlend),
+      flux: mix(repWt.flux, holdWt.flux, holdBlend),
+    }
+    const alt = {
+      open: mix(repAlt.open, holdAlt.open, holdBlend),
+      plug: mix(repAlt.plug, holdAlt.plug, holdBlend),
+      flux: mix(repAlt.flux, holdAlt.flux, holdBlend),
+    }
+    let status
+    let statusColor
+    if (holdBlend > 0.4) {
+      status = cond === 'gof' ? '느린 inactivation' : '빠른 inactivation'
+      statusColor = cond === 'gof' ? C_GOF : C_TYP
+    } else if (activeRamp < 0.35) {
+      status = '닫힘'
+      statusColor = INK
+    } else {
+      status = cond === 'gof' ? '느린 inactivation' : cond === 'typ' ? '정상 개폐' : '절반만 개폐'
+      statusColor = cond === 'gof' ? C_GOF : cond === 'lof' ? C_LOF : C_TYP
+    }
+    return { wt, alt, status, statusColor }
+  }
+
+  /* ---- 왼쪽 위 카드: Nav1.2 채널 개폐 ---- */
+
+  function drawChannelCard(pen, mode, time) {
+    const C = P.chCard
+    card(pen, C.x, C.y, C.w, C.h)
+    const holdA = phase(time, T.strongEnd, T.strongEnd + 0.45)
+    const slowMark = getSlowMark(time)
+
+    // 카드 제목
+    text(pen, 'Nav1.2 채널 개폐 (allele 절반씩)', C.x + 12, C.y + 15, { size: 12, weight: 700, a: 1 - holdA })
+    text(pen, '▼ 시점 Nav1.2 채널 상태 (발화 직후)', C.x + 12, C.y + 15, { size: 12, weight: 700, a: holdA })
+
+    const innerX = C.x + 10
+    const innerW = C.w - 20
+    const memH = P.narrow ? 22 : 23
+    // 오른쪽 여백(넓은 72px, 좁은 84px)을 비워 세포 밖 (Na+)/세포 안 이름표가 채널과 절대 겹치지 않게 배치
+    const xs = P.narrow
+      ? [innerX + 24, innerX + 80, innerX + 144, innerX + 200]
+      : [innerX + 21, innerX + 71, innerX + 129, innerX + 179]
+
+    ROW_META.forEach((rm, r) => {
+      const ry = C.rowY0 + r * (C.rowH + C.rowGap)
+      const st = getRowChannelState(rm.key, mode, time)
+
+      // 줄 구분 미세 배경
+      if (r > 0) {
+        pen.strokeStyle = rgba(INK, 0.1)
+        pen.lineWidth = 1
+        pen.beginPath()
+        pen.moveTo(innerX, ry - 2)
+        pen.lineTo(innerX + innerW, ry - 2)
+        pen.stroke()
+      }
+
+      // 줄 이름과 오른쪽 상태 표지
+      marker(pen, rm.shape, innerX + 5, ry + 8, 4.0, rm.color, rm.key === 'typ' ? rgba(INK) : null)
+      text(pen, rm.name, innerX + 14, ry + 8, { size: 11.5, weight: 700, color: rm.key === 'typ' ? INK : rm.color })
+      text(pen, st.status, innerX + innerW, ry + 8, { size: 11, weight: 600, align: 'right', color: st.statusColor })
+
+      // Cell membrane (지질 이중층 띠)
+      const memTop = ry + (P.narrow ? 34 : 36)
+      pen.fillStyle = rgba(MEMB)
+      pen.fillRect(innerX, memTop, innerW, memH)
+      pen.strokeStyle = rgba(INK, 0.65)
+      pen.lineWidth = 1
+      pen.beginPath()
+      pen.moveTo(innerX, memTop)
+      pen.lineTo(innerX + innerW, memTop)
+      pen.moveTo(innerX, memTop + memH)
+      pen.lineTo(innerX + innerW, memTop + memH)
+      pen.stroke()
+
+      // allele 절반씩: 왼쪽 2개 정상 Nav1.2, 오른쪽 2개 변이 또는 정상 Nav1.2
+      for (let k = 0; k < 4; k++) {
+        const isAlt = k >= 2
+        const chType = isAlt ? rm.allele2 : 'wt'
+        const chSt = isAlt ? st.alt : st.wt
+        drawChannel(pen, xs[k], memTop, memH, chType, chSt, time, {
+          slowMark: chType === 'gof' ? slowMark : 0,
+          holdFocus: chType === 'gof' ? holdA : 0,
+          ionSeed: r * 5 + k,
+        })
+      }
+
+      // 겹침 방지를 위해 구조 이름표를 세 줄에 분산 배치
+      if (r === 0) {
+        text(pen, '세포 밖 (Na⁺)', innerX + innerW, memTop - 9, { size: 11, weight: 400, align: 'right', color: [76, 94, 96] })
+        text(pen, '세포 안', innerX + innerW, memTop + memH + 14, { size: 11, weight: 400, align: 'right', color: [76, 94, 96] })
+      } else if (r === 1) {
+        const lblY = memTop + memH + (P.narrow ? 28 : 29)
+        text(pen, '빠른 inactivation 마개', (xs[0] + xs[3]) / 2, lblY, { size: 11, weight: 400, align: 'center', color: [76, 94, 96] })
+      } else if (r === 2) {
+        const lblY = memTop + memH + (P.narrow ? 24 : 26)
+        text(pen, '통로 막힘', (xs[2] + xs[3]) / 2, lblY, { size: 11, weight: 700, align: 'center', color: C_LOF })
+      }
+    })
+
+    // 카드 하단 공통 안내 1줄
+    text(pen, '열림 문: 막 안쪽 통로   안쪽 마개: 세포 안쪽 고리', C.x + C.w / 2, C.footY, { size: 11, weight: 400, align: 'center', color: [76, 94, 96] })
+  }
+
+  /* ---- 오른쪽 위 카드: Na+ 유입 전류와 membrane potential ---- */
+
+  function drawWaveformCard(pen, mode, time) {
+    const W = P.wfCard
+    card(pen, W.x, W.y, W.w, W.h)
+    const holdA = phase(time, T.strongEnd, T.strongEnd + 0.45)
+    const slowMark = getSlowMark(time)
+
+    text(pen, 'Na⁺ 유입 전류와 membrane potential', W.x + 12, W.y + 15, { size: 12, weight: 700 })
+    text(pen, '↓ Na⁺ 유입', W.x + W.w - 12, W.y + 15, { size: 11, weight: 600, align: 'right', color: TEAL })
+
+    const tx0 = W.x + 12
+    const tw = W.traceW
+    const cxCount = W.x + W.w - 12
+
+    const maxSimT = mode.maxSimT
+    const simT = mode.simT
+    const mapX = (tMs) => tx0 + (clamp(tMs / maxSimT) * tw)
+
+    ROW_META.forEach((rm, r) => {
+      const ry = W.rowY0 + r * (W.rowH + W.rowGap)
+      const run = mode.sim[rm.key]
+      const rec = run.rec
+
+      if (r > 0) {
+        pen.strokeStyle = rgba(INK, 0.1)
+        pen.lineWidth = 1
+        pen.beginPath()
+        pen.moveTo(tx0, ry - 2)
+        pen.lineTo(W.x + W.w - 12, ry - 2)
+        pen.stroke()
+      }
+
+      // 트랙 수직 좌표 (Na+ 유입과 Membrane potential 사이에 13px 흰 띠, 좁은 배치에서 Typical p 아래 여유 확보)
+      const topGap = P.narrow ? 16 : 13
+      const inaTop = ry + topGap
+      const inaH = P.narrow ? 22 : 24
+      const vGap = r === 0 ? 14 : 6
+      const vTop = inaTop + inaH + vGap
+      const vH = P.narrow ? (r === 0 ? 38 : 44) : (r === 0 ? 42 : 48)
+      const mapIna = (val) => inaTop + 2 + clamp(-val / 660) * (inaH - 4)
+      const mapV = (val) => vTop + vH - 3 - clamp((val - -82) / (54 - -82)) * (vH - 5)
+
+      // Na+ 유입 0 기준선
+      pen.strokeStyle = rgba(INK, 0.32)
+      pen.lineWidth = 0.9
+      pen.beginPath()
+      pen.moveTo(tx0, inaTop + 2)
+      pen.lineTo(tx0 + tw, inaTop + 2)
+      pen.stroke()
+
+      // Membrane potential resting 기준선(-70)
+      const yRest = mapV(-70)
+      pen.strokeStyle = rgba(INK, 0.14)
+      pen.lineWidth = 0.8
+      pen.beginPath()
+      pen.moveTo(tx0, yRest)
+      pen.lineTo(tx0 + tw, yRest)
+      pen.stroke()
+
+      // 각 줄의 발화 문턱 점선(ODE 계산값)
+      const yThr = mapV(THR_V[rm.key])
+      pen.save()
+      pen.strokeStyle = rgba(TEAL, 0.65)
+      pen.lineWidth = 1.05
+      pen.setLineDash([4, 3])
+      pen.beginPath()
+      pen.moveTo(tx0, yThr)
+      pen.lineTo(tx0 + tw, yThr)
+      pen.stroke()
+      pen.restore()
+
+      // 8~12초 GoF 느린 inactivation 꼬리 구간 노란 형광 강조
+      if (rm.key === 'gof' && mode.stage === 'single' && slowMark > 0.01) {
+        const xA = mapX(2.65)
+        const xB = mapX(Math.min(3.45, Math.max(2.66, simT)))
+        pen.fillStyle = rgba(MARK, 0.48 * slowMark)
+        pen.fillRect(xA, inaTop + 1, xB - xA, inaH)
+      }
+
+      // Na+ 유입 파형과 채움
+      const drawLimit = mode.stage === 'rest' ? 0 : simT
+      if (drawLimit > 0) {
+        pen.save()
+        // 채움
+        pen.fillStyle = rm.fill
+        pen.beginPath()
+        pen.moveTo(mapX(rec[0].t), inaTop + 2)
+        for (let i = 0; i < rec.length; i++) {
+          const pt = rec[i]
+          if (pt.t > drawLimit) break
+          pen.lineTo(mapX(pt.t), mapIna(pt.Ina))
+        }
+        const endPt = sampleRec(rec, drawLimit)
+        pen.lineTo(mapX(drawLimit), mapIna(endPt.Ina))
+        pen.lineTo(mapX(drawLimit), inaTop + 2)
+        pen.closePath()
+        pen.fill()
+
+        // Na+ 유입 선
+        pen.strokeStyle = rgba(rm.color)
+        pen.lineWidth = 1.6
+        pen.lineJoin = 'round'
+        pen.beginPath()
+        for (let i = 0; i < rec.length; i++) {
+          const pt = rec[i]
+          if (pt.t > drawLimit) break
+          const px = mapX(pt.t)
+          const py = mapIna(pt.Ina)
+          if (i === 0) pen.moveTo(px, py)
+          else pen.lineTo(px, py)
+        }
+        pen.lineTo(mapX(drawLimit), mapIna(endPt.Ina))
+        pen.stroke()
+
+        // Membrane potential 선
+        pen.strokeStyle = rgba(rm.color)
+        pen.lineWidth = rm.lineW
+        pen.beginPath()
+        for (let i = 0; i < rec.length; i++) {
+          const pt = rec[i]
+          if (pt.t > drawLimit) break
+          const px = mapX(pt.t)
+          const py = mapV(pt.V)
+          if (i === 0) pen.moveTo(px, py)
+          else pen.lineTo(px, py)
+        }
+        pen.lineTo(mapX(drawLimit), mapV(endPt.V))
+        pen.stroke()
+        pen.restore()
+      } else {
+        // 안정 상태: 평탄한 기준선
+        pen.strokeStyle = rgba(rm.color, 0.7)
+        pen.lineWidth = rm.lineW
+        pen.beginPath()
+        pen.moveTo(tx0, yRest)
+        pen.lineTo(tx0 + tw, yRest)
+        pen.stroke()
+      }
+
+      // 완성 정지 화면(30.5~35초): 마지막 발화 직후 ▼ 커서와 세로 점선
+      if (holdA > 0.01) {
+        const hm = HOLD_MARK[rm.key]
+        const mx = mapX(hm.t)
+        pen.save()
+        pen.strokeStyle = rgba(INK, 0.72 * holdA)
+        pen.lineWidth = 1.15
+        pen.setLineDash([3, 2.5])
+        pen.beginPath()
+        pen.moveTo(mx, inaTop - 1)
+        pen.lineTo(mx, vTop + vH - 1)
+        pen.stroke()
+        pen.setLineDash([])
+
+        // 상단 잉크색 ▼ 삼각형
+        pen.fillStyle = rgba(INK, holdA)
+        pen.beginPath()
+        pen.moveTo(mx, inaTop - 2)
+        pen.lineTo(mx - 4.5, inaTop - 9.5)
+        pen.lineTo(mx + 4.5, inaTop - 9.5)
+        pen.closePath()
+        pen.fill()
+
+        // GoF Na+ 유입 꼬리 교차점에만 적갈색 마름모(노란 형광 0픽셀)
+        if (rm.key === 'gof') {
+          const my = mapIna(hm.sample.Ina)
+          marker(pen, 'dia', mx, my, 4.4, C_GOF, '#ffffff')
+          marker(pen, 'dia', mx, my, 4.4, C_GOF, rgba(INK))
+        }
+        pen.restore()
+      }
+
+      // 좁은 화면에서는 줄 구분 이름표 추가(파형 카드가 단독 스택이므로)
+      if (P.narrow) {
+        text(pen, rm.short, tx0, ry + 6, { size: 11, weight: 700, color: rm.key === 'typ' ? INK : rm.color })
+      }
+
+      // 대표 트랙 이름표
+      if (r === 0) {
+        const xLbl = P.narrow ? tx0 + 30 : tx0 + 2
+        text(pen, 'Na⁺ 유입 (0 기준선)', xLbl, ry + 6, { size: 11, weight: 400, color: [76, 94, 96] })
+        text(pen, 'Membrane potential', tx0 + 2, vTop - 7, { size: 11, weight: 400, color: [76, 94, 96] })
+      }
+      if (r === 2) {
+        // LoF는 52 ms 이후가 평탄해 발화 문턱 라벨이 파형과 절대 겹치지 않는다
+        text(pen, '발화 문턱', tx0 + tw - 2, yThr - 9, { size: 11, weight: 600, align: 'right', color: TEAL })
+      }
+
+      // 오른쪽 발화 수 열
+      const firedNow = mode.stage === 'rest' ? 0 : run.spikes.filter((s) => s <= drawLimit).length
+      const cntStr = `${firedNow}회`
+      const cntColor = firedNow > 0 ? (rm.key === 'typ' ? INK : rm.color) : [140, 152, 154]
+      text(pen, cntStr, cxCount, vTop + vH * 0.44, { size: P.narrow ? 13 : 14, weight: 700, align: 'right', color: cntColor })
+      if (r === 0) {
+        text(pen, '발화', cxCount, ry + 6, { size: 11, weight: 400, align: 'right', color: [76, 94, 96] })
+      }
+    })
+
+    // 카드 하단: 전류 자극 펄스 띠 (위 세 파형과 완전히 동일한 mapX(tx0..tx0+tw) 사용, 라벨은 오른쪽 열에 배치)
+    const fy = W.footY
+    const baseY = fy + 4
+    const stepH =
+      mode.stage === 'rest'
+        ? 0
+        : mode.stage === 'single'
+          ? 10
+          : mode.stage === 'weak'
+            ? 4.5
+            : mode.stage === 'mid'
+              ? 7.5
+              : 10.5
+    pen.save()
+    pen.strokeStyle = rgba(TEAL, 0.85)
+    pen.lineWidth = 1.6
+    pen.beginPath()
+    pen.moveTo(tx0, baseY)
+    if (stepH > 0) {
+      const tA = mode.stage === 'single' ? 0.4 : 5.0
+      const tB = mode.stage === 'single' ? 3.4 : 65.0
+      pen.lineTo(mapX(tA), baseY)
+      pen.lineTo(mapX(tA), baseY - stepH)
+      pen.lineTo(mapX(tB), baseY - stepH)
+      pen.lineTo(mapX(tB), baseY)
+    }
+    pen.lineTo(tx0 + tw, baseY)
+    pen.stroke()
+    pen.restore()
+    text(pen, '전류 자극', cxCount, fy, { size: 11, weight: 600, align: 'right', color: [76, 94, 96] })
+  }
+
+  /* ---- 아래 카드: 자극 세기별 발화 수 + 누적 Na+ 유입량 ---- */
+
+  function drawBottomCard(pen, mode, time) {
+    const B = P.botCard
+    card(pen, B.x, B.y, B.w, B.h)
+    const stimYellow = getStimYellow(time)
+    const holdBand = phase(time, 30.25, 30.85)
+
+    // 구분선
+    pen.strokeStyle = rgba(INK, 0.14)
+    pen.lineWidth = 1
+    pen.beginPath()
+    if (P.narrow) {
+      pen.moveTo(B.x + 12, B.divY)
+      pen.lineTo(B.x + B.w - 12, B.divY)
+    } else {
+      pen.moveTo(B.divX, B.y + 12)
+      pen.lineTo(B.divX, B.y + B.h - 12)
+    }
+    pen.stroke()
+
+    /* ---- 왼쪽(또는 위쪽): 자극 세기별 발화 수 (회) ---- */
+    const PL = B.plot
+    text(pen, '자극 세기별 발화 수 (회)', B.x + 12, PL.y - 16, { size: 12, weight: 700 })
+
+    const xMin = 5.5
+    const xMax = 8.25
+    const mapX = (amp) => PL.x + ((amp - xMin) / (xMax - xMin)) * PL.w
+    const mapY = (cnt) => PL.y + PL.h - (cnt / 8) * PL.h
+
+    // 가로 눈금선 (0, 4, 8)
+    for (const v of [0, 4, 8]) {
+      const yy = mapY(v)
+      pen.strokeStyle = rgba(INK, v === 0 ? 0.55 : 0.13)
+      pen.lineWidth = v === 0 ? 1.1 : 0.9
+      pen.beginPath()
+      pen.moveTo(PL.x, yy)
+      pen.lineTo(PL.x + PL.w, yy)
+      pen.stroke()
+      text(pen, String(v), PL.x - 7, yy, { size: 11, align: 'right', color: [76, 94, 96] })
+    }
+    // 세로 축선
+    pen.strokeStyle = rgba(INK, 0.55)
+    pen.lineWidth = 1.1
+    pen.beginPath()
+    pen.moveTo(PL.x, PL.y)
+    pen.lineTo(PL.x, PL.y + PL.h)
+    pen.stroke()
+
+    // 현재 시험 중인 자극 세기 강조 띠 (16~30.5초 노란 형광 -> 30.5~35초 중성 회색 + 잉크 점선)
+    if (time >= T.recEnd) {
+      let bandAmp = 6.5
+      if (time >= T.weakEnd && time < T.midEnd) {
+        bandAmp = mix(6.5, 7.5, phase(time, T.weakEnd, T.weakEnd + 0.45))
+      } else if (time >= T.midEnd) {
+        bandAmp = mix(7.5, 8.25, phase(time, T.midEnd, T.midEnd + 0.45))
+      }
+      const bx = mapX(bandAmp)
+      const bw = P.narrow ? 20 : 28
+      const bxLeft = Math.max(PL.x + 1, Math.min(PL.x + PL.w - bw, bx - bw / 2))
+
+      // 활성 동작 중 노란 형광 띠 (t >= 30.75에서 정확히 0)
+      if (stimYellow > 0.01) {
+        pen.fillStyle = rgba(MARK, 0.42 * stimYellow)
+        pen.fillRect(bxLeft, PL.y, bw, PL.h)
+      }
+      // 완성 정지 화면(30.5~35초): 중성 회색 음영 + 잉크 세로 점선 커서 (노란 형광 0픽셀)
+      if (holdBand > 0.01) {
+        const strongLeft = PL.x + PL.w - bw
+        pen.fillStyle = rgba(INK, 0.085 * holdBand)
+        pen.fillRect(strongLeft, PL.y, bw, PL.h)
+        pen.save()
+        pen.strokeStyle = rgba(INK, 0.55 * holdBand)
+        pen.lineWidth = 1.15
+        pen.setLineDash([3, 2.5])
+        pen.beginPath()
+        pen.moveTo(mapX(8.25), PL.y)
+        pen.lineTo(mapX(8.25), PL.y + PL.h)
+        pen.stroke()
+        pen.restore()
+      }
+    }
+
+    // 가로축 개념 눈금 (약함, 중간, 강함) + 축 이름
+    for (const [amp, lbl] of [[6.5, '약함'], [7.5, '중간'], [8.25, '강함']]) {
+      const tx = mapX(amp)
+      pen.strokeStyle = rgba(INK, 0.5)
+      pen.lineWidth = 1
+      pen.beginPath()
+      pen.moveTo(tx, PL.y + PL.h)
+      pen.lineTo(tx, PL.y + PL.h + 4)
+      pen.stroke()
+      text(pen, lbl, tx, PL.y + PL.h + 13, { size: 11, weight: 600, align: 'center' })
+    }
+    text(pen, '전류 자극 세기 →', PL.x + PL.w / 2, PL.y + PL.h + 28, { size: 11, weight: 400, align: 'center', color: [76, 94, 96] })
+
+    // 곡선 진행 범위 (각 구간 마지막 발화가 끝난 뒤 해당 자극 지점에 도달해 파형·막대와 정확히 동기화)
+    let revealAmp = 0
+    if (time >= T.recEnd && time < T.weakEnd) {
+      revealAmp = mix(5.5, 6.5, phase(time, T.recEnd + 0.5, 19.95))
+    } else if (time >= T.weakEnd && time < T.midEnd) {
+      revealAmp = mix(6.5, 7.5, phase(time, T.weakEnd + 0.5, 24.65))
+    } else if (time >= T.midEnd && time < T.strongEnd) {
+      revealAmp = mix(7.5, 8.25, phase(time, T.midEnd + 0.5, 30.2))
+    } else if (time >= T.strongEnd) {
+      revealAmp = 8.25
+    }
+
+    if (revealAmp > 5.5) {
+      // LoF -> Typical -> GoF 순서로 그려 위쪽 겹침을 깔끔히 정리
+      for (const rm of [ROW_META[2], ROW_META[1], ROW_META[0]]) {
+        const pts = FI_CURVE[rm.key]
+        pen.save()
+        pen.beginPath()
+        pen.rect(PL.x - 1, PL.y - 6, mapX(revealAmp) - PL.x + 2, PL.h + 12)
+        pen.clip()
+        pen.strokeStyle = rgba(rm.color)
+        pen.lineWidth = rm.lineW
+        pen.lineJoin = 'round'
+        if (rm.key === 'lof') pen.setLineDash([5, 3])
+        pen.beginPath()
+        pts.forEach((pt, idx) => {
+          const px = mapX(pt.amp)
+          const py = mapY(pt.count)
+          if (idx === 0) pen.moveTo(px, py)
+          else pen.lineTo(px, py)
+        })
+        pen.stroke()
+        pen.restore()
+
+        // 3개 대표 자극 지점(약함, 중간, 강함)에 기호 마커 (약함에서 0회로 겹치는 Typical/LoF는 좌우 3.4px 분리)
+        for (const amp of [6.5, 7.5, 8.25]) {
+          if (revealAmp + 0.002 < amp) continue
+          const pt = pts.find((p) => p.amp === amp)
+          const dx = amp === 6.5 && pt.count === 0 ? (rm.key === 'typ' ? -3.4 : rm.key === 'lof' ? 3.4 : 0) : 0
+          const px = mapX(pt.amp) + dx
+          const py = mapY(pt.count)
+          const r = rm.key === 'lof' ? 4.2 : rm.key === 'typ' ? 3.5 : 4.4
+          marker(pen, rm.shape, px, py, r, rm.color, rm.key === 'typ' ? '#ffffff' : null)
+          if (rm.key === 'typ') marker(pen, rm.shape, px, py, r, rm.color, rgba(INK))
+        }
+      }
+    }
+
+    // 오른쪽 전용 여백에 곡선 끝 이름표 (강한 자극 마지막 발화 완료 뒤 30.12~30.48초에 표시)
+    const endLblA = phase(time, 30.12, 30.48)
+    if (endLblA > 0.01) {
+      const lx = PL.x + PL.w + 9
+      for (const rm of ROW_META) {
+        const endCnt = FI_CURVE[rm.key][FI_CURVE[rm.key].length - 1].count
+        const ly = mapY(endCnt)
+        pen.save()
+        pen.globalAlpha = endLblA
+        marker(pen, rm.shape, lx + 4, ly, 3.8, rm.color, rm.key === 'typ' ? rgba(INK) : null)
+        text(pen, rm.short, lx + 12, ly, { size: 11.5, weight: 700, color: rm.key === 'typ' ? INK : rm.color })
+        pen.restore()
+      }
+    }
+
+    /* ---- 오른쪽(또는 아래쪽): 누적 Na+ 유입량 막대 ---- */
+    const BR = B.bar
+    const isSingleBar = time < T.recEnd
+    const barTitle = isSingleBar ? '1회 자극 Na⁺ 유입량' : '누적 Na⁺ 유입량'
+    const barSub = isSingleBar ? '(Typical = 1.0배)' : '(강한 자극 Typical = 1.0배)'
+
+    if (P.narrow) {
+      text(pen, `${barTitle} ${barSub}`, BR.x, BR.y + 8, { size: 11, weight: 700 })
+    } else {
+      text(pen, barTitle, BR.x, BR.y + 7, { size: 12, weight: 700 })
+      text(pen, barSub, BR.x, BR.y + 22, { size: 11, weight: 400, color: [76, 94, 96] })
+    }
+
+    // 현재 막대 값 계산 (고정 척도 0..2.5배, 파형 진행 시각 simT의 실제 누적 Qna와 발화 수에 직접 동기화)
+    const getBarData = (key) => {
+      if (time < T.inactEnd) return { ratio: 0, text: '' }
+      if (time < T.recEnd) {
+        const g = phase(time, T.inactEnd + 0.3, T.inactEnd + 1.8)
+        const r = (SINGLE[key].Qna / Q_SINGLE_REF) * g
+        const lbl = g > 0.7 ? (key === 'typ' ? '1.0배 (기준)' : `${(SINGLE[key].Qna / Q_SINGLE_REF).toFixed(1)}배`) : ''
+        return { ratio: r, text: lbl }
+      }
+      const run = mode.sim[key]
+      const simT = mode.stage === 'hold' ? 70 : mode.simT
+      const liveQ = sampleRec(run.rec, simT).Qna
+      const ratio = liveQ / Q_STRONG_REF
+      const firedNow = run.spikes.filter((s) => s <= simT).length
+      const done = mode.stage === 'hold' || simT >= 66
+      let lbl = ''
+      if (firedNow === 0) {
+        lbl = simT >= 32 ? '미발화' : ''
+      } else if (done && (mode.stage === 'strong' || mode.stage === 'hold') && key === 'typ') {
+        lbl = '1.0배 (기준)'
+      } else {
+        lbl = `${ratio.toFixed(1)}배 (${firedNow}회)`
+      }
+      return { ratio, text: lbl }
+    }
+
+    const trackX = BR.x + BR.labelW
+    const trackW = BR.trackW
+    const valX = trackX + trackW + 6
+    const rowY0 = P.narrow ? BR.y + 22 : BR.y + 40
+    const barH = P.narrow ? 12 : 16
+    const maxRatio = 2.5
+
+    // 1.0배 기준 세로 점선
+    const xRef = trackX + (1.0 / maxRatio) * trackW
+    pen.save()
+    pen.strokeStyle = rgba(TEAL, 0.5)
+    pen.lineWidth = 1
+    pen.setLineDash([3, 2.5])
+    pen.beginPath()
+    pen.moveTo(xRef, rowY0 - 2)
+    pen.lineTo(xRef, rowY0 + 3 * BR.rowH - 4)
+    pen.stroke()
+    pen.restore()
+
+    ROW_META.forEach((rm, r) => {
+      const y = rowY0 + r * BR.rowH
+      const cy = y + barH / 2
+      const bd = getBarData(rm.key)
+
+      text(pen, rm.short, BR.x, cy, { size: 11.5, weight: 700, color: rm.key === 'typ' ? INK : rm.color })
+
+      // 트랙 배경
+      pen.fillStyle = '#eff2f2'
+      pen.fillRect(trackX, y, trackW, barH)
+
+      // 막대
+      const bw = clamp(bd.ratio / maxRatio) * trackW
+      if (bw > 0.6) {
+        pen.fillStyle = rgba(rm.color)
+        pen.fillRect(trackX, y, bw, barH)
+        if (rm.key === 'typ') {
+          pen.strokeStyle = rgba(INK)
+          pen.lineWidth = 1
+          pen.strokeRect(trackX + 0.5, y + 0.5, Math.max(1, bw - 1), barH - 1)
+        }
+      }
+
+      // 오른쪽 수치
+      if (bd.text) {
+        const muted = bd.text === '미발화'
+        text(pen, bd.text, valX, cy, { size: 11, weight: muted ? 400 : 600, color: muted ? [130, 142, 144] : INK })
+      }
+    })
+
+    // 하단 고정 척도 눈금 (0, 1.0배, 2.5배)
+    const tickY = rowY0 + 3 * BR.rowH + (P.narrow ? 7 : 8)
+    for (const [val, str] of [[0, '0'], [1.0, '1.0배'], [2.5, '2.5배']]) {
+      const tx = trackX + (val / maxRatio) * trackW
+      text(pen, str, tx, tickY, { size: 11, align: val === 0 ? 'left' : val === 2.5 ? 'right' : 'center', color: [76, 94, 96] })
+    }
+  }
+
+  /* ---- 상단 헤더 ---- */
+
+  function drawHeader(pen, mode) {
+    const titleParts = [['피질 pyramidal neuron AIS 계산 모델 (인간 ', false], ['SCN2A', true], [' 변이)', false]]
+    if (P.narrow) {
+      richText(pen, titleParts, 12, P.head.y1, { size: 11.2, weight: 700 })
+      drawBadge(pen, mode.badge, 12, P.head.y2)
+      text(pen, '모의 데이터', P.W - 12, P.head.y2, { size: 11.5, weight: 400, align: 'right', color: [76, 94, 96] })
+    } else {
+      richText(pen, titleParts, 12, P.head.y, { size: 12.5, weight: 700 })
+      drawBadge(pen, mode.badge, 412, P.head.y)
+      text(pen, '모의 데이터', P.W - 12, P.head.y, { size: 12, weight: 400, align: 'right', color: [76, 94, 96] })
+    }
+  }
+
+  function drawBadge(pen, label, x, y) {
+    pen.save()
+    pen.font = `600 11.5px ${P.font}`
+    const tw = pen.measureText(label).width
+    const bw = tw + 18
+    const bh = 21
+    pen.fillStyle = '#ffffff'
+    pen.strokeStyle = rgba(TEAL, 0.55)
+    pen.lineWidth = 1.1
+    pen.beginPath()
+    pen.roundRect(x, y - bh / 2, bw, bh, 10.5)
+    pen.fill()
+    pen.stroke()
+    text(pen, label, x + bw / 2, y + 0.5, { size: 11.5, weight: 600, align: 'center', color: TEAL })
+    pen.restore()
+  }
+
+  /* ---- 하단 범례 (t=35 완성 화면에는 노란 형광 0픽셀) ---- */
+
+  function drawLegend(pen, time) {
+    const slowMark = getSlowMark(time)
+    const stimYellow = getStimYellow(time)
+    const holdA = phase(time, 30.65, 31.1)
+
+    let item4
+    let item5 = null
+    if (slowMark > 0.05) {
+      item4 = { kind: 'yellow', label: '느린 inactivation 강조' }
+    } else if (stimYellow > 0.05) {
+      item4 = { kind: 'yellow', label: '현재 시험 자극' }
+    } else if (holdA > 0.5) {
+      item4 = { kind: 'cursor', label: '발화 직후 시점' }
+      item5 = { kind: 'dia', label: 'GoF Na⁺ 유입 지속' }
+    } else {
+      item4 = { kind: 'thr', label: '각 줄 발화 문턱' }
+    }
+
+    const items = [
+      { kind: 'box', color: C_WT, label: '정상 Nav1.2' },
+      { kind: 'box', color: C_GOF, label: 'GoF Nav1.2' },
+      { kind: 'lof', color: C_LOF, label: '통로 막힌 LoF Nav1.2' },
+      item4,
+      ...(item5 ? [item5] : []),
+    ]
+
+    const drawItem = (it, x, y) => {
+      if (it.kind === 'box' || it.kind === 'lof') {
+        pen.fillStyle = rgba(it.color)
+        pen.strokeStyle = rgba(INK)
+        pen.lineWidth = 1
+        pen.fillRect(x, y - 5.5, 11, 11)
+        pen.strokeRect(x, y - 5.5, 11, 11)
+        if (it.kind === 'lof') {
+          pen.strokeStyle = '#ffffff'
+          pen.lineWidth = 1.4
+          pen.beginPath()
+          pen.moveTo(x + 2.5, y - 3)
+          pen.lineTo(x + 8.5, y + 3)
+          pen.moveTo(x + 8.5, y - 3)
+          pen.lineTo(x + 2.5, y + 3)
+          pen.stroke()
+        }
+      } else if (it.kind === 'yellow') {
+        pen.fillStyle = rgba(MARK)
+        pen.strokeStyle = rgba(INK)
+        pen.lineWidth = 1
+        pen.fillRect(x, y - 5.5, 11, 11)
+        pen.strokeRect(x, y - 5.5, 11, 11)
+      } else if (it.kind === 'thr') {
+        pen.save()
+        pen.strokeStyle = rgba(TEAL)
+        pen.lineWidth = 1.6
+        pen.setLineDash([3.5, 2])
+        pen.beginPath()
+        pen.moveTo(x, y)
+        pen.lineTo(x + 14, y)
+        pen.stroke()
+        pen.restore()
+      } else if (it.kind === 'cursor') {
+        pen.save()
+        pen.fillStyle = rgba(INK)
+        pen.beginPath()
+        pen.moveTo(x + 5.5, y + 1.5)
+        pen.lineTo(x + 1.5, y - 5)
+        pen.lineTo(x + 9.5, y - 5)
+        pen.closePath()
+        pen.fill()
+        pen.strokeStyle = rgba(INK, 0.8)
+        pen.lineWidth = 1.2
+        pen.setLineDash([2, 1.5])
+        pen.beginPath()
+        pen.moveTo(x + 5.5, y + 2)
+        pen.lineTo(x + 5.5, y + 7)
+        pen.stroke()
+        pen.restore()
+      } else if (it.kind === 'dia') {
+        marker(pen, 'dia', x + 5.5, y, 4.6, C_GOF, rgba(INK))
+      }
+      const gap = it.kind === 'thr' ? 19 : 16
+      text(pen, it.label, x + gap, y + 0.5, { size: 11.2, weight: 400, color: INK })
+    }
+
+    if (P.narrow) {
+      drawItem(items[0], 14, P.legY)
+      drawItem(items[1], 180, P.legY)
+      drawItem(items[2], 14, P.legY + 21)
+      drawItem(items[3], 180, P.legY + 21)
+      if (items[4]) drawItem(items[4], 14, P.legY + 42)
+    } else {
+      const xs = items.length === 5 ? [14, 120, 224, 390, 526] : [18, 134, 248, 430]
+      items.forEach((it, i) => drawItem(it, xs[i], P.legY))
+    }
+  }
+
+  /* ---- 메인 페인트 ---- */
+
+  function paint(pen, time) {
+    pen.globalAlpha = 1
+    pen.setLineDash([])
+    pen.fillStyle = BG
+    pen.fillRect(0, 0, P.W, P.H)
+
+    const mode = getMode(time)
+    drawHeader(pen, mode)
+    drawChannelCard(pen, mode, time)
+    drawWaveformCard(pen, mode, time)
+    drawBottomCard(pen, mode, time)
+    drawLegend(pen, time)
+  }
+
+  // 코드 계산값으로 자막 수치 일관성 보장
+  const rGof1 = (SINGLE.gof.Qna / Q_SINGLE_REF).toFixed(1)
+  const rLof1 = (SINGLE.lof.Qna / Q_SINGLE_REF).toFixed(1)
+  const nWeakGof = SUST.weak.gof.spikes.length
+  const nMidTyp = SUST.mid.typ.spikes.length
+  const nMidGof = SUST.mid.gof.spikes.length
+  const nStrGof = SUST.strong.gof.spikes.length
+  const nStrTyp = SUST.strong.typ.spikes.length
+  const nStrLof = SUST.strong.lof.spikes.length
+
+  conceptAnimation({
+    seconds: T.end,
+    size: ({ narrow }) => (narrow ? [350, 1094] : [722, 608]),
+    setup,
+    paint,
+    caption(time) {
+      if (time < T.restEnd) return '발달 중인 피질 pyramidal neuron의 AIS 모델이다. 변이 뉴런도 정상과 변이 Nav1.2를 절반씩 만든다.'
+      if (time < T.openEnd) return '같은 자극에 GoF 채널이 가장 낮은 전압에서 먼저 열린다. LoF는 절반이 막혀 Na⁺ 유입이 줄어든다.'
+      if (time < T.inactEnd) return '발화 직후 정상 채널은 안쪽 마개가 닫혀 유입을 끊는다. GoF는 마개가 느리게 닫혀 유입이 이어진다.'
+      if (time < T.recEnd) return `전위가 돌아오면 마개가 다시 열리고 GoF가 먼저 회복한다. 1회 Na⁺ 유입은 GoF ${rGof1}배, LoF ${rLof1}배다.`
+      if (time < T.weakEnd) return `약한 지속 자극에서는 Typical과 LoF가 문턱 아래에 머문다. 문턱이 낮은 GoF만 ${nWeakGof}회 반복 발화한다.`
+      if (time < T.midEnd) return `중간 자극에서 Typical이 ${nMidTyp}회, GoF가 ${nMidGof}회 발화한다. 문턱이 높은 LoF는 여전히 발화하지 않는다.`
+      if (time < T.strongEnd) return `강한 자극에서 LoF도 남은 정상 채널로 ${nStrLof}회 발화한다. 같은 자극에서 GoF ${nStrGof}회, Typical ${nStrTyp}회, LoF ${nStrLof}회로 갈라진다.`
+      return '같은 유전자라도 변이 방향에 따라 발화가 반대로 갈린다. GoF는 영아 뇌전증, LoF는 자폐 및 지적장애와 연관된다.'
+    },
+    alt: () =>
+      `발달 중인 피질 pyramidal neuron의 AIS 계산 모델(모의 데이터). GoF 변이, Typical, LoF 변이 줄에 정상과 변이 Nav1.2 채널을 절반씩 놓았다. 강한 자극에서 발화 수는 GoF ${nStrGof}회, Typical ${nStrTyp}회, LoF ${nStrLof}회로 갈라지고 발화 문턱과 누적 Na⁺ 유입량도 반대 방향으로 바뀐다.`,
+  })
+})()
+</script>
+</body>
+</html>
