@@ -13,6 +13,14 @@ VZ는 [*PTF1A*](https://www.genecards.org/cgi-bin/carddisp.pl?gene=PTF1A)를 발
 
 **그림 16-1. 두 발생 구역에서 태어난 세포가 성체 소뇌 회로에서 만나는 과정.** (a) 사람 태아 소뇌 원기의 sagittal 단면(약 9~10 PCW, 왼쪽이 앞, 위가 등쪽). Ventricular zone(VZ)은 fourth ventricle(제4뇌실)을 덮고 *PTF1A*를 발현하며 Purkinje cell, inhibitory interneuron, Bergmann glia와 여러 astrocyte를 만든다. Rhombic lip은 VZ의 등쪽 끝에서 choroid plexus(맥락얼기)와 맞닿아 있고 *ATOH1*을 발현하며 granule cell, UBC, cerebellar nuclei의 excitatory neuron을 만든다. 마우스 자료에 따르면 일부 astrocyte도 rhombic lip에서 오는 것으로 보인다. Granule cell progenitor는 rhombic lip에서 앞쪽으로 소뇌 표면을 따라 퍼져 external granule cell layer(외과립층, EGL)를 이룬다. (b) (a)의 상자와 같은 자리를 더 늦은 시기에 본 사람 태아 소뇌 피질(GW16 이후, 모식). EGL 바깥쪽에서는 *ATOH1*+ progenitor가 분열한다. 분열을 마친 granule cell은 EGL 안쪽(*PRPH*+)에서 표면과 나란하게 이동한 뒤 Bergmann glia의 섬유를 따라 안쪽으로 내려가 Purkinje cell layer를 지나 internal granule cell layer(내과립층, IGL)에 자리 잡는다. Bergmann glia의 섬유는 pia(연막)에 닿는다. IGL은 GW17에서 GW27 사이에 만들어진다(Zhong et al. 2023). (c) 성체 소뇌 피질. 바깥부터 molecular layer, Purkinje cell layer, granule cell layer, white matter(백질)가 있다. Granule cell의 axon은 molecular layer에서 갈라져 parallel fiber가 되고 Purkinje cell dendrite의 납작한 부채꼴 면을 직각으로 지난다(Kato and De Schutter 2023). 앞면의 빨간 점은 parallel fiber의 단면이고 옆면에서는 같은 섬유가 길게 보인다. Pons(교뇌)에서 오는 mossy fiber(이끼 섬유)는 granule cell layer에서 granule cell과 glomerulus(사구체)를 이룬다(그림 16-4). Inferior olive(아래올리브핵)에서 오는 climbing fiber(등반 섬유)는 Purkinje cell의 dendrite를 타고 오른다. Purkinje cell의 axon은 white matter 속의 cerebellar nuclei로 간다. 빨강은 glutamatergic neuron, 남색은 GABAergic neuron, 하늘색은 astrocyte와 Bergmann glia, 초록은 progenitor다. 태어난 구역은 (a)에서는 왼쪽 상자로, (c)에서는 오른쪽 괄호로 나타냈다. (a)와 (b)의 회색 화살표는 세포 이동이고 (c)의 화살촉은 신호의 방향이다. Lineage 관계는 마우스 lineage tracing과 사람 태아 단일 세포 자료에서 나온 것이다(Wang et al. 2005; Aldinger et al. 2021; Yang et al. 2024; Cerrato et al. 2025). (b는 Leung and Li 2018의 Figure 1B를 바탕으로 다시 그림)
 
+<iframe src="../assets/animations/granule-parallel-fiber.html" title="소뇌 granule cell의 이동과 parallel fiber 적층" loading="lazy" style="display:block;width:100%;height:599px;margin:1.5em 0 1em;border:0">
+
+![소뇌 granule cell의 이동과 parallel fiber 적층(모의 데이터)](../assets/animations/granule-parallel-fiber.png)
+
+</iframe>
+
+위 장면은 마우스 출생 후 소뇌 피질에서 granule cell이 바깥쪽 EGL에서 늘어난 뒤 안쪽 IGL로 내려가며 parallel fiber를 남기는 과정을 모의 계산으로 보여 준다. 같은 피질 조각을 parallel fiber와 나란한 단면과 90도 직각 단면(Purkinje cell dendrite 정면)으로 동시에 보여 준다. Outer EGL에서 분열을 마친 granule cell은 inner EGL에서 양옆으로 가로 돌기를 뻗어 parallel fiber를 먼저 만든 뒤 Bergmann glia 섬유를 따라 Purkinje cell 사이를 지나 soma(세포체)가 IGL로 내려가며 세로 axon을 남겨 T자 모양을 완성한다. 먼저 분화한 세포의 parallel fiber는 아래쪽에 남고 나중에 분화한 세포의 parallel fiber는 그 위에 차례로 쌓이면서 molecular layer가 두꺼워져 EGL을 밀어 올린다. 마지막 progenitor까지 분화해 이동을 마치면 EGL이 사라지고 세 층이 남는다. 사람에서도 같은 방식으로 granule cell이 이동하며 태아기 중기(GW17~27)에 IGL 형성이 시작되고(Zhong et al. 2023) 출생 이후에도 대규모 neurogenesis가 이어진다(Kim et al. 2026).
+
 
 # Purkinje cell의 분자적 다양성
 

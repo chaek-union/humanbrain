@@ -1,0 +1,1892 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>소뇌 granule cell의 이동과 parallel fiber 적층</title>
+</head>
+<body>
+<noscript><img src="granule-parallel-fiber.png" alt="성체 마우스 소뇌 피질의 두 직각 단면. 바깥쪽 EGL이 사라지고 molecular layer, Purkinje cell layer, granule cell layer 세 층이 남았으며, 이른 granule cell의 T자 parallel fiber는 아래쪽에, 늦은 granule cell의 T자 parallel fiber는 pia 가까운 위쪽에 쌓여 90도 단면의 Purkinje cell dendrite 부채꼴과 직각으로 만난다." style="width:100%"></noscript>
+<script src="player.js"></script>
+<script>
+/*
+ * 16장. 소뇌의 granule cell이 바깥쪽 EGL에서 늘어난 뒤 안쪽 IGL로 내려가며 parallel fiber를 남기는 과정.
+ *
+ * 같은 마우스 출생 후 소뇌 피질 조각을 parallel fiber와 나란한 단면(①)과 90도 직각 단면(②, Purkinje cell
+ * dendrite 정면)으로 동시에 보여 준다. Outer EGL에서 Atoh1+ progenitor가 symmetric division으로 늘어난 뒤
+ * 분화해 inner EGL 바닥 경계로 내려오고 양옆으로 가로 돌기를 뻗어 parallel fiber를 먼저 만든다. 가로 돌기가
+ * 세 번째 Purkinje cell 위의 절단 기준선 ②를 지나는 순간 단면 ②의 같은 높이에 붉은 단면 점이 나타난다.
+ * 이어서 soma가 Bergmann glia 섬유를 따라 Purkinje cell 사이를 지나 IGL로 내려가며 세로 axon을 남겨 T자
+ * 모양을 완성한다. 새 parallel fiber가 앞선 섬유 위에 차례로 쌓여 molecular layer를 아래에서 위로 밀어 올리고
+ * 마지막 progenitor까지 분화해 이동을 마치면 EGL이 완전히 사라져 성체 세 층 구조가 남는다.
+ * 세포 수, 층 두께, 이동 속도는 개념을 보여 주기 위한 모의 데이터이며 모든 좌표와 층 경계는 time만으로 계산한다.
+ */
+(() => {
+  const { clamp, mix, phase, seeded } = motion
+  const TAU = Math.PI * 2
+  const SECONDS = 34
+
+  // 색 팔레트 (animation/index.md 및 part3/chapter16/colors.tsv 기준)
+  const BG = '#e9eeee'
+  const INK = [38, 56, 58]
+  const MUTED = [82, 102, 105]
+  const TEAL = [45, 106, 106]
+  const MARK = [255, 205, 72]
+  const PROG = [0, 160, 135]       // cell:radial_glia (Atoh1+ progenitor)
+  const PROG_DARK = [0, 106, 90]
+  const GC = [230, 75, 53]         // cell:excitatory_neuron (granule cell & PF)
+  const GC_FOCUS = [200, 51, 31]   // 추적 세포 강조 (#C8331F)
+  const PC = [60, 84, 136]         // cell:inhibitory_neuron (Purkinje cell)
+  const PC_LIGHT = [190, 204, 232]
+  const BG_COL = [77, 187, 213]    // cell:astrocyte (Bergmann glia)
+  const BG_DARK = [32, 128, 152]
+  const TINT_EGL = '#FBE6E2'
+  const TINT_ML = '#F4F4F4'
+  const TINT_PCL = '#FFFFFF'
+  const TINT_IGL = '#E6E6E6'
+
+  const rgba = ([r, g, b], a = 1) => `rgba(${r},${g},${b},${a})`
+  const mixCol = (a, b, t) => [Math.round(mix(a[0], b[0], t)), Math.round(mix(a[1], b[1], t)), Math.round(mix(a[2], b[2], t))]
+  const smoothstep = (x) => {
+    const t = clamp(x)
+    return t * t * (3 - 2 * t)
+  }
+  // smoothstep(u) = y의 정확한 역함수 (3u^2 - 2u^3 = y)
+  const invSmoothstep = (y) => 0.5 - Math.sin(Math.asin(1 - 2 * clamp(y)) / 3)
+
+  /* ---- 표준 피질 세로 좌표 (높이 342 기준, 좁은 배치에서는 비례 축소) ---- */
+
+  const H_BOX = 342
+  const H_IGL = 94
+  const H_PCL = 34
+  const Y_IGL_BOT = H_BOX             // 342
+  const Y_PCL_BOT = H_BOX - H_IGL     // 248
+  const Y_PCL_TOP = Y_PCL_BOT - H_PCL // 214
+  const H_ML_INIT = 16
+  const H_ML_ADULT = 186              // 성체 pia = 214 - 186 = 28
+
+  // 단면 1의 Purkinje cell 4개, Bergmann glia 3개(섬유 6가닥), 절단 기준선 ② (세 번째 PC 위)
+  const PC1_U = [0.16, 0.39, 0.62, 0.85]
+  const CUT_U = PC1_U[2] // 0.62
+  const BG1_SOMA_U = [0.275, 0.505, 0.735]
+  // 1-based #1..#6 -> 0-based 0..5. #2(idx 1)는 이른 세포, #5(idx 4)는 늦은 세포
+  const BG1_FIBER_U = [0.244, 0.306, 0.474, 0.536, 0.704, 0.766]
+
+  // 단면 2의 Purkinje cell 1개, Bergmann glia 2개(섬유 4가닥, 바깥쪽 정렬로 부채꼴과 라벨 공간 확보)
+  const PC2_U = 0.5
+  const BG2_SOMA_U = [0.13, 0.87]
+  const BG2_FIBER_U = [0.095, 0.165, 0.835, 0.905]
+
+  /* ---- C1 연속 발달 시계 tau(time) ---- */
+  // 구간 경계(4.0, 13.0, 20.5, 25.5, 30.0)에서 속도 기울기가 코사인 보간으로 매끄럽게 이어지며
+  // molecular layer의 단조 확장과 다중 물결 세포 일정을 함께 구동한다.
+
+  function velAt(t) {
+    if (t >= 29.8) return 0
+    const ramp = (a, b, v0, v1) => v0 + (v1 - v0) * 0.5 * (1 - Math.cos(Math.PI * clamp((t - a) / (b - a))))
+    if (t < 3.5) return 0.10
+    if (t < 4.5) return ramp(3.5, 4.5, 0.10, 0.16)
+    if (t < 12.4) return 0.16
+    if (t < 13.4) return ramp(12.4, 13.4, 0.16, 2.05)
+    if (t < 20.0) return 2.05
+    if (t < 21.0) return ramp(20.0, 21.0, 2.05, 0.24)
+    if (t < 25.0) return 0.24
+    if (t < 26.0) return ramp(25.0, 26.0, 0.24, 0.92)
+    if (t < 28.8) return 0.92
+    return ramp(28.8, 29.8, 0.92, 0)
+  }
+
+  const TAU_STEPS = 3400
+  const tauTable = new Float64Array(TAU_STEPS + 1)
+  ;(() => {
+    const dt = SECONDS / TAU_STEPS
+    let acc = 0
+    for (let i = 1; i <= TAU_STEPS; i++) {
+      const t0 = (i - 1) * dt
+      const t1 = i * dt
+      acc += 0.5 * (velAt(t0) + velAt(t1)) * dt
+      tauTable[i] = acc
+    }
+    const maxTau = tauTable[TAU_STEPS] || 1
+    for (let i = 0; i <= TAU_STEPS; i++) tauTable[i] /= maxTau
+  })()
+
+  function tauAt(t) {
+    const u = clamp(t / SECONDS) * TAU_STEPS
+    const i = Math.min(TAU_STEPS - 1, Math.floor(u))
+    return mix(tauTable[i], tauTable[i + 1], u - i)
+  }
+
+  /* ---- 층 두께 h_ML(t), h_iEGL(t), h_oEGL(t) 및 y_pia(t) 사전 계산 ---- */
+  // 먼저 시간축에 따른 층 경계 궤적을 확정하고, 각 granule cell의 hT를 그 세포가 inner EGL 바닥에
+  // 닿는 정확한 시각(tEnter)의 hML(tEnter)로 정한다. 이로써 모든 세포가 outer EGL에서 아래로 내려와
+  // inner EGL 바닥 경계(yMlTop)에서만 parallel fiber를 뻗고 y_pia는 끝까지 내려앉지 않는다.
+
+  const T_OEGL_LAST = 27.05 // 양 단면 통틀어 마지막 outer EGL progenitor가 분화해 나가는 시각
+  const T_IEGL_LAST = 28.65 // 양 단면 통틀어 마지막 inner EGL 세포가 하강을 시작하는 시각
+
+  function rawLayersAt(t) {
+    // 1) h_oEGL: 0~4초 증식(18->30), 4~13초 유지, 13~20.5초 완만 감소(30->15),
+    //    마지막 progenitor가 나가는 T_OEGL_LAST까지 >=10.5 유지 후 10.5->0 닫힘
+    let hOegl
+    if (t < 4.0) hOegl = mix(18, 30, phase(t, 0.2, 3.8))
+    else if (t < 13.0) hOegl = 30
+    else if (t < 20.5) hOegl = mix(30, 15, phase(t, 13.0, 20.5))
+    else if (t < T_OEGL_LAST) hOegl = mix(15, 10.5, phase(t, 20.5, T_OEGL_LAST))
+    else hOegl = 10.5 * (1 - phase(t, T_OEGL_LAST, T_OEGL_LAST + 0.95))
+
+    // 2) h_iEGL: 초기 12, 활동기 14->10.5 유지(세포 직경 이상), T_IEGL_LAST 이후 10.5->0 닫힘
+    let hIegl
+    if (t < 4.5) hIegl = 12
+    else if (t < 13.0) hIegl = mix(12, 14, phase(t, 4.5, 6.2))
+    else if (t < 20.5) hIegl = mix(14, 12.5, phase(t, 13.0, 20.5))
+    else if (t < T_IEGL_LAST) hIegl = mix(12.5, 10.5, phase(t, 20.5, T_IEGL_LAST))
+    else hIegl = 10.5 * (1 - phase(t, T_IEGL_LAST, T_IEGL_LAST + 1.1))
+
+    // 3) h_ML: C1 발달 시계 tau(t)에 연동되어 16 -> 186으로 단조 증가
+    //    초반(0~4.9초) 얇은 ML(16 -> 19), 다중 물결(13~20.5초) 급격히 확장(26 -> 147),
+    //    늦은 세포(21.15초) ~151, 소실기(25.5~29.75초) oEGL과 iEGL 축소를 흡수하며 186 도달
+    const tau0 = tauAt(4.9)
+    const tauLate = tauAt(21.15)
+    const tauEndO = tauAt(T_OEGL_LAST)
+    const tau = tauAt(t)
+    let hML
+    if (t <= 4.9) {
+      hML = mix(H_ML_INIT, 19, phase(t, 3.8, 4.9))
+    } else if (t <= 21.15) {
+      const f = clamp((tau - tau0) / Math.max(1e-6, tauLate - tau0))
+      hML = mix(19, 151, f)
+    } else if (t <= T_OEGL_LAST) {
+      const f = clamp((tau - tauLate) / Math.max(1e-6, tauEndO - tauLate))
+      hML = mix(151, 165, f)
+    } else {
+      // oEGL과 iEGL이 차례로 닫히는 동안 hML이 그만큼 늘어나 y_pia(=28)를 그대로 유지한다
+      hML = Math.min(H_ML_ADULT, H_ML_ADULT - hOegl - hIegl)
+    }
+    return { hML, hIegl, hOegl }
+  }
+
+  // 0~34초 3400스텝에 대해 hML 단조 비감소 및 hTotal 단조 비감소(y_pia 절대 내려앉지 않음)를 보장
+  const layerCache = (() => {
+    const arr = new Array(TAU_STEPS + 1)
+    let maxTotal = 0
+    let maxML = H_ML_INIT
+    for (let i = 0; i <= TAU_STEPS; i++) {
+      const t = (i / TAU_STEPS) * SECONDS
+      const L = rawLayersAt(t)
+      L.hML = Math.max(maxML, L.hML)
+      let total = L.hML + L.hIegl + L.hOegl
+      if (total < maxTotal) {
+        L.hML = Math.min(H_ML_ADULT, L.hML + (maxTotal - total))
+        total = L.hML + L.hIegl + L.hOegl
+      }
+      if (total > H_ML_ADULT) {
+        L.hML = Math.max(maxML, H_ML_ADULT - L.hIegl - L.hOegl)
+        total = L.hML + L.hIegl + L.hOegl
+      }
+      maxML = Math.max(maxML, L.hML)
+      maxTotal = Math.max(maxTotal, total)
+      arr[i] = {
+        hML: L.hML,
+        hIegl: L.hIegl,
+        hOegl: L.hOegl,
+        yMlTop: Y_PCL_TOP - L.hML,
+        yIeglTop: Y_PCL_TOP - L.hML - L.hIegl,
+        yPia: Y_PCL_TOP - total,
+      }
+    }
+    return arr
+  })()
+
+  function getLayers(t) {
+    const u = clamp(t / SECONDS) * TAU_STEPS
+    const i = Math.min(TAU_STEPS - 1, Math.floor(u))
+    const f = u - i
+    const a = layerCache[i]
+    const b = layerCache[i + 1]
+    return {
+      hML: mix(a.hML, b.hML, f),
+      hIegl: mix(a.hIegl, b.hIegl, f),
+      hOegl: mix(a.hOegl, b.hOegl, f),
+      yMlTop: mix(a.yMlTop, b.yMlTop, f),
+      yIeglTop: mix(a.yIeglTop, b.yIeglTop, f),
+      yPia: mix(a.yPia, b.yPia, f),
+    }
+  }
+
+  /* ---- 고정 씨앗 발달 모형 계산 (단면 1: 32개, 단면 2: 16개) ---- */
+
+  const rand = seeded(16042)
+
+  // IGL 내부 비겹침 무작위 배치(Espinosa & Luo 2008: 생성 순서와 무관하게 IGL 깊이 전체에 분산)
+  function sampleIGLPoints(count, xMin, xMax, yMin, yMax, minDist, fixedList = [], keepClear = []) {
+    const pts = fixedList.slice()
+    let tries = 0
+    while (pts.length < count && tries < 8000) {
+      tries++
+      const u = mix(xMin, xMax, rand())
+      const v = mix(yMin, yMax, rand())
+      let ok = true
+      for (const box of keepClear) {
+        if (u >= box[0] && u <= box[1] && v >= box[2] && v <= box[3]) {
+          ok = false
+          break
+        }
+      }
+      if (!ok) continue
+      for (const q of pts) {
+        const dx = (u - q[0]) * 310
+        const dy = (v - q[1]) * H_IGL
+        if (Math.hypot(dx, dy) < minDist) {
+          ok = false
+          break
+        }
+      }
+      if (ok) pts.push([u, v])
+    }
+    while (pts.length < count) pts.push([mix(xMin, xMax, rand()), mix(yMin, yMax, rand())])
+    return pts
+  }
+
+  // 단면 1의 32개 granule cell (0: 이른 세포, 1: 이른 자매, 2..25: 다중 물결, 26: 늦은 세포, 27: 늦은 자매, 28..31: 마지막 소실 물결)
+  const N1 = 32
+  const earlyIglPos = [0.29, 0.58] // 섬유 #2(0.306) 아래쪽 IGL 중간 깊이
+  const lateIglPos = [0.72, 0.34]  // 섬유 #5(0.704) 아래쪽 IGL 윗깊이 (생성 순서와 무관)
+  const labelKeepClear1 = [
+    [0.06, 0.27, 0.43, 0.72], // `이른 세포` 왼쪽 이름표 공간
+    [0.74, 0.96, 0.19, 0.49], // `늦은 세포` 오른쪽 이름표 공간
+  ]
+  const iglPool1 = sampleIGLPoints(N1, 0.06, 0.94, 0.15, 0.86, 21, [earlyIglPos, lateIglPos], labelKeepClear1)
+
+  const bgTargets1 = iglPool1.slice(2)
+  function pickNearestIgl(uFib, pool) {
+    let best = 0
+    let bestScore = 1e9
+    for (let k = 0; k < pool.length; k++) {
+      const score = Math.abs(pool[k][0] - uFib) + 0.08 * rand()
+      if (score < bestScore) {
+        bestScore = score
+        best = k
+      }
+    }
+    return pool.splice(best, 1)[0]
+  }
+
+  // 단면 2에서 32개 parallel fiber 단면 점의 앞뒤축(가로 u2) 위치
+  // 이른(0.38)과 늦은(0.30)은 왼쪽 바깥쪽 가지 위에 놓아 왼쪽 빈 여백에 이름표가 가지와 겹치지 않게 한다
+  const pf2U = Array.from({ length: N1 }, (_, i) => {
+    if (i === 0) return 0.38
+    if (i === 26) return 0.30
+    const strata = ((i * 7 + 3) % 10) / 9
+    const jitter = (rand() - 0.5) * 0.07
+    return clamp(mix(0.18, 0.84, strata) + jitter, 0.14, 0.86)
+  })
+
+  // 단면 1의 32개 세포 일정, hT(= hML(tEnter)), 정확한 tCross 산출
+  const cells1 = []
+  ;(() => {
+    const fiberOrder = [0, 3, 5, 2, 4, 1]
+    const fiberCount = [0, 0, 0, 0, 0, 0]
+
+    for (let i = 0; i < N1; i++) {
+      const isEarly = i === 0
+      const isLate = i === 26
+      const isEarlySister = i === 1
+      const isLateSister = i === 27
+
+      let fibIdx
+      if (isEarly) fibIdx = 1            // 섬유 #2 (0.306)
+      else if (isLate) fibIdx = 4        // 섬유 #5 (0.704)
+      else if (isEarlySister) fibIdx = 2 // 섬유 #3 (0.474, 이른 세포 오른쪽 -> 왼쪽 라벨 공간 확보)
+      else if (isLateSister) fibIdx = 5  // 섬유 #6 (0.766)
+      else fibIdx = fiberOrder[(i - 2) % fiberOrder.length]
+
+      const slot = fiberCount[fibIdx]++
+      const sideSign = isEarly ? -1 : isLate ? 1 : (slot % 2 === 0 ? -1 : 1)
+      const sideMag = (isEarly || isLate) ? 0.009 : 0.008 + ((slot % 3) * 0.0045)
+      const uFib = BG1_FIBER_U[fibIdx]
+      const uStem = clamp(uFib + sideSign * sideMag, 0.04, 0.96)
+
+      let tDiff, tEnter, tExtStart, tExtFull, tDescStart, tDescEnd
+      if (isEarly) {
+        tDiff = 4.0
+        tEnter = 4.9
+        tExtStart = 4.9
+        tExtFull = 11.4
+        tDescStart = 8.5
+        tDescEnd = 12.7
+      } else if (isEarlySister) {
+        tDiff = 4.0
+        tEnter = 5.15
+        tExtStart = 5.6
+        tExtFull = 14.2
+        tDescStart = 12.9
+        tDescEnd = 14.9
+      } else if (i >= 2 && i <= 25) {
+        const f = (i - 2) / 23
+        tDiff = mix(12.6, 19.7, f)
+        tEnter = tDiff + 0.36
+        tExtStart = tEnter
+        tExtFull = tExtStart + 1.45
+        tDescStart = tExtStart + 0.68
+        tDescEnd = tDescStart + 1.55
+      } else if (isLate) {
+        tDiff = 20.5
+        tEnter = 21.15
+        tExtStart = 21.15
+        tExtFull = 24.6
+        tDescStart = 22.8
+        tDescEnd = 25.3
+      } else if (isLateSister) {
+        tDiff = 20.5
+        tEnter = 21.45
+        tExtStart = 21.7
+        tExtFull = 26.4
+        tDescStart = 25.5
+        tDescEnd = 27.6
+      } else {
+        // 마지막 4개 (i = 28..31): 25.6~26.95초에 outer EGL 퇴장 완료,
+        // outer EGL이 닫히며 inner EGL이 밀려 올라간 자리(hML 158..175.5)에서 마지막 PF 4줄을 쌓고 하강
+        const f = (i - 28) / 3
+        tDiff = mix(25.65, 26.85, f)
+        tEnter = mix(26.10, 27.95, f)
+        tExtStart = tEnter
+        tExtFull = Math.min(29.45, tExtStart + 1.15)
+        tDescStart = Math.min(T_IEGL_LAST - 0.05, tExtStart + 0.62)
+        tDescEnd = Math.min(29.85, tDescStart + 1.25)
+      }
+
+      // 핵심 규칙: 모든 세포는 tEnter 시점의 inner EGL 바닥 경계(yMlTop) 높이 hML(tEnter)에 정확히 자리 잡는다
+      const hT = getLayers(tEnter).hML
+
+      // 가로 parallel fiber가 절단 기준선 CUT_U를 지나는 정확한 시각 tCross 계산 (pfSpanAt과 100% 동일 식)
+      const maxArm = Math.max(uStem, 1 - uStem)
+      const distCut = Math.abs(CUT_U - uStem)
+      let tCross
+      if (isEarly) {
+        tCross = 7.55
+      } else if (isLate) {
+        tCross = 21.85
+      } else {
+        const frac = clamp(distCut / maxArm)
+        tCross = mix(tExtStart, tExtFull, invSmoothstep(frac))
+      }
+
+      const iglPos = isEarly ? earlyIglPos : isLate ? lateIglPos : pickNearestIgl(uFib, bgTargets1)
+      const uOrigin = isEarly
+        ? uStem + 0.035
+        : isEarlySister
+          ? uStem - 0.065
+          : isLate
+            ? uStem - 0.012
+            : isLateSister
+              ? uStem - 0.025
+              : clamp(uStem + (rand() - 0.5) * 0.14, 0.07, 0.93)
+
+      cells1.push({
+        id: i,
+        isEarly,
+        isLate,
+        isSister: isEarlySister || isLateSister,
+        fibIdx,
+        uFib,
+        uStem,
+        uOrigin,
+        hT,
+        tDiff,
+        tEnter,
+        tExtStart,
+        tExtFull,
+        tCross,
+        tDescStart,
+        tDescEnd,
+        uIgl: iglPos[0],
+        vIgl: iglPos[1],
+        uDot2: pf2U[i],
+        maxArm,
+        distCut,
+      })
+    }
+  })()
+
+  // 시각 t에서 세포 c의 가로 parallel fiber 좌우 끝 [uL, uR] (tCross에서 CUT_U에 정확히 도달)
+  function pfSpanAt(c, t) {
+    if (t <= c.tExtStart) return [c.uStem, c.uStem]
+    if (t >= c.tExtFull) return [0, 1]
+    let arm
+    if (c.isEarly || c.isLate) {
+      if (t <= c.tCross) {
+        const p = smoothstep((t - c.tExtStart) / (c.tCross - c.tExtStart))
+        arm = c.distCut * p
+      } else {
+        const p = smoothstep((t - c.tCross) / (c.tExtFull - c.tCross))
+        arm = mix(c.distCut, c.maxArm, p)
+      }
+    } else {
+      const p = smoothstep((t - c.tExtStart) / (c.tExtFull - c.tExtStart))
+      arm = c.maxArm * p
+    }
+    return [Math.max(0, c.uStem - arm), Math.min(1, c.uStem + arm)]
+  }
+
+  /* ---- Outer EGL Atoh1+ progenitor 계보 트리 (symmetric division 시각화) ---- */
+  // 단면 1: 초기 10개 + 22회 symmetric division = 32개 (각각 cells1[0..31]로 분화)
+  // 단면 2: 초기 6개 + 10회 symmetric division = 16개 (각각 cells2[0..15]로 분화)
+
+  function buildProgenitorLineage(initCount, leaves) {
+    const nodes = leaves.map((leaf, idx) => ({
+      id: idx,
+      u: leaf.uOrigin,
+      row: leaf.isEarly || leaf.isLate || leaf.isSister ? 0.72 : mix(0.28, 0.78, rand()),
+      tEnd: leaf.tDiff,
+      tStart: 0,
+      children: null,
+      leafIndex: idx,
+      divDur: 0.85,
+    }))
+
+    const active = nodes.slice()
+    const allNodes = nodes.slice()
+    const mergePair = (a, b, tDiv) => {
+      const parent = {
+        id: allNodes.length,
+        u: (a.u + b.u) / 2,
+        row: clamp(Math.min(a.row, b.row) - 0.14 + (rand() - 0.5) * 0.08, 0.22, 0.74),
+        tStart: 0,
+        tEnd: tDiv,
+        children: [a, b],
+        leafIndex: -1,
+        divDur: 0.85,
+      }
+      a.tStart = tDiv
+      b.tStart = tDiv
+      allNodes.push(parent)
+      return parent
+    }
+
+    if (leaves.length === 32) {
+      // 이른 자매 쌍 (0, 1): 3.95초에 symmetric division 완료 -> 4.0초에 함께 분화
+      const pEarly = mergePair(active[0], active[1], 3.95)
+      // 늦은 자매 쌍 (26, 27): 20.45초에 symmetric division 완료 -> 20.5초에 함께 분화
+      const pLate = mergePair(active[26], active[27], 20.45)
+      const rest = active.filter((_, k) => k !== 0 && k !== 1 && k !== 26 && k !== 27)
+      rest.push(pEarly, pLate)
+      active.length = 0
+      active.push(...rest)
+    }
+
+    const needMerges = active.length - initCount
+    const divTimes = []
+    for (let m = 0; m < needMerges; m++) {
+      const t = m < initCount
+        ? mix(0.75, 3.65, (m + 0.4) / initCount)
+        : mix(5.4, 18.6, (m - initCount + 0.5) / Math.max(1, needMerges - initCount))
+      divTimes.push(t)
+    }
+    divTimes.sort((a, b) => b - a)
+
+    // 부모-자식 분열 간격이 divDur(0.85초) 이상이 되도록 최소 여유 0.95초 확보
+    for (const tDiv of divTimes) {
+      let bestI = 0, bestJ = 1, bestScore = 1e9
+      for (let i = 0; i < active.length; i++) {
+        for (let j = i + 1; j < active.length; j++) {
+          if (active[i].tEnd < tDiv + 0.95 || active[j].tEnd < tDiv + 0.95) continue
+          const d = Math.abs(active[i].u - active[j].u) + 0.015 * Math.abs(active[i].tEnd - active[j].tEnd)
+          if (d < bestScore) {
+            bestScore = d
+            bestI = i
+            bestJ = j
+          }
+        }
+      }
+      if (bestScore >= 1e8) {
+        active.sort((x, y) => y.tEnd - x.tEnd)
+        bestI = 0
+        bestJ = 1
+      }
+      const a = active[bestI]
+      const b = active[bestJ]
+      const safeDiv = Math.min(tDiv, Math.min(a.tEnd, b.tEnd) - 0.95)
+      const parent = mergePair(a, b, Math.max(0.45, safeDiv))
+      active.splice(Math.max(bestI, bestJ), 1)
+      active.splice(Math.min(bestI, bestJ), 1)
+      active.push(parent)
+    }
+
+    active.sort((a, b) => a.u - b.u)
+    active.forEach((n, idx) => {
+      n.tStart = -1
+      n.u = mix(0.08, 0.92, (idx + 0.5) / active.length)
+      n.row = idx % 2 === 0 ? 0.34 : 0.66
+    })
+
+    for (const n of allNodes) {
+      if (n.children) {
+        n.children[0].parentU = n.u
+        n.children[0].parentRow = n.row
+        n.children[1].parentU = n.u
+        n.children[1].parentRow = n.row
+        // 생성 직후부터 아령 모양으로 시작하지 않도록 실제 수명의 65% 이하로 분열 구간 제한
+        if (n.tStart >= 0) {
+          n.divDur = Math.min(0.85, Math.max(0.28, (n.tEnd - n.tStart) * 0.62))
+        }
+      }
+    }
+    return allNodes
+  }
+
+  const progNodes1 = buildProgenitorLineage(10, cells1)
+
+  // 단면 2의 배경 granule cell 16개 (4.0~13.0초에는 이른 세포 단독 초점 유지, 다중 물결 12.9초부터 동기 하강)
+  const N2 = 16
+  const iglPool2 = sampleIGLPoints(N2, 0.09, 0.91, 0.16, 0.85, 22)
+  const cells2 = Array.from({ length: N2 }, (_, i) => {
+    const fibIdx = i % BG2_FIBER_U.length
+    const uFib = BG2_FIBER_U[fibIdx]
+    // 0..12: 다중 물결(12.9~20.0초), 13..15: 소실기(25.6~26.8초 분화, 28.5초 전 하강 시작)
+    const tDiff = i < 13 ? mix(12.9, 20.0, i / 12) : mix(25.65, 26.8, (i - 13) / 2)
+    const tEnter = i < 13 ? tDiff + 0.36 : mix(26.15, 27.85, (i - 13) / 2)
+    const tDescStart = Math.min(T_IEGL_LAST - 0.08, tEnter + 0.65)
+    const tDescEnd = Math.min(29.8, tDescStart + 1.35)
+    const hT = getLayers(tEnter).hML
+    const igl = pickNearestIgl(uFib, iglPool2)
+    return {
+      id: i,
+      uFib,
+      uOrigin: clamp(uFib + (rand() - 0.5) * 0.22, 0.1, 0.9),
+      hT,
+      tDiff,
+      tEnter,
+      tDescStart,
+      tDescEnd,
+      uIgl: igl[0],
+      vIgl: igl[1],
+    }
+  })
+  const progNodes2 = buildProgenitorLineage(6, cells2)
+
+  /* ---- 단면 2 Purkinje cell 평면 dendrite 부채꼴 분지 트리 (고정 씨앗 생성) ---- */
+
+  const dendSegments = (() => {
+    const r = seeded(88421)
+    const segs = []
+    // dx: PC 중심(0) 기준 정규화 가로폭(-0.37..+0.37), h: Y_PCL_TOP 위 높이(0..179)
+    function grow(x0, h0, angle, len, depth, maxDepth, width) {
+      const x1 = clamp((x0 + Math.sin(angle) * len * 0.0040 + 0.37) / 0.74) * 0.74 - 0.37
+      // 부채꼴 바깥쪽일수록 완만히 낮아지는 둥근 수관 윤곽
+      const hCap = 179 - 16 * (x1 / 0.37) * (x1 / 0.37) - r() * 4
+      const h1 = Math.min(hCap, h0 + Math.cos(angle) * len)
+      if (h1 <= h0 + 2.5) return
+      const cx = (x0 + x1) / 2 + (r() - 0.5) * 0.01
+      const ch = (h0 + h1) / 2
+      segs.push({ x0, h0, cx, ch, x1, h1, width, depth })
+      if (depth >= maxDepth || h1 >= hCap - 3) return
+
+      const spread = depth === 1 ? 0.39 : depth === 2 ? 0.33 : 0.27
+      const nKids = depth <= 2 ? (r() < 0.4 ? 3 : 2) : 2
+      for (let k = 0; k < nKids; k++) {
+        const frac = nKids === 2 ? (k === 0 ? -1 : 1) : k - 1
+        let nextAngle = angle * 0.52 + frac * spread + (r() - 0.5) * 0.12
+        if (x1 < -0.28) nextAngle = Math.max(nextAngle, 0.06)
+        if (x1 > 0.28) nextAngle = Math.min(nextAngle, -0.06)
+        nextAngle = clamp((nextAngle + 0.95) / 1.9) * 1.9 - 0.95
+        const nextLen = len * mix(0.84, 0.94, r())
+        grow(x1, h1, nextAngle, nextLen, depth + 1, maxDepth, Math.max(0.85, width * 0.75))
+      }
+    }
+    segs.push({ x0: 0, h0: -4, cx: 0, ch: 5, x1: 0, h1: 13, width: 3.3, depth: 0 })
+    grow(0, 13, -0.42, 42, 1, 5, 2.5)
+    grow(0, 13, 0.42, 42, 1, 5, 2.5)
+    grow(0, 13, 0.02, 43, 1, 5, 2.4)
+    // 낮은 높이(h=16~38) 좌우 1차 가지 보강 -> 이른 단면 점(u=0.38, h=19) 교차
+    segs.push({ x0: 0, h0: 11, cx: -0.065, ch: 14.5, x1: -0.13, h1: 20, width: 2.0, depth: 1 })
+    grow(-0.13, 20, -0.54, 34, 2, 5, 1.7)
+    grow(-0.13, 20, -0.16, 38, 2, 5, 1.7)
+    segs.push({ x0: 0, h0: 11, cx: 0.065, ch: 14.5, x1: 0.13, h1: 20, width: 2.0, depth: 1 })
+    grow(0.13, 20, 0.54, 34, 2, 5, 1.7)
+    grow(0.13, 20, 0.16, 38, 2, 5, 1.7)
+    return segs
+  })()
+
+  // 시각 t에서 Purkinje cell dendrite가 자라 오른 최대 높이 (상한 179로 단조 증가 보장)
+  function dendHeightAt(t, L) {
+    let maxDotH = 12
+    for (const c of cells1) {
+      if (t >= c.tCross) maxDotH = Math.max(maxDotH, c.hT)
+    }
+    const target = Math.min(179, L.hML - 4, Math.max(12, maxDotH + 6))
+    return mix(target, 179, phase(t, 28.0, 30.2))
+  }
+
+  /* ---- 배치 (넓은 배치 722x500, 좁은 배치 350x750) ---- */
+
+  let P
+  function setup({ narrow, font }) {
+    if (!narrow) {
+      const W = 722, H = 500
+      const cardY = 40, headH = 38, boxH = 342, footH = 24
+      const cardH = headH + boxH + footH // 404
+      P = {
+        W, H, narrow, font,
+        sy: 1,
+        labelX: 12, labelW: 124,
+        c1: { x: 142, y: cardY, w: 336, h: cardH, headH, footH, bx: 142, by: cardY + headH, bw: 336, bh: boxH },
+        c2: { x: 492, y: cardY, w: 218, h: cardH, headH, footH, bx: 492, by: cardY + headH, bw: 218, bh: boxH },
+        gapX: [478, 492],
+        legendY: 478,
+      }
+    } else {
+      const W = 350, H = 750
+      const headH = 36, boxH = 260, footH = 24, padV = 3
+      const cardH = headH + boxH + padV * 2 + footH // 326
+      const lblW = 46, gapL = 4, bw = 276
+      const c1Y = 38, c2Y = c1Y + cardH + 8 // 372
+      P = {
+        W, H, narrow, font,
+        sy: boxH / H_BOX,
+        c1: { x: 10, y: c1Y, w: 330, h: cardH, headH, footH, lblW, bx: 10 + lblW + gapL, by: c1Y + headH + padV, bw, bh: boxH },
+        c2: { x: 10, y: c2Y, w: 330, h: cardH, headH, footH, lblW, bx: 10 + lblW + gapL, by: c2Y + headH + padV, bw, bh: boxH },
+        legendY1: 720,
+        legendY2: 740,
+      }
+    }
+  }
+
+  /* ---- 텍스트 및 기본 도형 도구 ---- */
+
+  function txt(pen, x, y, str, { size = 11.5, weight = 400, align = 'left', color = INK, alpha = 1, italic = false, halo = false, baseline = 'alphabetic' } = {}) {
+    if (alpha <= 0) return
+    const sz = Math.max(11, size)
+    pen.save()
+    pen.font = `${italic ? 'italic ' : ''}${weight} ${sz}px ${P.font}`
+    pen.textAlign = align
+    pen.textBaseline = baseline
+    if (halo) {
+      pen.lineJoin = 'round'
+      pen.lineWidth = 3.4
+      pen.strokeStyle = `rgba(255,255,255,${0.88 * alpha})`
+      pen.strokeText(str, x, y)
+    }
+    pen.fillStyle = rgba(color, alpha)
+    pen.fillText(str, x, y)
+    pen.restore()
+  }
+
+  // 이탤릭 유전자 이름(Atoh1)과 일반 글자를 나란히 그리는 헬퍼 (부분별 색 지정 지원)
+  function txtMixed(pen, x, y, parts, { size = 11.5, weight = 400, align = 'left', color = INK, alpha = 1 } = {}) {
+    if (alpha <= 0) return
+    const sz = Math.max(11, size)
+    pen.save()
+    pen.textAlign = 'left'
+    pen.textBaseline = 'alphabetic'
+    let totalW = 0
+    const widths = parts.map(([s, it, wt]) => {
+      pen.font = `${it ? 'italic ' : ''}${wt || weight} ${sz}px ${P.font}`
+      const w = pen.measureText(s).width
+      totalW += w
+      return w
+    })
+    let cur = align === 'right' ? x - totalW : align === 'center' ? x - totalW / 2 : x
+    parts.forEach(([s, it, wt, col], k) => {
+      pen.font = `${it ? 'italic ' : ''}${wt || weight} ${sz}px ${P.font}`
+      pen.fillStyle = rgba(col || color, alpha)
+      pen.fillText(s, cur, y)
+      cur += widths[k]
+    })
+    pen.restore()
+    return totalW
+  }
+
+  function roundRect(pen, x, y, w, h, r) {
+    pen.beginPath()
+    pen.moveTo(x + r, y)
+    pen.arcTo(x + w, y, x + w, y + h, r)
+    pen.arcTo(x + w, y + h, x, y + h, r)
+    pen.arcTo(x, y + h, x, y, r)
+    pen.arcTo(x, y, x + w, y, r)
+    pen.closePath()
+  }
+
+  // 겹침 방지 세로 라벨 정렬기
+  function resolveLabelY(items, yMin, yMax) {
+    const active = items.filter((it) => it.alpha > 0.02).sort((a, b) => a.y - b.y)
+    for (let iter = 0; iter < 14; iter++) {
+      for (let i = 1; i < active.length; i++) {
+        const prev = active[i - 1]
+        const cur = active[i]
+        const need = (prev.h + cur.h) / 2 + 1.5
+        const gap = cur.y - prev.y
+        if (gap < need) {
+          const push = (need - gap) / 2
+          prev.y -= push
+          cur.y += push
+        }
+      }
+      for (const it of active) {
+        it.y = Math.max(yMin + it.h / 2, Math.min(yMax - it.h / 2, it.y))
+      }
+    }
+    return active
+  }
+
+  /* ---- 생물학 요소 그리기 ---- */
+
+  // 90도 절단 안내 도형 (붉은 가로선 3가닥과 ② 기호가 확실히 분리되도록 배치)
+  function drawCutGuide(pen, x, y, w, h) {
+    pen.save()
+    roundRect(pen, x, y, w, h, 4)
+    pen.fillStyle = '#FFFFFF'
+    pen.fill()
+    pen.strokeStyle = rgba(INK, 0.38)
+    pen.lineWidth = 1
+    pen.stroke()
+
+    const cx = x + w * 0.33
+    const cy = y + h * 0.33
+    // 가로 parallel fiber (붉은선 3가닥, 위쪽 1/3 영역에 정돈)
+    pen.strokeStyle = rgba(GC, 0.85)
+    pen.lineWidth = 1.15
+    for (const dy of [-2.8, 0, 2.8]) {
+      pen.beginPath()
+      pen.moveTo(x + 5, cy + dy)
+      pen.lineTo(x + w - 18, cy + dy)
+      pen.stroke()
+    }
+    // 세로 Purkinje dendrite 평면 (남색 굵은 선)
+    pen.strokeStyle = rgba(PC, 0.95)
+    pen.lineWidth = 2.4
+    pen.beginPath()
+    pen.moveTo(cx, y + 3.5)
+    pen.lineTo(cx, y + h - 3.5)
+    pen.stroke()
+    // 직각 기호
+    pen.strokeStyle = rgba(INK, 0.72)
+    pen.lineWidth = 0.85
+    pen.beginPath()
+    pen.moveTo(cx + 3.8, cy)
+    pen.lineTo(cx + 3.8, cy - 3.8)
+    pen.lineTo(cx, cy - 3.8)
+    pen.stroke()
+    // 절단 방향 ①, ② (11px 이상, 붉은 가로선과 테두리 모두에서 여유 분리)
+    txt(pen, x + w - 14.5, cy + 0.5, '①', { size: 11, weight: 600, baseline: 'middle', color: GC_FOCUS })
+    txt(pen, cx + 4.5, y + h - 7.5, '②', { size: 11, weight: 600, baseline: 'middle', color: TEAL })
+    pen.restore()
+  }
+
+  // 층 배경 및 경계선
+  function drawLayerBands(pen, card, L) {
+    const { bx, by, bw, bh } = card
+    const sy = P.sy
+    const yPia = by + L.yPia * sy
+    const yIegl = by + L.yIeglTop * sy
+    const yMl = by + L.yMlTop * sy
+    const yPclTop = by + Y_PCL_TOP * sy
+    const yPclBot = by + Y_PCL_BOT * sy
+
+    pen.save()
+    pen.beginPath()
+    pen.rect(bx, by, bw, bh)
+    pen.clip()
+
+    pen.fillStyle = '#FFFFFF'
+    pen.fillRect(bx, by, bw, bh)
+
+    if (L.hOegl + L.hIegl > 0.3) {
+      pen.fillStyle = TINT_EGL
+      pen.fillRect(bx, yPia, bw, yMl - yPia)
+    }
+    pen.fillStyle = TINT_ML
+    pen.fillRect(bx, yMl, bw, yPclTop - yMl)
+    pen.fillStyle = TINT_PCL
+    pen.fillRect(bx, yPclTop, bw, yPclBot - yPclTop)
+    pen.fillStyle = TINT_IGL
+    pen.fillRect(bx, yPclBot, bw, by + bh - yPclBot)
+
+    pen.lineWidth = 0.9
+    pen.strokeStyle = rgba(INK, 0.36)
+    pen.setLineDash([3.5, 3])
+    if (L.hOegl > 1.5 && L.hIegl > 1.5) {
+      pen.beginPath()
+      pen.moveTo(bx, yIegl)
+      pen.lineTo(bx + bw, yIegl)
+      pen.stroke()
+    }
+    if (L.hOegl + L.hIegl > 1.5) {
+      pen.beginPath()
+      pen.moveTo(bx, yMl)
+      pen.lineTo(bx + bw, yMl)
+      pen.stroke()
+    }
+    pen.beginPath()
+    pen.moveTo(bx, yPclTop)
+    pen.lineTo(bx + bw, yPclTop)
+    pen.moveTo(bx, yPclBot)
+    pen.lineTo(bx + bw, yPclBot)
+    pen.stroke()
+
+    pen.setLineDash([])
+    pen.strokeStyle = rgba(INK, 0.92)
+    pen.lineWidth = 1.8
+    pen.beginPath()
+    pen.moveTo(bx, yPia)
+    pen.lineTo(bx + bw, yPia)
+    pen.stroke()
+
+    pen.restore()
+  }
+
+  // Bergmann glia (soma + 2가닥 수직 섬유 + pia 아래 나팔 모양 endfoot)
+  function drawBergmannGlia(pen, card, L, somaUs, fiberUs) {
+    const { bx, by, bw } = card
+    const sy = P.sy
+    const yPia = by + L.yPia * sy
+    const ySoma = by + (Y_PCL_TOP + H_PCL * 0.62) * sy
+    const rSoma = P.narrow ? 4.4 : 5.4
+
+    pen.save()
+    somaUs.forEach((su, k) => {
+      const sx = bx + su * bw
+      for (const fi of [2 * k, 2 * k + 1]) {
+        const fx = bx + fiberUs[fi] * bw
+        pen.strokeStyle = rgba(BG_COL, 0.92)
+        pen.lineWidth = P.narrow ? 1.8 : 2.1
+        pen.lineCap = 'round'
+        pen.beginPath()
+        pen.moveTo(sx, ySoma - rSoma * 0.4)
+        pen.quadraticCurveTo(fx, ySoma - 12 * sy, fx, ySoma - 22 * sy)
+        pen.lineTo(fx, yPia + 2.5)
+        pen.stroke()
+
+        const footW = P.narrow ? 4.4 : 5.4
+        const footH = P.narrow ? 5.2 : 6.4
+        pen.fillStyle = rgba(BG_COL, 0.95)
+        pen.strokeStyle = rgba(INK, 0.65)
+        pen.lineWidth = 0.75
+        pen.beginPath()
+        pen.moveTo(fx - 1.1, yPia + footH)
+        pen.quadraticCurveTo(fx - 1.6, yPia + 2.2, fx - footW, yPia + 0.9)
+        pen.lineTo(fx + footW, yPia + 0.9)
+        pen.quadraticCurveTo(fx + 1.6, yPia + 2.2, fx + 1.1, yPia + footH)
+        pen.closePath()
+        pen.fill()
+        pen.stroke()
+      }
+
+      pen.fillStyle = rgba(BG_COL)
+      pen.strokeStyle = rgba(INK, 0.8)
+      pen.lineWidth = 0.9
+      pen.beginPath()
+      pen.ellipse(sx, ySoma, rSoma * 0.85, rSoma * 1.12, 0, 0, TAU)
+      pen.fill()
+      pen.stroke()
+      pen.fillStyle = rgba(BG_DARK, 0.85)
+      pen.beginPath()
+      pen.arc(sx, ySoma + 0.5, rSoma * 0.36, 0, TAU)
+      pen.fill()
+    })
+    pen.restore()
+  }
+
+  // 단면 1의 Purkinje cell 4개 (옆에서 본 납작한 세로 dendrite 기둥 + 배 모양 soma)
+  function drawPurkinjeSide(pen, card, hDend) {
+    const { bx, by, bw } = card
+    const sy = P.sy
+    const ySoma = by + (Y_PCL_TOP + H_PCL * 0.54) * sy
+    const yTop = by + (Y_PCL_TOP - hDend) * sy
+    const r = P.narrow ? 6.2 : 7.8
+
+    pen.save()
+    for (const u of PC1_U) {
+      const cx = bx + u * bw
+      const colW = P.narrow ? 3.2 : 4.2
+      pen.fillStyle = rgba(PC, 0.88)
+      pen.strokeStyle = rgba(INK, 0.75)
+      pen.lineWidth = 0.75
+      pen.beginPath()
+      pen.moveTo(cx - colW * 0.62, ySoma - r * 0.5)
+      pen.lineTo(cx - colW * 0.45, yTop + 3)
+      pen.quadraticCurveTo(cx, yTop - 1.5, cx + colW * 0.45, yTop + 3)
+      pen.lineTo(cx + colW * 0.62, ySoma - r * 0.5)
+      pen.closePath()
+      pen.fill()
+      pen.stroke()
+
+      if (hDend > 24) {
+        pen.strokeStyle = rgba(PC, 0.62)
+        pen.lineWidth = 0.85
+        const steps = Math.floor(hDend / 18)
+        for (let k = 1; k <= steps; k++) {
+          const yy = by + (Y_PCL_TOP - k * 17) * sy
+          if (yy <= yTop + 4) break
+          const sgn = k % 2 === 0 ? 1 : -1
+          pen.beginPath()
+          pen.moveTo(cx, yy)
+          pen.lineTo(cx + sgn * (colW + 1.8), yy - 3 * sy)
+          pen.stroke()
+        }
+      }
+
+      pen.fillStyle = rgba(PC)
+      pen.strokeStyle = rgba(INK, 0.85)
+      pen.lineWidth = 0.95
+      pen.beginPath()
+      pen.moveTo(cx, ySoma - r * 1.15)
+      pen.bezierCurveTo(cx + r * 0.95, ySoma - r * 0.4, cx + r * 0.92, ySoma + r * 0.95, cx, ySoma + r * 0.98)
+      pen.bezierCurveTo(cx - r * 0.92, ySoma + r * 0.95, cx - r * 0.95, ySoma - r * 0.4, cx, ySoma - r * 1.15)
+      pen.closePath()
+      pen.fill()
+      pen.stroke()
+      pen.fillStyle = rgba(PC_LIGHT, 0.9)
+      pen.beginPath()
+      pen.arc(cx, ySoma + r * 0.14, r * 0.34, 0, TAU)
+      pen.fill()
+    }
+    pen.restore()
+  }
+
+  // 단면 2의 Purkinje cell 1개 (정면으로 펼쳐진 납작한 평면 dendrite 부채꼴)
+  function drawPurkinjeFront(pen, card, hDend) {
+    const { bx, by, bw } = card
+    const sy = P.sy
+    const cx = bx + PC2_U * bw
+    const ySoma = by + (Y_PCL_TOP + H_PCL * 0.56) * sy
+    const r = P.narrow ? 7.6 : 9.4
+
+    pen.save()
+    pen.strokeStyle = rgba(PC, 0.92)
+    pen.lineCap = 'round'
+    for (const seg of dendSegments) {
+      if (hDend <= seg.h0) continue
+      const frac = clamp((hDend - seg.h0) / Math.max(4, seg.h1 - seg.h0))
+      const x0 = cx + seg.x0 * bw
+      const y0 = by + (Y_PCL_TOP - seg.h0) * sy
+      const x1 = cx + seg.x1 * bw
+      const y1 = by + (Y_PCL_TOP - seg.h1) * sy
+      const mx = cx + seg.cx * bw
+      const my = by + (Y_PCL_TOP - seg.ch) * sy
+
+      const qx = mix(x0, mx, frac)
+      const qy = mix(y0, my, frac)
+      const ex = (1 - frac) * (1 - frac) * x0 + 2 * (1 - frac) * frac * mx + frac * frac * x1
+      const ey = (1 - frac) * (1 - frac) * y0 + 2 * (1 - frac) * frac * my + frac * frac * y1
+
+      pen.lineWidth = seg.width * (P.narrow ? 0.86 : 1)
+      pen.beginPath()
+      pen.moveTo(x0, y0)
+      pen.quadraticCurveTo(qx, qy, ex, ey)
+      pen.stroke()
+    }
+
+    pen.fillStyle = rgba(PC)
+    pen.strokeStyle = rgba(INK, 0.85)
+    pen.lineWidth = 1.05
+    pen.beginPath()
+    pen.moveTo(cx, ySoma - r * 1.18)
+    pen.bezierCurveTo(cx + r * 0.96, ySoma - r * 0.42, cx + r * 0.95, ySoma + r * 0.96, cx, ySoma + r * 1.0)
+    pen.bezierCurveTo(cx - r * 0.95, ySoma + r * 0.96, cx - r * 0.96, ySoma - r * 0.42, cx, ySoma - r * 1.18)
+    pen.closePath()
+    pen.fill()
+    pen.stroke()
+    pen.fillStyle = rgba(PC_LIGHT, 0.92)
+    pen.beginPath()
+    pen.arc(cx, ySoma + r * 0.14, r * 0.35, 0, TAU)
+    pen.fill()
+    pen.restore()
+  }
+
+  // Outer EGL의 Atoh1+ progenitor 그리기 (분열 중 아령 모양 포함, 층 경계 내부 유지)
+  function drawProgenitors(pen, card, L, nodes, t) {
+    if (L.hOegl < 1.2) return
+    const { bx, by, bw } = card
+    const sy = P.sy
+    const rBase = P.narrow ? 3.0 : 3.6
+    const yTop = by + L.yPia * sy + rBase + 1.0
+    const yBot = by + L.yIeglTop * sy - rBase - 1.0
+    const yClamp = (row) => (yBot > yTop ? mix(yTop, yBot, row) : (by + L.yPia * sy + by + L.yIeglTop * sy) / 2)
+
+    pen.save()
+    for (const n of nodes) {
+      if (t < n.tStart || t >= n.tEnd) continue
+      const splitIn = n.parentU !== undefined ? smoothstep((t - n.tStart) / 0.55) : 1
+      const u = n.parentU !== undefined ? mix(n.parentU, n.u, splitIn) : n.u
+      const row = n.parentRow !== undefined ? mix(n.parentRow, n.row, splitIn) : n.row
+      const cx = bx + u * bw
+      const cy = yClamp(row)
+
+      const dividing = n.children ? clamp((t - (n.tEnd - n.divDur)) / n.divDur) : 0
+      const alpha = n.tStart < 0 ? 1 : clamp((t - n.tStart) / 0.12)
+
+      pen.fillStyle = rgba(PROG, alpha)
+      pen.strokeStyle = rgba(INK, 0.78 * alpha)
+      pen.lineWidth = 0.75
+
+      if (dividing > 0.05) {
+        const sep = dividing * rBase * 1.15
+        const rx = rBase * (1 - 0.12 * dividing)
+        const ry = rBase * (1 - 0.16 * dividing)
+        pen.beginPath()
+        pen.ellipse(cx - sep, cy, rx, ry, 0, 0, TAU)
+        pen.ellipse(cx + sep, cy, rx, ry, 0, 0, TAU)
+        pen.fill()
+        if (dividing < 0.85) {
+          const bridge = ry * (1 - dividing * 0.7)
+          pen.fillRect(cx - sep, cy - bridge, sep * 2, bridge * 2)
+        }
+        pen.beginPath()
+        pen.ellipse(cx - sep, cy, rx, ry, 0, 0, TAU)
+        pen.stroke()
+        pen.beginPath()
+        pen.ellipse(cx + sep, cy, rx, ry, 0, 0, TAU)
+        pen.stroke()
+        pen.fillStyle = rgba(PROG_DARK, 0.85 * alpha)
+        pen.beginPath()
+        pen.arc(cx - sep, cy, rx * 0.36, 0, TAU)
+        pen.arc(cx + sep, cy, rx * 0.36, 0, TAU)
+        pen.fill()
+      } else {
+        pen.beginPath()
+        pen.arc(cx, cy, rBase, 0, TAU)
+        pen.fill()
+        pen.stroke()
+        pen.fillStyle = rgba(PROG_DARK, 0.82 * alpha)
+        pen.beginPath()
+        pen.arc(cx, cy, rBase * 0.36, 0, TAU)
+        pen.fill()
+      }
+    }
+    pen.restore()
+  }
+
+  // 노란 형광 고리 (오직 이른 세포 4.0~13.0초, 늦은 세포 20.5~25.5초 활성 이동 중에만)
+  function drawHighlightRing(pen, x, y, r, alpha) {
+    if (alpha <= 0.005) return
+    pen.save()
+    const outer = r * 3.1
+    const grad = pen.createRadialGradient(x, y, r * 0.6, x, y, outer)
+    grad.addColorStop(0, rgba(MARK, 0.85 * alpha))
+    grad.addColorStop(0.55, rgba(MARK, 0.45 * alpha))
+    grad.addColorStop(1, rgba(MARK, 0))
+    pen.fillStyle = grad
+    pen.beginPath()
+    pen.arc(x, y, outer, 0, TAU)
+    pen.fill()
+
+    pen.strokeStyle = rgba(MARK, 0.95 * alpha)
+    pen.lineWidth = 2.2
+    pen.beginPath()
+    pen.arc(x, y, r * 1.65, 0, TAU)
+    pen.stroke()
+    pen.restore()
+  }
+
+  // 단면 1의 granule cell, parallel fiber, 세로 axon 그리기
+  function drawGranuleCells1(pen, card, t) {
+    const { bx, by, bw } = card
+    const sy = P.sy
+    const yPclBot = by + Y_PCL_BOT * sy
+
+    function cellPose(c) {
+      const yT = by + (Y_PCL_TOP - c.hT) * sy
+      const xStem = bx + c.uStem * bw
+      const xOrigin = bx + c.uOrigin * bw
+      const xIgl = bx + c.uIgl * bw
+      const yIgl = by + (Y_PCL_BOT + c.vIgl * H_IGL) * sy
+
+      // outer EGL -> inner EGL 바닥 경계(yT)로 반드시 아래쪽(안쪽)으로만 하강
+      if (t < c.tEnter) {
+        const p = smoothstep((t - c.tDiff) / Math.max(0.1, c.tEnter - c.tDiff))
+        const Ldiff = getLayers(c.tDiff)
+        const yStart = by + (Ldiff.yIeglTop - 3.6) * sy
+        return { stage: 'diff', p, x: mix(xOrigin, xStem, p * 0.45), y: mix(yStart, yT, p), yT, xStem, xIgl, yIgl, descP: 0 }
+      }
+      // inner EGL 바닥 경계(yT)에서 가로 돌기 신장 및 Bergmann glia 섬유 밀착
+      if (t < c.tDescStart) {
+        const p = smoothstep((t - c.tEnter) / Math.max(0.1, c.tDescStart - c.tEnter))
+        const xFrom = mix(xOrigin, xStem, 0.45)
+        return { stage: 'tangential', p, x: mix(xFrom, xStem, smoothstep(p * 1.4)), y: yT, yT, xStem, xIgl, yIgl, descP: 0 }
+      }
+      // Bergmann glia 섬유를 따라 IGL로 하강
+      const dp = smoothstep((t - c.tDescStart) / Math.max(0.1, c.tDescEnd - c.tDescStart))
+      const stemLen = Math.max(10, yPclBot - yT)
+      const curveLen = Math.hypot(xIgl - xStem, yIgl - yPclBot)
+      const splitF = stemLen / (stemLen + curveLen)
+      let x, y
+      if (dp <= splitF) {
+        const q = dp / Math.max(0.01, splitF)
+        x = xStem
+        y = mix(yT, yPclBot, q)
+      } else {
+        const q = (dp - splitF) / Math.max(0.01, 1 - splitF)
+        x = mix(xStem, xIgl, smoothstep(q))
+        y = mix(yPclBot, yIgl, q)
+      }
+      return { stage: dp >= 1 ? 'settled' : 'radial', p: dp, x, y, yT, xStem, xIgl, yIgl, descP: dp, splitF }
+    }
+
+    function traceStem(pose) {
+      pen.beginPath()
+      pen.moveTo(pose.xStem, pose.yT)
+      if (pose.descP <= pose.splitF) {
+        pen.lineTo(pose.x, pose.y)
+      } else {
+        pen.lineTo(pose.xStem, yPclBot)
+        const q = (pose.descP - pose.splitF) / Math.max(0.01, 1 - pose.splitF)
+        const steps = 10
+        for (let k = 1; k <= steps; k++) {
+          const u = (k / steps) * q
+          const xx = mix(pose.xStem, pose.xIgl, smoothstep(u))
+          const yy = mix(yPclBot, pose.yIgl, u)
+          pen.lineTo(xx, yy)
+        }
+      }
+    }
+
+    const bgCells = cells1.filter((c) => !c.isEarly && !c.isLate)
+    const focusCells = cells1.filter((c) => c.isEarly || c.isLate)
+
+    pen.save()
+    pen.beginPath()
+    pen.rect(bx, by, bw, card.bh)
+    pen.clip()
+
+    for (const c of bgCells) {
+      if (t < c.tDiff) continue
+      const pose = cellPose(c)
+      const [uL, uR] = pfSpanAt(c, t)
+
+      if (uR > uL) {
+        pen.strokeStyle = rgba(GC, 0.43)
+        pen.lineWidth = P.narrow ? 1.0 : 1.1
+        pen.lineCap = 'round'
+        pen.beginPath()
+        pen.moveTo(bx + uL * bw, pose.yT)
+        pen.lineTo(bx + uR * bw, pose.yT)
+        pen.stroke()
+      }
+
+      if (pose.descP > 0.01) {
+        const stemAlpha = pose.stage === 'settled' ? 0.20 : mix(0.42, 0.20, phase(t, c.tDescEnd - 0.3, c.tDescEnd + 0.4))
+        pen.strokeStyle = rgba(GC, stemAlpha)
+        pen.lineWidth = 0.9
+        traceStem(pose)
+        pen.stroke()
+      }
+
+      const col = pose.stage === 'diff' ? mixCol(PROG, GC, pose.p) : GC
+      const r = P.narrow ? 2.8 : 3.4
+      pen.fillStyle = rgba(col, pose.stage === 'settled' ? 0.82 : 0.95)
+      pen.strokeStyle = rgba(INK, pose.stage === 'settled' ? 0.35 : 0.65)
+      pen.lineWidth = 0.65
+      pen.beginPath()
+      if (pose.stage === 'tangential') {
+        pen.ellipse(pose.x, pose.y, r * 1.35, r * 0.8, 0, 0, TAU)
+      } else if (pose.stage === 'radial') {
+        pen.strokeStyle = rgba(GC, 0.85)
+        pen.lineWidth = 1.2
+        pen.moveTo(pose.x, pose.y + r)
+        pen.lineTo(pose.x, Math.min(pose.yIgl, pose.y + r * 3.0))
+        pen.stroke()
+        pen.strokeStyle = rgba(INK, 0.65)
+        pen.lineWidth = 0.65
+        pen.beginPath()
+        pen.ellipse(pose.x, pose.y, r * 0.82, r * 1.32, 0, 0, TAU)
+      } else {
+        pen.arc(pose.x, pose.y, r, 0, TAU)
+      }
+      pen.fill()
+      pen.stroke()
+    }
+
+    const focusPoses = {}
+    for (const c of focusCells) {
+      if (t < c.tDiff) continue
+      const pose = cellPose(c)
+      focusPoses[c.isEarly ? 'early' : 'late'] = pose
+      const [uL, uR] = pfSpanAt(c, t)
+
+      const haloAlpha = c.isEarly
+        ? phase(t, 4.0, 4.4) * (1 - phase(t, 12.6, 13.0))
+        : phase(t, 20.5, 20.9) * (1 - phase(t, 25.1, 25.5))
+      drawHighlightRing(pen, pose.x, pose.y, P.narrow ? 4.4 : 5.2, haloAlpha)
+
+      if (uR > uL) {
+        pen.lineCap = 'round'
+        pen.strokeStyle = 'rgba(255,255,255,0.72)'
+        pen.lineWidth = P.narrow ? 3.5 : 4.0
+        pen.beginPath()
+        pen.moveTo(bx + uL * bw, pose.yT)
+        pen.lineTo(bx + uR * bw, pose.yT)
+        pen.stroke()
+
+        pen.strokeStyle = rgba(GC_FOCUS)
+        pen.lineWidth = P.narrow ? 2.1 : 2.4
+        pen.beginPath()
+        pen.moveTo(bx + uL * bw, pose.yT)
+        pen.lineTo(bx + uR * bw, pose.yT)
+        pen.stroke()
+      }
+
+      if (pose.descP > 0.01) {
+        pen.lineCap = 'round'
+        pen.strokeStyle = 'rgba(255,255,255,0.68)'
+        pen.lineWidth = P.narrow ? 3.4 : 3.9
+        traceStem(pose)
+        pen.stroke()
+
+        pen.strokeStyle = rgba(GC_FOCUS)
+        pen.lineWidth = P.narrow ? 2.1 : 2.4
+        traceStem(pose)
+        pen.stroke()
+      }
+
+      const claw = phase(t, c.tDescEnd - 0.15, c.tDescEnd + 0.55)
+      if (claw > 0.02) {
+        const clLen = (P.narrow ? 7.5 : 9.2) * claw
+        pen.strokeStyle = rgba(GC_FOCUS, claw)
+        pen.lineWidth = 1.25
+        pen.lineCap = 'round'
+        for (const ang of [Math.PI * 0.35, Math.PI * 0.65, Math.PI * 1.15]) {
+          const ex = pose.x + Math.cos(ang) * clLen
+          const ey = pose.y + Math.sin(ang) * clLen
+          pen.beginPath()
+          pen.moveTo(pose.x, pose.y)
+          pen.lineTo(ex, ey)
+          pen.moveTo(ex, ey)
+          pen.lineTo(ex + Math.cos(ang + 0.6) * 2.5, ey + Math.sin(ang + 0.6) * 2.5)
+          pen.moveTo(ex, ey)
+          pen.lineTo(ex + Math.cos(ang - 0.6) * 2.5, ey + Math.sin(ang - 0.6) * 2.5)
+          pen.stroke()
+        }
+      }
+
+      const col = pose.stage === 'diff' ? mixCol(PROG, GC_FOCUS, pose.p) : GC_FOCUS
+      const r = P.narrow ? 3.9 : 4.6
+      pen.fillStyle = rgba(col)
+      pen.strokeStyle = rgba(INK, 0.95)
+      pen.lineWidth = 1.15
+      pen.beginPath()
+      if (pose.stage === 'tangential') {
+        pen.ellipse(pose.x, pose.y, r * 1.4, r * 0.82, 0, 0, TAU)
+      } else if (pose.stage === 'radial') {
+        pen.strokeStyle = rgba(GC_FOCUS)
+        pen.lineWidth = 1.8
+        pen.moveTo(pose.x, pose.y + r)
+        pen.lineTo(pose.x, Math.min(pose.yIgl, pose.y + r * 3.1))
+        pen.stroke()
+        pen.strokeStyle = rgba(INK, 0.95)
+        pen.lineWidth = 1.15
+        pen.beginPath()
+        pen.ellipse(pose.x, pose.y, r * 0.82, r * 1.35, 0, 0, TAU)
+      } else {
+        pen.arc(pose.x, pose.y, r, 0, TAU)
+      }
+      pen.fill()
+      pen.stroke()
+    }
+
+    pen.restore()
+    return focusPoses
+  }
+
+  // 단면 1의 절단 기준선 ② (세 번째 Purkinje cell 위, pia 위로 원형 표지 ②)
+  function drawCutLine1(pen, card, L) {
+    const { bx, by, bw, bh } = card
+    const sy = P.sy
+    const xCut = bx + CUT_U * bw
+    const yPia = by + L.yPia * sy
+    const yBadge = Math.max(by + 11, yPia - 12)
+
+    pen.save()
+    pen.strokeStyle = rgba(TEAL, 0.82)
+    pen.lineWidth = 1.25
+    pen.setLineDash([4, 3])
+    pen.beginPath()
+    pen.moveTo(xCut, yBadge + 8)
+    pen.lineTo(xCut, by + bh - 4)
+    pen.stroke()
+    pen.setLineDash([])
+
+    pen.fillStyle = '#FFFFFF'
+    pen.strokeStyle = rgba(TEAL, 0.95)
+    pen.lineWidth = 1.3
+    pen.beginPath()
+    pen.arc(xCut, yBadge, 8.5, 0, TAU)
+    pen.fill()
+    pen.stroke()
+    txt(pen, xCut, yBadge + 0.5, '②', { size: 11, weight: 700, align: 'center', baseline: 'middle', color: TEAL })
+    pen.restore()
+  }
+
+  // 단면 2의 배경 granule cell (EGL -> IGL 이동, 수직 이동 선 없음, IGL 55% 투명도)
+  function drawGranuleCells2(pen, card, t) {
+    const { bx, by, bw } = card
+    const sy = P.sy
+    const r = P.narrow ? 2.8 : 3.4
+
+    pen.save()
+    pen.beginPath()
+    pen.rect(bx, by, bw, card.bh)
+    pen.clip()
+
+    for (const c of cells2) {
+      if (t < c.tDiff) continue
+      const xFib = bx + c.uFib * bw
+      const xOrigin = bx + c.uOrigin * bw
+      const xIgl = bx + c.uIgl * bw
+      const yIgl = by + (Y_PCL_BOT + c.vIgl * H_IGL) * sy
+      const yT = by + (Y_PCL_TOP - c.hT) * sy
+
+      let x, y, col, alpha, shape
+      if (t < c.tEnter) {
+        const p = smoothstep((t - c.tDiff) / Math.max(0.1, c.tEnter - c.tDiff))
+        const Ldiff = getLayers(c.tDiff)
+        const yStart = by + (Ldiff.yIeglTop - 3.4) * sy
+        x = mix(xOrigin, xFib, p * 0.5)
+        y = mix(yStart, yT, p)
+        col = mixCol(PROG, GC, p)
+        alpha = 0.85
+        shape = 'round'
+      } else if (t < c.tDescStart) {
+        const p = smoothstep((t - c.tEnter) / Math.max(0.1, c.tDescStart - c.tEnter))
+        x = mix(mix(xOrigin, xFib, 0.5), xFib, p)
+        y = yT
+        col = GC
+        alpha = 0.78
+        shape = 'round'
+      } else {
+        const dp = smoothstep((t - c.tDescStart) / Math.max(0.1, c.tDescEnd - c.tDescStart))
+        const yPclBot = by + Y_PCL_BOT * sy
+        if (dp < 0.75) {
+          const q = dp / 0.75
+          x = xFib
+          y = mix(yT, yPclBot, q)
+        } else {
+          const q = (dp - 0.75) / 0.25
+          x = mix(xFib, xIgl, smoothstep(q))
+          y = mix(yPclBot, yIgl, q)
+        }
+        col = GC
+        alpha = dp >= 1 ? 0.55 : 0.72
+        shape = dp >= 1 ? 'round' : 'radial'
+      }
+
+      pen.fillStyle = rgba(col, alpha)
+      pen.strokeStyle = rgba(INK, alpha * 0.45)
+      pen.lineWidth = 0.6
+      pen.beginPath()
+      if (shape === 'radial') pen.ellipse(x, y, r * 0.8, r * 1.25, 0, 0, TAU)
+      else pen.arc(x, y, r, 0, TAU)
+      pen.fill()
+      pen.stroke()
+    }
+    pen.restore()
+  }
+
+  // 단면 2의 parallel fiber 단면 점 (단면 1의 가로 돌기가 절단 기준선 ②를 통과한 시각에 즉시 출현)
+  function drawPFDots2(pen, card, t) {
+    const { bx, by, bw } = card
+    const sy = P.sy
+    const rBg = P.narrow ? 1.9 : 2.1
+    const rFocus = P.narrow ? 2.9 : 3.2
+    const focusDots = {}
+
+    pen.save()
+    for (const c of cells1) {
+      if (c.isEarly || c.isLate) continue
+      if (t < c.tCross) continue
+      const pop = smoothstep((t - c.tCross) / 0.2)
+      const x = bx + c.uDot2 * bw
+      const y = by + (Y_PCL_TOP - c.hT) * sy
+      pen.fillStyle = rgba(GC, 0.88 * pop)
+      pen.beginPath()
+      pen.arc(x, y, rBg * mix(0.5, 1, pop), 0, TAU)
+      pen.fill()
+    }
+
+    for (const c of cells1) {
+      if (!c.isEarly && !c.isLate) continue
+      if (t < c.tCross) continue
+      const pop = smoothstep((t - c.tCross) / 0.22)
+      const x = bx + c.uDot2 * bw
+      const y = by + (Y_PCL_TOP - c.hT) * sy
+      focusDots[c.isEarly ? 'early' : 'late'] = { x, y, pop }
+
+      const pulse = clamp(1 - (t - c.tCross) / 0.7)
+      if (pulse > 0) {
+        pen.strokeStyle = rgba(GC_FOCUS, 0.65 * pulse)
+        pen.lineWidth = 1.5
+        pen.beginPath()
+        pen.arc(x, y, rFocus + (1 - pulse) * 7, 0, TAU)
+        pen.stroke()
+      }
+
+      pen.fillStyle = rgba(GC_FOCUS, pop)
+      pen.strokeStyle = rgba(INK, 0.95 * pop)
+      pen.lineWidth = 1.25
+      pen.beginPath()
+      pen.arc(x, y, rFocus * mix(0.6, 1, pop), 0, TAU)
+      pen.fill()
+      pen.stroke()
+    }
+    pen.restore()
+    return focusDots
+  }
+
+  // 카드 프레임과 2줄 헤더, 하단 띠
+  function drawCardShell(pen, card, line1, line2, footText, footColor = MUTED, footWeight = 400) {
+    const { x, y, w, h, headH, footH } = card
+    pen.save()
+    pen.shadowColor = 'rgba(28, 52, 56, 0.14)'
+    pen.shadowBlur = 10
+    pen.shadowOffsetY = 2
+    roundRect(pen, x, y, w, h, 7)
+    pen.fillStyle = '#FFFFFF'
+    pen.fill()
+    pen.restore()
+
+    pen.save()
+    roundRect(pen, x, y, w, h, 7)
+    pen.strokeStyle = rgba(INK, 0.22)
+    pen.lineWidth = 1
+    pen.stroke()
+
+    const padX = P.narrow ? 9 : 11
+    txt(pen, x + padX, y + (P.narrow ? 16 : 17), line1, { size: P.narrow ? 11.5 : 12, weight: 600, color: INK })
+    txt(pen, x + padX, y + (P.narrow ? 30 : 32), line2, { size: 11, weight: 400, color: MUTED })
+
+    pen.strokeStyle = rgba(INK, 0.14)
+    pen.lineWidth = 1
+    pen.beginPath()
+    pen.moveTo(x, y + headH)
+    pen.lineTo(x + w, y + headH)
+    pen.moveTo(x, y + h - footH)
+    pen.lineTo(x + w, y + h - footH)
+    pen.stroke()
+
+    if (footText) {
+      txt(pen, x + w / 2, y + h - footH / 2 + 0.5, footText, {
+        size: 11,
+        weight: footWeight,
+        align: 'center',
+        baseline: 'middle',
+        color: footColor,
+      })
+    }
+    pen.restore()
+  }
+
+  function drawCortexBorder(pen, card) {
+    pen.save()
+    pen.strokeStyle = rgba(INK, 0.28)
+    pen.lineWidth = 0.9
+    pen.strokeRect(card.bx, card.by, card.bw, card.bh)
+    pen.restore()
+  }
+
+  // 넓은 배치 왼쪽 층 이름표 + 최종 화면 적층 화살표
+  // Outer EGL (Atoh1+)을 11px 한 줄로 배치해 얇은 소실기(26.5초)에도 Pia와 Inner EGL 정합 유지
+  function drawWideLayerLabels(pen, L, t) {
+    const { c1 } = P
+    const by = c1.by
+    const xRight = P.labelX + P.labelW - 4 // 132
+    const adultOn = phase(t, 28.5, 29.8)
+    const stackOn = phase(t, 29.7, 30.5)
+    const oeglAlpha = clamp((L.hOegl - 1.2) / 7)
+    const ieglAlpha = clamp((L.hIegl - 1.2) / 7)
+
+    const yPia = by + L.yPia
+    const yOeglMid = by + (L.yPia + L.yIeglTop) / 2
+    const yIeglMid = by + (L.yIeglTop + L.yMlTop) / 2
+    const yMlMid = by + (L.yMlTop + Y_PCL_TOP) / 2
+    const yPclMid = by + (Y_PCL_TOP + Y_PCL_BOT) / 2
+    const yIglMid = by + (Y_PCL_BOT + Y_IGL_BOT) / 2
+
+    const items = [
+      { key: 'pia', y: yPia, targetY: yPia, h: 12.5, alpha: 1 },
+      { key: 'oegl', y: yOeglMid, targetY: yOeglMid, h: 12.5, alpha: oeglAlpha },
+      { key: 'iegl', y: yIeglMid, targetY: yIeglMid, h: 12.5, alpha: ieglAlpha },
+      { key: 'ml', y: yMlMid, targetY: yMlMid, h: 14, alpha: 1 },
+      { key: 'pcl', y: yPclMid, targetY: yPclMid, h: 14, alpha: 1 },
+      { key: 'igl', y: yIglMid, targetY: yIglMid, h: 14, alpha: 1 },
+    ]
+    const resolved = resolveLabelY(items, by + 6, by + c1.bh - 6)
+
+    pen.save()
+    for (const it of resolved) {
+      const drawY = it.key === 'ml' && stackOn > 0 ? mix(it.y, by + L.yMlTop + 44, stackOn) : it.y
+      const tickTargetY = it.key === 'ml' && stackOn > 0 ? mix(it.targetY, by + L.yMlTop + 44, stackOn) : it.targetY
+
+      pen.strokeStyle = rgba(INK, 0.35 * it.alpha)
+      pen.lineWidth = 0.85
+      pen.beginPath()
+      pen.moveTo(xRight + 3, drawY)
+      pen.lineTo(c1.bx - 1, tickTargetY)
+      pen.stroke()
+
+      if (it.key === 'pia') {
+        txt(pen, xRight, drawY + 4, 'Pia', { size: 11.5, weight: 600, align: 'right', alpha: it.alpha })
+      } else if (it.key === 'oegl') {
+        txtMixed(
+          pen,
+          xRight,
+          drawY + 4,
+          [['Outer EGL (', false, 600, INK], ['Atoh1', true, 600, PROG_DARK], ['+)', false, 600, PROG_DARK]],
+          { size: 11, weight: 600, align: 'right', alpha: it.alpha }
+        )
+      } else if (it.key === 'iegl') {
+        txt(pen, xRight, drawY + 4, 'Inner EGL', { size: 11.5, weight: 600, align: 'right', alpha: it.alpha })
+      } else if (it.key === 'ml') {
+        txt(pen, xRight, drawY + 4, 'Molecular layer', { size: 11.5, weight: 600, align: 'right', alpha: it.alpha })
+      } else if (it.key === 'pcl') {
+        txt(pen, xRight, drawY + 4, 'Purkinje cell layer', { size: 11.5, weight: 600, align: 'right', alpha: it.alpha })
+      } else if (it.key === 'igl') {
+        txt(pen, xRight, drawY + 4, 'IGL', { size: 11.5, weight: 600, align: 'right', alpha: it.alpha * (1 - adultOn) })
+        txt(pen, xRight, drawY + 4, 'Granule cell layer', { size: 11.5, weight: 600, align: 'right', alpha: it.alpha * adultOn })
+      }
+    }
+
+    if (stackOn > 0.01) {
+      const yTopTxt = by + L.yMlTop + 82
+      const yBotTxt = by + Y_PCL_TOP - 19
+      const ax = P.labelX + 22
+
+      pen.strokeStyle = rgba(TEAL, 0.9 * stackOn)
+      pen.fillStyle = rgba(TEAL, 0.9 * stackOn)
+      pen.lineWidth = 1.5
+      pen.beginPath()
+      pen.moveTo(ax, yBotTxt - 2)
+      pen.lineTo(ax, yTopTxt + 4)
+      pen.stroke()
+      pen.beginPath()
+      pen.moveTo(ax, yTopTxt - 2)
+      pen.lineTo(ax - 3.6, yTopTxt + 5.5)
+      pen.lineTo(ax + 3.6, yTopTxt + 5.5)
+      pen.closePath()
+      pen.fill()
+
+      txt(pen, ax + 8, yTopTxt + 4, '위: 늦은 섬유', { size: 11, weight: 600, color: GC_FOCUS, alpha: stackOn })
+      txt(pen, ax + 8, yBotTxt + 3, '아래: 이른 섬유', { size: 11, weight: 600, color: GC_FOCUS, alpha: stackOn })
+    }
+    pen.restore()
+  }
+
+  // 좁은 배치 카드 왼쪽 짧은 층 약어 (Pia, EGL, ML, PCL, IGL -> GCL)
+  function drawNarrowLayerLabels(pen, card, L, t) {
+    const sy = P.sy
+    const by = card.by
+    const xRight = card.bx - 5
+    const adultOn = phase(t, 28.5, 29.8)
+    const eglAlpha = clamp((L.hOegl + L.hIegl - 2) / 10)
+
+    const yPia = by + L.yPia * sy
+    const yEglMid = by + ((L.yPia + L.yMlTop) / 2) * sy
+    const yMlMid = by + ((L.yMlTop + Y_PCL_TOP) / 2) * sy
+    const yPclMid = by + ((Y_PCL_TOP + Y_PCL_BOT) / 2) * sy
+    const yIglMid = by + ((Y_PCL_BOT + Y_IGL_BOT) / 2) * sy
+
+    const items = [
+      { key: 'pia', y: yPia, h: 12.5, alpha: 1 },
+      { key: 'egl', y: yEglMid, h: 12.5, alpha: eglAlpha },
+      { key: 'ml', y: yMlMid, h: 12.5, alpha: 1 },
+      { key: 'pcl', y: yPclMid, h: 12.5, alpha: 1 },
+      { key: 'igl', y: yIglMid, h: 12.5, alpha: 1 },
+    ]
+    const resolved = resolveLabelY(items, by + 6, by + card.bh - 6)
+    for (const it of resolved) {
+      if (it.key === 'pia') txt(pen, xRight, it.y + 4, 'Pia', { size: 11, weight: 600, align: 'right', alpha: it.alpha })
+      else if (it.key === 'egl') txt(pen, xRight, it.y + 4, 'EGL', { size: 11, weight: 600, align: 'right', alpha: it.alpha })
+      else if (it.key === 'ml') txt(pen, xRight, it.y + 4, 'ML', { size: 11, weight: 600, align: 'right', alpha: it.alpha })
+      else if (it.key === 'pcl') txt(pen, xRight, it.y + 4, 'PCL', { size: 11, weight: 600, align: 'right', alpha: it.alpha })
+      else if (it.key === 'igl') {
+        txt(pen, xRight, it.y + 4, 'IGL', { size: 11, weight: 600, align: 'right', alpha: it.alpha * (1 - adultOn) })
+        txt(pen, xRight, it.y + 4, 'GCL', { size: 11, weight: 600, align: 'right', alpha: it.alpha * adultOn })
+      }
+    }
+  }
+
+  // 하단 범례 아이콘 + 이름표
+  function drawLegendItem(pen, x, y, kind) {
+    const sz = P.narrow ? 11 : 11.5
+    pen.save()
+    if (kind === 'prog') {
+      pen.fillStyle = rgba(PROG)
+      pen.strokeStyle = rgba(INK, 0.8)
+      pen.lineWidth = 0.8
+      pen.beginPath()
+      pen.arc(x + 5, y - 3.5, 4.3, 0, TAU)
+      pen.fill()
+      pen.stroke()
+      pen.fillStyle = rgba(PROG_DARK)
+      pen.beginPath()
+      pen.arc(x + 5, y - 3.5, 1.5, 0, TAU)
+      pen.fill()
+      const w = txtMixed(pen, x + 14, y, [['Atoh1', true], ['+ progenitor', false]], { size: sz, weight: 400, color: INK })
+      pen.restore()
+      return 14 + w
+    }
+    if (kind === 'gc') {
+      pen.strokeStyle = rgba(GC_FOCUS)
+      pen.lineWidth = 1.6
+      pen.beginPath()
+      pen.moveTo(x + 1, y - 7.5)
+      pen.lineTo(x + 13, y - 7.5)
+      pen.moveTo(x + 7, y - 7.5)
+      pen.lineTo(x + 7, y - 2)
+      pen.stroke()
+      pen.fillStyle = rgba(GC_FOCUS)
+      pen.strokeStyle = rgba(INK, 0.85)
+      pen.lineWidth = 0.7
+      pen.beginPath()
+      pen.arc(x + 7, y - 1.5, 2.7, 0, TAU)
+      pen.fill()
+      pen.stroke()
+      const label = 'Granule cell과 parallel fiber'
+      txt(pen, x + 17, y, label, { size: sz, weight: 400, color: INK })
+      pen.font = `400 ${sz}px ${P.font}`
+      const w = pen.measureText(label).width
+      pen.restore()
+      return 17 + w
+    }
+    if (kind === 'pc') {
+      pen.strokeStyle = rgba(PC)
+      pen.lineWidth = 1.3
+      pen.beginPath()
+      pen.moveTo(x + 6, y - 4)
+      pen.lineTo(x + 6, y - 8)
+      pen.moveTo(x + 6, y - 6.5)
+      pen.lineTo(x + 2.5, y - 9.5)
+      pen.moveTo(x + 6, y - 6.5)
+      pen.lineTo(x + 9.5, y - 9.5)
+      pen.stroke()
+      pen.fillStyle = rgba(PC)
+      pen.strokeStyle = rgba(INK, 0.8)
+      pen.lineWidth = 0.7
+      pen.beginPath()
+      pen.arc(x + 6, y - 2.2, 3.2, 0, TAU)
+      pen.fill()
+      pen.stroke()
+      const label = 'Purkinje cell'
+      txt(pen, x + 14, y, label, { size: sz, weight: 400, color: INK })
+      pen.font = `400 ${sz}px ${P.font}`
+      const w = pen.measureText(label).width
+      pen.restore()
+      return 14 + w
+    }
+    if (kind === 'bg') {
+      pen.strokeStyle = rgba(BG_COL)
+      pen.lineWidth = 1.5
+      pen.beginPath()
+      pen.moveTo(x + 4, y - 2)
+      pen.lineTo(x + 4, y - 9.5)
+      pen.moveTo(x + 8, y - 2)
+      pen.lineTo(x + 8, y - 9.5)
+      pen.moveTo(x + 2, y - 9.5)
+      pen.lineTo(x + 10, y - 9.5)
+      pen.stroke()
+      pen.fillStyle = rgba(BG_COL)
+      pen.strokeStyle = rgba(INK, 0.75)
+      pen.lineWidth = 0.7
+      pen.beginPath()
+      pen.ellipse(x + 6, y - 1.8, 3.2, 2.3, 0, 0, TAU)
+      pen.fill()
+      pen.stroke()
+      const label = 'Bergmann glia'
+      txt(pen, x + 14, y, label, { size: sz, weight: 400, color: INK })
+      pen.font = `400 ${sz}px ${P.font}`
+      const w = pen.measureText(label).width
+      pen.restore()
+      return 14 + w
+    }
+    pen.restore()
+    return 0
+  }
+
+  function drawLegend(pen) {
+    if (!P.narrow) {
+      const kinds = ['prog', 'gc', 'pc', 'bg']
+      const gap = 24
+      pen.save()
+      pen.font = `400 11.5px ${P.font}`
+      const est = [
+        14 + pen.measureText('Atoh1+ progenitor').width,
+        17 + pen.measureText('Granule cell과 parallel fiber').width,
+        14 + pen.measureText('Purkinje cell').width,
+        14 + pen.measureText('Bergmann glia').width,
+      ]
+      pen.restore()
+      const total = est.reduce((a, b) => a + b, 0) + gap * 3
+      let x = Math.max(12, (P.W - total) / 2)
+      for (const k of kinds) {
+        const used = drawLegendItem(pen, x, P.legendY, k)
+        x += used + gap
+      }
+    } else {
+      const w1 = drawLegendItem(pen, 12, P.legendY1, 'prog')
+      drawLegendItem(pen, 12 + w1 + 14, P.legendY1, 'gc')
+      const w3 = drawLegendItem(pen, 12, P.legendY2, 'pc')
+      drawLegendItem(pen, 12 + w3 + 22, P.legendY2, 'bg')
+    }
+  }
+
+  /* ---- 메인 그리기 함수 (time만으로 유일 결정) ---- */
+
+  function paint(pen, time) {
+    const { W, H, narrow, c1, c2, sy } = P
+    const L = getLayers(time)
+    const hDend = dendHeightAt(time, L)
+
+    pen.globalAlpha = 1
+    pen.setLineDash([])
+    pen.fillStyle = BG
+    pen.fillRect(0, 0, W, H)
+
+    // 1) 상단 헤더: 종 표기 + 90° 절단 안내 도형 + 모의 데이터
+    const headY = narrow ? 22 : 25
+    txt(pen, narrow ? 10 : 12, headY, '마우스 출생 후 소뇌 피질', { size: narrow ? 11.5 : 13, weight: 700, color: INK })
+    txt(pen, W - (narrow ? 10 : 12), headY, '모의 데이터', { size: narrow ? 11 : 12, weight: 400, align: 'right', color: MUTED })
+    if (!narrow) {
+      drawCutGuide(pen, W - 150, 4, 62, 31)
+    } else {
+      drawCutGuide(pen, W - 127, 4, 54, 29)
+    }
+
+    // 2) 두 카드 프레임
+    const stackOn = phase(time, 29.7, 30.5)
+    const c1FootText = narrow && stackOn > 0.5
+      ? '↑ 위: 늦은 섬유    ↓ 아래: 이른 섬유'
+      : '세로 점선 ②: 단면 ②의 절단 위치'
+    const c1FootColor = narrow && stackOn > 0.5 ? GC_FOCUS : MUTED
+    const c1FootWeight = narrow && stackOn > 0.5 ? 600 : 400
+
+    drawCardShell(pen, c1, '① Parallel fiber와 나란한 단면', 'Purkinje cell 옆면', c1FootText, c1FootColor, c1FootWeight)
+    drawCardShell(pen, c2, '② 90° 직각 단면', 'Purkinje cell dendrite 정면', '점 하나가 parallel fiber 단면 하나', INK, 400)
+
+    // 3) 단면 1 내용
+    drawLayerBands(pen, c1, L)
+    drawBergmannGlia(pen, c1, L, BG1_SOMA_U, BG1_FIBER_U)
+    drawPurkinjeSide(pen, c1, hDend)
+    drawProgenitors(pen, c1, L, progNodes1, time)
+    const focus1 = drawGranuleCells1(pen, c1, time)
+    drawCutLine1(pen, c1, L)
+    drawCortexBorder(pen, c1)
+
+    // 4) 단면 2 내용
+    drawLayerBands(pen, c2, L)
+    drawBergmannGlia(pen, c2, L, BG2_SOMA_U, BG2_FIBER_U)
+    drawPurkinjeFront(pen, c2, hDend)
+    drawProgenitors(pen, c2, L, progNodes2, time)
+    drawGranuleCells2(pen, c2, time)
+    const dots2 = drawPFDots2(pen, c2, time)
+    drawCortexBorder(pen, c2)
+
+    // 5) 단면 1 직접 이름표 (이른 세포, 늦은 세포, T자 axon: 자매 세포와 Purkinje 기둥 모두 회피)
+    if (focus1.early) {
+      const p = focus1.early
+      const showEarly = phase(time, 4.3, 4.9) * (1 - phase(time, 13.8, 14.5)) + phase(time, 29.7, 30.4)
+      if (showEarly > 0.02) {
+        // 자매 세포(cell 1)는 섬유 #3(오른쪽)으로 이동하므로 이른 세포 왼쪽이 완전히 비어 있다
+        const lx = p.x - 11
+        const ly = p.stage === 'settled' ? p.y + 4 : p.stage === 'radial' ? p.y + 4 : p.y - 8
+        txt(pen, Math.max(c1.bx + 46, lx), ly, '이른 세포', {
+          size: 11, weight: 600, align: 'right', color: GC_FOCUS, alpha: clamp(showEarly), halo: true,
+        })
+      }
+      // 10.6~14.2초: T자 axon 이름표를 분기점 왼쪽 빈 공간(cell 1은 오른쪽 섬유 #3에 위치)에 배치
+      const tEarlyAlpha = phase(time, 10.6, 11.2) * (1 - phase(time, 13.6, 14.2))
+      if (tEarlyAlpha > 0.02) {
+        txt(pen, p.xStem - 10, p.yT - 7, 'T자 axon', {
+          size: 11, weight: 600, align: 'right', color: GC_FOCUS, alpha: tEarlyAlpha, halo: true,
+        })
+      }
+    }
+
+    if (focus1.late) {
+      const p = focus1.late
+      const showLate = phase(time, 20.8, 21.3) * (1 - phase(time, 26.2, 26.8)) + phase(time, 29.7, 30.4)
+      if (showLate > 0.02) {
+        if (p.stage === 'settled') {
+          txt(pen, Math.min(c1.bx + c1.bw - 46, p.x + 10), p.y + 4, '늦은 세포', {
+            size: 11, weight: 600, align: 'left', color: GC_FOCUS, alpha: clamp(showLate), halo: true,
+          })
+        } else {
+          // 이동 중: 세 번째 PC(0.62)와 네 번째 PC(0.85) 사이의 열린 간격(중심 0.735)에 배치
+          const lx = c1.bx + 0.735 * c1.bw
+          const ly = p.stage === 'radial' ? p.y + 4 : p.y + 17
+          txt(pen, lx, ly, '늦은 세포', {
+            size: 11, weight: 600, align: 'center', color: GC_FOCUS, alpha: clamp(showLate), halo: true,
+          })
+        }
+      }
+      // 완성 화면: 세 번째 PC(0.62)와 네 번째 PC(0.85) 사이(0.735)에 T자 axon 이름표를 놓아 PC 기둥 상단 회피
+      const tFinalAlpha = phase(time, 29.7, 30.4)
+      if (tFinalAlpha > 0.02) {
+        txt(pen, c1.bx + 0.735 * c1.bw, p.yT - 7, 'T자 axon', {
+          size: 11, weight: 600, align: 'center', color: GC_FOCUS, alpha: tFinalAlpha, halo: true,
+        })
+      }
+    }
+
+    // 6) 단면 2 대응 단면 점 이름표 (이른, 늦은: 왼쪽 바깥 빈 여백에 놓아 가지와 BG 섬유 모두 회피)
+    if (dots2.early) {
+      const d = dots2.early
+      const a = phase(time, 7.6, 8.1) * (1 - phase(time, 13.8, 14.5)) + phase(time, 29.7, 30.4)
+      if (a > 0.02) {
+        txt(pen, d.x - 7, d.y + 4, '이른', { size: 11, weight: 600, align: 'right', color: GC_FOCUS, alpha: clamp(a), halo: true })
+      }
+    }
+    if (dots2.late) {
+      const d = dots2.late
+      const a = phase(time, 21.9, 22.4) * (1 - phase(time, 26.2, 26.8)) + phase(time, 29.7, 30.4)
+      if (a > 0.02) {
+        txt(pen, d.x - 7, d.y + 4, '늦은', { size: 11, weight: 600, align: 'right', color: GC_FOCUS, alpha: clamp(a), halo: true })
+      }
+    }
+
+    // 7) 넓은 배치 최종 화면: 두 카드 사이 간격(14단위)에 이른/늦은 높이를 잇는 옅은 수평 점선
+    if (!narrow && stackOn > 0.01) {
+      pen.save()
+      pen.strokeStyle = rgba(GC_FOCUS, 0.72 * stackOn)
+      pen.lineWidth = 1.25
+      pen.setLineDash([2.5, 2.5])
+      for (const hT of [cells1[0].hT, cells1[26].hT]) {
+        const yy = c1.by + (Y_PCL_TOP - hT) * sy
+        pen.beginPath()
+        pen.moveTo(P.gapX[0], yy)
+        pen.lineTo(P.gapX[1], yy)
+        pen.stroke()
+      }
+      pen.restore()
+    }
+
+    // 8) 층 이름표
+    if (!narrow) {
+      drawWideLayerLabels(pen, L, time)
+    } else {
+      drawNarrowLayerLabels(pen, c1, L, time)
+      drawNarrowLayerLabels(pen, c2, L, time)
+    }
+
+    // 9) 하단 범례
+    drawLegend(pen)
+  }
+
+  conceptAnimation({
+    seconds: SECONDS,
+    size: ({ narrow }) => (narrow ? [350, 750] : [722, 500]),
+    setup,
+    paint,
+    caption(time) {
+      if (time < 4.0) return '마우스 출생 후 초기 소뇌 피질의 모형이다. 바깥쪽 outer EGL에서 Atoh1+ progenitor가 분열하며 세포 수가 빠르게 늘어난다.'
+      if (time < 8.5) return '분열을 마친 이른 시기의 granule cell 하나가 inner EGL로 내려와 양옆으로 두 돌기를 뻗는다. 이 가로 돌기가 parallel fiber의 시작이며 soma는 가까운 Bergmann glia 섬유에 닿는다.'
+      if (time < 13.0) return 'Soma가 Bergmann glia 섬유를 따라 Purkinje cell 사이를 지나 IGL로 내려간다. 가로로 뻗은 parallel fiber는 그 높이에 남고 내려간 길에 세로 axon이 이어져 T자 모양을 이룬다.'
+      if (time < 20.5) return 'Granule cell이 잇달아 내려가며 새 parallel fiber가 앞선 섬유 위에 차례로 쌓인다. Molecular layer가 아래에서 위로 두꺼워지며 EGL을 밀어 올리고 Purkinje cell dendrite가 parallel fiber와 직각인 면으로 자라 오른다.'
+      if (time < 25.5) return '늦은 시기의 granule cell은 위로 밀려 올라간 inner EGL에서 parallel fiber를 뻗는다. 이 세포가 더 긴 길을 따라 IGL로 내려가면서 늦게 만든 섬유일수록 pia 가까이에 놓인다.'
+      if (time < 30.0) return '마지막 progenitor까지 분화해 이동을 마치면 바깥의 EGL은 완전히 사라진다. 성체 소뇌 피질에는 molecular layer, Purkinje cell layer, granule cell layer의 세 층만 남는다.'
+      return '이른 세포의 parallel fiber는 아래쪽에 놓이고 늦은 세포의 parallel fiber는 위쪽에 쌓인다. 90도 단면에서는 납작한 Purkinje cell dendrite 부채꼴에 이 섬유들이 직각으로 만난다.'
+    },
+    alt: () => '마우스 출생 후 소뇌 피질의 두 직각 단면에서 outer EGL의 Atoh1+ progenitor가 분열한 뒤 분화해 inner EGL에서 양옆으로 parallel fiber를 뻗고 Bergmann glia 섬유를 따라 Purkinje cell 사이를 지나 IGL로 내려가 T자 axon을 완성한다. 새 parallel fiber가 아래에서 위로 쌓이며 molecular layer가 두꺼워지고 마지막 progenitor까지 이동을 마치면 EGL이 사라져 성체 세 층 구조가 남는다. 모의 데이터.',
+  })
+})()
+</script>
+</body>
+</html>
