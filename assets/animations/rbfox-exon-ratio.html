@@ -1,0 +1,1110 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rbfox 농도 변화에 따른 세 유전자의 exon 포함 비율 변화</title>
+</head>
+<body>
+<noscript><img src="rbfox-exon-ratio.png" alt="마우스 뉴런 핵 모형에서 Rbfox가 12개에서 2개로 줄어들 때 뒤 intron에 UGCAUG가 있는 유전자 A는 exon 포함이 20개 중 15개에서 9개로 줄고 앞 intron에 UGCAUG가 있는 유전자 B는 6개에서 11개로 늘며 서열이 없는 유전자 C는 10개에서 11개로 거의 유지된다. 모의 데이터." style="width:100%"></noscript>
+<script src="player.js"></script>
+<script>
+/*
+ * 18장. 마우스 뉴런 핵 모형에서 Rbfox 단백질군(Rbfox1, Rbfox2, Rbfox3) 농도가 줄어들 때
+ * UGCAUG 결합 서열의 자리에 따라 세 유전자의 alternative exon 포함 비율이 어떻게 달라지는지 보여 준다.
+ *
+ * 조건(Rbfox 충분 12개, Rbfox 감소 2개)과 유전자(A: 뒤 intron, B: 앞 intron, C: 서열 없음)마다
+ * pre-mRNA 20분자의 결합 여부와 exon 포함 여부를 고정 씨앗(38681)과 평형 결합 확률 식에서 직접 계산한다.
+ * 모든 시각적 상태는 재생 시각 time만으로 정해진다.
+ */
+(() => {
+  const { clamp, mix, phase, seeded } = motion
+
+  /* ---- 색 팔레트 (animation/index.md 및 chapter18/colors.tsv 기준) ---- */
+
+  const BG = '#e9eeee'
+  const CARD = '#ffffff'
+  const NUC_BG = '#faf2f2'
+  const NUC_LINE = [199, 182, 182]
+  const INK = [38, 56, 58]
+  const RBFOX = [123, 79, 160]      // #7B4FA0 protein:rbfox1
+  const EXON_ALT = [242, 183, 1]    // #F2B701 exon:alternative
+  const EXON_FLANK = [207, 207, 207] // #CFCFCF exon:constitutive
+  const HIGH = [45, 106, 106]       // #2D6A6A Rbfox 충분
+  const LOW = [214, 106, 84]        // #D66A54 Rbfox 감소
+  const LOW_TEXT = [184, 74, 57]    // 산호색 텍스트 대비 강화
+  const MARK = [255, 205, 72]       // #FFCD48 활성 UGCAUG 배지 전용(최종 정지 화면 미사용)
+  const MUTED = [96, 112, 114]
+  const TAU = Math.PI * 2
+  const rgba = ([r, g, b], a = 1) => `rgba(${r},${g},${b},${a})`
+
+  /* ---- 모의 데이터 계산 (Mulberry32 고정 씨앗 38681, Langmuir 1차 결합 모형) ---- */
+
+  const N_MOL = 20
+  const RBFOX_HIGH = 12
+  const RBFOX_LOW = 2
+  const KD = 0.30
+  const GENES = [
+    { id: 'A', label: '유전자 A (뒤 intron에 UGCAUG)', site: 'down', p0: 0.15, pBound: 0.95 },
+    { id: 'B', label: '유전자 B (앞 intron에 UGCAUG)', site: 'up',   p0: 0.80, pBound: 0.15 },
+    { id: 'C', label: '유전자 C (UGCAUG 없음)',       site: 'none', p0: 0.50, pBound: 0.50 },
+  ]
+  const CONDS = [
+    { key: 'high', count: RBFOX_HIGH, c: RBFOX_HIGH / RBFOX_HIGH },
+    { key: 'low',  count: RBFOX_LOW,  c: RBFOX_LOW / RBFOX_HIGH },
+  ]
+
+  // 난수 호출 순서: 조건(충분 -> 감소) -> 유전자(A -> B -> C) -> 분자(1 -> 20)
+  // 유전자 A, B는 결합 난수 후 포함 난수를 뽑고, 유전자 C는 결합 난수 없이 포함 난수만 뽑는다.
+  const sim = (() => {
+    const rng = seeded(38681)
+    const out = {}
+    for (const cond of CONDS) {
+      const pBind = cond.c / (cond.c + KD)
+      out[cond.key] = GENES.map((g) => {
+        let incIdx = 0
+        let skipIdx = 0
+        const mols = []
+        for (let m = 0; m < N_MOL; m++) {
+          const bound = g.site !== 'none' ? rng() < pBind : false
+          const inc = rng() < (bound ? g.pBound : g.p0)
+          // 선형 반대 인덱싱: 포함 mRNA는 k=19부터 거꾸로, skipping mRNA는 k=0부터 차례로 채운다.
+          const slot = inc ? (N_MOL - 1 - incIdx++) : skipIdx++
+          mols.push({ m, bound, inc, slot, cumInc: incIdx })
+        }
+        return { mols, totalInc: incIdx, totalBound: mols.filter((x) => x.bound).length }
+      })
+    }
+    return out
+  })()
+
+  /* ---- 시각 일정 (총 35.0초, 모든 상태는 time의 순수 함수) ---- */
+
+  const T = {
+    highFirst: 3.8,   // 충분 1번 분자 시작 (A: 3.8-5.8, B: 5.8-7.8, C: 7.8-9.8)
+    highBurst: 9.8,   // 충분 2~20번 분자 빠른 누적 시작
+    drop: 15.8,       // Rbfox 12개 -> 2개 감소 시작
+    lowFirst: 19.3,   // 감소 1번 분자 시작 (A: 19.3-20.8, B: 20.8-22.3, C: 22.3-23.0)
+    lowSecond: 23.0,  // 감소 2번 분자 천천히 표시 (23.0-24.3, 남은 Rbfox 결합 사건)
+    lowBurst: 24.3,   // 감소 3~20번 분자 빠른 누적 (24.3-28.5)
+    compare: 28.5,    // 비교 화살표 표시 및 최종 정지 화면 유지 (28.5-35.0)
+    end: 35.0,
+  }
+
+  /** 각 조건, 유전자, 분자(0..19)의 [시작, 끝] 시각을 돌려준다 */
+  function molWindow(condKey, gi, m) {
+    if (condKey === 'high') {
+      if (m === 0) {
+        const s = T.highFirst + gi * 2.0
+        return [s, s + 2.0]
+      }
+      const step = (T.drop - T.highBurst - 0.16) / (N_MOL - 1)
+      const stagger = gi * 0.045
+      const s = T.highBurst + (m - 1) * step + stagger
+      return [s, s + Math.min(0.32, step * 0.96)]
+    }
+    if (m === 0) {
+      if (gi === 0) return [19.3, 20.8]
+      if (gi === 1) return [20.8, 22.3]
+      return [22.3, 23.0]
+    }
+    if (m === 1) {
+      const stagger = gi * 0.08
+      return [T.lowSecond + stagger, T.lowSecond + 1.12 + stagger]
+    }
+    const step = (T.compare - T.lowBurst - 0.14) / (N_MOL - 2)
+    const stagger = gi * 0.035
+    const s = T.lowBurst + (m - 2) * step + stagger
+    return [s, s + Math.min(0.24, step * 0.94)]
+  }
+
+  // 핵 공간의 Rbfox 12개 중 감소 뒤 남는 2개의 인덱스 (균형 잡힌 대칭 자리)
+  const KEEP_IDX = [2, 9]
+  // 유전자 A, B의 결합에 동원되는 Rbfox 인덱스 (감소 조건에서도 남은 2개를 1개씩 배정)
+  const GENE_PROT = { A: 9, B: 2 }
+
+  /* ---- 배치 계산 ---- */
+
+  let P
+  function setup({ narrow, font }) {
+    if (narrow) {
+      const W = 350, H = 892
+      const rowH1 = 88
+      const rowH2 = 108
+      P = {
+        W, H, narrow: true, font,
+        card1: { x: 10, y: 54, w: 330, h: 362 },
+        nuc: { x: 18, y: 86, w: 314, h: 60 },
+        nucGrid: { x0: 44, dx: 52.4, y0: 117, dy: 18, scale: 0.78 },
+        preTop: 150, preH: rowH1,
+        strand: { x: 38, flankW: 34, intronW: 82, altW: 42, y: 42, h: 12 },
+        card2: { x: 10, y: 424, w: 330, h: 398 },
+        hdr2: { x: 18, y: 455, w: 314, h: 38 },
+        resTop: 496, resH: rowH2,
+        trayHigh: { x: 22, w: 70, pad: 6, barInc: 26, barSkip: 14, colGap: 6, yOff: 20, h: 68, barH: 4.5, pitch: 6.3 },
+        trayLow:  { x: 100, w: 70, pad: 6, barInc: 26, barSkip: 14, colGap: 6, yOff: 20, h: 68, barH: 4.5, pitch: 6.3 },
+        axis: { x0: 190, x1: 320, yHigh: 35, yArrow: 53, yLow: 71, yLabel: 102 },
+        legendY: [844, 862, 880],
+      }
+    } else {
+      const W = 722, H = 544
+      const rowH = 112
+      P = {
+        W, H, narrow: false, font,
+        card1: { x: 12, y: 40, w: 292, h: 450 },
+        nuc: { x: 22, y: 74, w: 272, h: 70 },
+        nucGrid: { x0: 46, dx: 44.8, y0: 109, dy: 21, scale: 0.88 },
+        preTop: 150, preH: rowH,
+        strand: { x: 48, flankW: 28, intronW: 64, altW: 34, y: 51, h: 14 },
+        card2: { x: 314, y: 40, w: 396, h: 450 },
+        hdr2: { x: 324, y: 74, w: 376, h: 70 },
+        resTop: 150, resH: rowH,
+        trayHigh: { x: 326, w: 76, pad: 5, barInc: 30, barSkip: 16, colGap: 6, yOff: 8, h: 78, barH: 5, pitch: 7.2 },
+        trayLow:  { x: 412, w: 76, pad: 5, barInc: 30, barSkip: 16, colGap: 6, yOff: 8, h: 78, barH: 5, pitch: 7.2 },
+        axis: { x0: 512, x1: 688, yHigh: 25, yArrow: 45, yLow: 65, yLabel: 101 },
+        legendY: [513, 531],
+      }
+    }
+    // 12개 핵 Rbfox의 기본 위치
+    P.nucPos = Array.from({ length: RBFOX_HIGH }, (_, i) => ({
+      x: P.nucGrid.x0 + (i % 6) * P.nucGrid.dx,
+      y: P.nucGrid.y0 + Math.floor(i / 6) * P.nucGrid.dy,
+    }))
+  }
+
+  /* ---- 기본 도형 도우미 ---- */
+
+  function roundRect(pen, x, y, w, h, r) {
+    pen.beginPath()
+    pen.roundRect(x, y, w, h, r)
+  }
+
+  function txt(pen, x, y, str, alpha = 1, { size = 12, weight = 600, align = 'left', color = INK } = {}) {
+    if (alpha <= 0) return
+    pen.font = `${weight} ${size}px ${P.font}`
+    pen.textAlign = align
+    pen.textBaseline = 'alphabetic'
+    pen.fillStyle = rgba(color, alpha)
+    pen.fillText(str, x, y)
+  }
+
+  function card(pen, { x, y, w, h }) {
+    pen.save()
+    pen.shadowColor = 'rgba(38,56,58,0.09)'
+    pen.shadowBlur = 8
+    pen.shadowOffsetY = 2
+    pen.fillStyle = CARD
+    roundRect(pen, x, y, w, h, 8)
+    pen.fill()
+    pen.restore()
+    pen.strokeStyle = rgba(INK, 0.12)
+    pen.lineWidth = 1
+    roundRect(pen, x, y, w, h, 8)
+    pen.stroke()
+  }
+
+  /** 그림 18-4의 다엽 모양을 단순화한 Rbfox 단백질 */
+  function drawRbfox(pen, x, y, s = 1, alpha = 1, ghost = false) {
+    if (alpha <= 0) return
+    pen.save()
+    pen.translate(x, y)
+    pen.scale(s, s)
+    pen.beginPath()
+    pen.moveTo(-10, 5)
+    pen.bezierCurveTo(-14, 5, -14, -3, -8, -4)
+    pen.bezierCurveTo(-8, -10, -1, -11, 1, -6)
+    pen.bezierCurveTo(4, -10, 11, -8, 10, -2)
+    pen.bezierCurveTo(14, -1, 14, 5, 9, 5)
+    pen.closePath()
+    if (ghost) {
+      pen.setLineDash([2.2, 2.2])
+      pen.strokeStyle = rgba(RBFOX, 0.28 * alpha)
+      pen.lineWidth = 1
+      pen.stroke()
+    } else {
+      pen.fillStyle = rgba(RBFOX, alpha)
+      pen.fill()
+      pen.strokeStyle = rgba(INK, 0.85 * alpha)
+      pen.lineWidth = 1.05
+      pen.stroke()
+    }
+    pen.restore()
+  }
+
+  /** 수평 mRNA 막대 하나 (포함: [회][노][회], skipping: [회][회]). altW를 지정하면 가운데 exon 폭을 정확히 맞춘다 */
+  function drawMrnaBar(pen, cx, cy, inc, wInc, wSkip, h, alpha = 1, customAltW = null) {
+    if (alpha <= 0) return
+    pen.save()
+    pen.globalAlpha *= alpha
+    const y = cy - h / 2
+    if (inc) {
+      const aW = customAltW !== null ? customAltW : (wInc - Math.round(wInc * 0.27) * 2)
+      const fW = (wInc - aW) / 2
+      const x0 = cx - wInc / 2
+      pen.fillStyle = rgba(EXON_FLANK)
+      pen.fillRect(x0, y, fW, h)
+      pen.fillRect(x0 + fW + aW, y, fW, h)
+      pen.fillStyle = rgba(EXON_ALT)
+      pen.fillRect(x0 + fW, y, aW, h)
+      pen.strokeStyle = rgba(INK, 0.85)
+      pen.lineWidth = 0.75
+      pen.strokeRect(x0, y, fW, h)
+      pen.strokeRect(x0 + fW, y, aW, h)
+      pen.strokeRect(x0 + fW + aW, y, fW, h)
+    } else {
+      const fW = wSkip / 2
+      const x0 = cx - wSkip / 2
+      pen.fillStyle = rgba(EXON_FLANK)
+      pen.fillRect(x0, y, fW, h)
+      pen.fillRect(x0 + fW, y, fW, h)
+      pen.strokeStyle = rgba(INK, 0.85)
+      pen.lineWidth = 0.75
+      pen.strokeRect(x0, y, fW, h)
+      pen.strokeRect(x0 + fW, y, fW, h)
+    }
+    pen.restore()
+  }
+
+  function drawCircleMark(pen, x, y, r, color, alpha = 1) {
+    if (alpha <= 0) return
+    pen.save()
+    pen.globalAlpha *= alpha
+    pen.fillStyle = rgba(color)
+    pen.strokeStyle = '#ffffff'
+    pen.lineWidth = 1.6
+    pen.beginPath()
+    pen.arc(x, y, r, 0, TAU)
+    pen.fill()
+    pen.stroke()
+    pen.restore()
+  }
+
+  function drawDiamondMark(pen, x, y, r, color, alpha = 1) {
+    if (alpha <= 0) return
+    pen.save()
+    pen.globalAlpha *= alpha
+    pen.fillStyle = rgba(color)
+    pen.strokeStyle = '#ffffff'
+    pen.lineWidth = 1.6
+    pen.beginPath()
+    pen.moveTo(x, y - r)
+    pen.lineTo(x + r, y)
+    pen.lineTo(x, y + r)
+    pen.lineTo(x - r, y)
+    pen.closePath()
+    pen.fill()
+    pen.stroke()
+    pen.restore()
+  }
+
+  /** tray 안에서 선형 인덱스 k(0..19)의 중심 좌표 */
+  function slotCenter(tray, rowTop, k) {
+    const r = Math.floor(k / 2)
+    const c = k % 2
+    const cx = tray.x + tray.pad + tray.barInc / 2 + c * (tray.barInc + tray.colGap)
+    const totalH = 9 * tray.pitch + tray.barH
+    const topPad = (tray.h - totalH) / 2
+    const cy = rowTop + tray.yOff + topPad + tray.barH / 2 + r * tray.pitch
+    return [cx, cy]
+  }
+
+  /** pre-mRNA 구조 좌표 계산 */
+  function strandGeom(rowTop) {
+    const s = P.strand
+    const y = rowTop + s.y
+    const xL0 = s.x
+    const xL1 = xL0 + s.flankW
+    const xA0 = xL1 + s.intronW
+    const xA1 = xA0 + s.altW
+    const xR0 = xA1 + s.intronW
+    const xR1 = xR0 + s.flankW
+    return {
+      y, h: s.h,
+      xL0, xL1, xA0, xA1, xR0, xR1,
+      xUp: (xL1 + xA0) / 2,
+      xDown: (xA1 + xR0) / 2,
+      cx: (xL0 + xR1) / 2,
+    }
+  }
+
+  /* ---- 현재 시각의 활성 분자 및 누적 상태 계산 ---- */
+
+  function analyzeTime(time) {
+    const condNow = time < T.drop ? 'high' : 'low'
+    const allowYellow = (time >= T.highFirst && time < T.drop - 0.08) || (time >= T.lowFirst && time < T.compare - 0.08)
+
+    // 각 조건, 유전자별 완료 수와 진행 중 분자 상태
+    const state = { high: [], low: [] }
+    const activeByGene = [null, null, null]
+
+    for (const condKey of ['high', 'low']) {
+      for (let gi = 0; gi < 3; gi++) {
+        const gData = sim[condKey][gi]
+        let done = 0
+        let incDone = 0
+        let smoothInc = 0
+        let active = null
+
+        for (let m = 0; m < N_MOL; m++) {
+          const [s, e] = molWindow(condKey, gi, m)
+          const mol = gData.mols[m]
+          if (time >= e) {
+            done++
+            if (mol.inc) {
+              incDone++
+              smoothInc += 1
+            }
+          } else if (time >= s) {
+            const u = clamp((time - s) / (e - s))
+            const isSlow = (condKey === 'high' && m === 0) || (condKey === 'low' && m <= 1)
+            active = { condKey, gi, m, u, mol, isSlow }
+            // 분자가 칸에 닿는 마지막 구간에서 포함 마커가 부드럽게 1칸 전진한다.
+            if (mol.inc && u > 0.78) smoothInc += phase(u, 0.78, 0.98)
+            if (u >= 0.96) {
+              done++
+              if (mol.inc) incDone++
+            }
+          }
+        }
+        state[condKey].push({ done, incDone, smoothInc, active })
+        if (active) activeByGene[gi] = active
+      }
+    }
+
+    return { condNow, allowYellow, state, activeByGene }
+  }
+
+  /* ---- 상단 헤더 ---- */
+
+  function drawHeader(pen, time) {
+    const { W, narrow } = P
+    const inCompare = time >= T.compare
+    const inLow = time >= T.drop && !inCompare
+
+    let pillText = 'Rbfox 충분'
+    let pillBg = rgba(HIGH, 0.14)
+    let pillStroke = rgba(HIGH, 0.6)
+    let pillColor = HIGH
+    if (inLow) {
+      pillText = 'Rbfox 감소'
+      pillBg = rgba(LOW, 0.16)
+      pillStroke = rgba(LOW, 0.65)
+      pillColor = LOW_TEXT
+    } else if (inCompare) {
+      pillText = '충분과 감소 비교'
+      pillBg = rgba(INK, 0.09)
+      pillStroke = rgba(INK, 0.45)
+      pillColor = INK
+    }
+
+    if (narrow) {
+      txt(pen, 10, 21, '마우스 뉴런 핵 모형 (Rbfox1, Rbfox2, Rbfox3)', 1, { size: 12, weight: 700 })
+      const pw = inCompare ? 114 : 84
+      pen.fillStyle = pillBg
+      pen.strokeStyle = pillStroke
+      pen.lineWidth = 1
+      roundRect(pen, 10, 27, pw, 20, 10)
+      pen.fill()
+      pen.stroke()
+      txt(pen, 10 + pw / 2, 41, pillText, 1, { size: 11, weight: 700, align: 'center', color: pillColor })
+      txt(pen, W - 10, 41, '모의 데이터', 1, { size: 11.5, weight: 400, align: 'right', color: MUTED })
+    } else {
+      txt(pen, 14, 25, '마우스 뉴런 핵 모형 (Rbfox1, Rbfox2, Rbfox3)', 1, { size: 13, weight: 700 })
+      const pw = inCompare ? 124 : 92
+      const px = W - 82 - pw
+      pen.fillStyle = pillBg
+      pen.strokeStyle = pillStroke
+      pen.lineWidth = 1
+      roundRect(pen, px, 10, pw, 22, 11)
+      pen.fill()
+      pen.stroke()
+      txt(pen, px + pw / 2, 25, pillText, 1, { size: 11.5, weight: 700, align: 'center', color: pillColor })
+      txt(pen, W - 14, 25, '모의 데이터', 1, { size: 12, weight: 400, align: 'right', color: MUTED })
+    }
+  }
+
+  /* ---- 왼쪽(위) 카드: 핵 Rbfox 공간과 세 pre-mRNA ---- */
+
+  function drawLeftCard(pen, time, info) {
+    const { card1, nuc, narrow } = P
+    card(pen, card1)
+    txt(pen, card1.x + (narrow ? 10 : 12), card1.y + (narrow ? 19 : 20), '핵 안의 Rbfox와 pre-mRNA', 1, {
+      size: narrow ? 12 : 12.5, weight: 700,
+    })
+    pen.strokeStyle = rgba(INK, 0.1)
+    pen.lineWidth = 1
+    pen.beginPath()
+    pen.moveTo(card1.x + 10, card1.y + (narrow ? 27 : 29))
+    pen.lineTo(card1.x + card1.w - 10, card1.y + (narrow ? 27 : 29))
+    pen.stroke()
+
+    // 핵 공간
+    pen.fillStyle = NUC_BG
+    pen.strokeStyle = rgba(NUC_LINE, 0.9)
+    pen.lineWidth = 1.1
+    roundRect(pen, nuc.x, nuc.y, nuc.w, nuc.h, 10)
+    pen.fill()
+    pen.stroke()
+
+    const dropP = phase(time, T.drop, T.drop + 2.4)
+    const lblX = nuc.x + 10
+    const lblY = nuc.y + (narrow ? 15 : 16)
+    const lblSize = narrow ? 11 : 11.5
+    if (time < T.drop) {
+      txt(pen, lblX, lblY, '핵 안의 Rbfox: 12개', 1, { size: lblSize, weight: 600 })
+    } else {
+      const prefix = '핵 안의 Rbfox: 12개 → '
+      txt(pen, lblX, lblY, prefix, 1, { size: lblSize, weight: 600 })
+      pen.font = `600 ${lblSize}px ${P.font}`
+      const pw = pen.measureText(prefix).width
+      txt(pen, lblX + pw, lblY, '2개', 1, { size: lblSize, weight: 700, color: LOW_TEXT })
+    }
+
+    // 현재 어느 핵 단백질이 유전자 A 또는 B에 결합 중인지 파악
+    const busy = new Map()
+    for (let gi = 0; gi < 2; gi++) {
+      const act = info.activeByGene[gi]
+      if (!act || !act.mol.bound) continue
+      const g = GENES[gi]
+      const protIdx = GENE_PROT[g.id]
+      const rowTop = P.preTop + gi * P.preH
+      const sg = strandGeom(rowTop)
+      const siteX = g.site === 'down' ? sg.xDown : sg.xUp
+      const siteY = sg.y - sg.h / 2 - (narrow ? 5.5 : 6.5)
+
+      // 결합 이동(0~0.28) -> 결합 유지(0.28~0.58) -> 핵으로 복귀(0.58~0.90)
+      let dock = 0
+      if (act.u < 0.28) dock = phase(act.u, 0.0, 0.28)
+      else if (act.u < 0.58) dock = 1
+      else dock = 1 - phase(act.u, 0.58, 0.90)
+      busy.set(protIdx, { targetX: siteX, targetY: siteY, dock, isSlow: act.isSlow })
+    }
+
+    /** 느린 시연 시 제목 오른쪽 빈 통로를 따라 이동하는 3구간 부드러운 경로 */
+    function rbfoxPath(sx, sy, tx, ty, t) {
+      const corrX = narrow ? 280 : 250 // 유전자 제목 오른쪽 끝(~200)과 3' 표기(~272/318) 사이의 빈 통로
+      const exitY = Math.min(P.nuc.y + P.nuc.h - 10, sy + 6)
+      if (t < 0.30) {
+        const k = phase(t, 0.0, 0.30)
+        return [mix(sx, corrX, k), mix(sy, exitY, k)]
+      }
+      if (t < 0.72) {
+        const k = phase(t, 0.30, 0.72)
+        return [corrX, mix(exitY, ty, k)]
+      }
+      const k = phase(t, 0.72, 1.0)
+      return [mix(corrX, tx, k), ty]
+    }
+
+    // 먼저 핵 안의 고정/감소 Rbfox들을 그린다 (결합 단백질은 pre-mRNA 위에 겹쳐 그린다)
+    const movingDraws = []
+    for (let i = 0; i < RBFOX_HIGH; i++) {
+      const kept = KEEP_IDX.includes(i)
+      const base = P.nucPos[i]
+      // 정지 유지 구간(28.5초 이후)에는 흔들림 없이 차분히 고정한다.
+      const calm = 1 - phase(time, T.compare - 0.4, T.compare)
+      const wobbleX = calm * Math.sin(time * 1.1 + i * 1.7) * 1.6
+      const wobbleY = calm * Math.cos(time * 0.95 + i * 2.1) * 1.2
+      const restX = base.x + wobbleX
+      const restY = base.y + wobbleY
+
+      if (!kept) {
+        // 12개 -> 2개 감소 시 10개는 부드럽게 옅어져 사라지고 옅은 점선 윤곽만 남겨 감소를 직관적으로 보인다.
+        const a = 1 - dropP
+        if (a > 0.02) {
+          drawRbfox(pen, restX, restY, P.nucGrid.scale * mix(1, 0.85, dropP), a)
+        }
+        if (dropP > 0.35) {
+          drawRbfox(pen, base.x, base.y, P.nucGrid.scale * 0.92, phase(dropP, 0.35, 1), true)
+        }
+        continue
+      }
+
+      const mv = busy.get(i)
+      if (mv && mv.dock > 0.01) {
+        const ms = mix(P.nucGrid.scale, narrow ? 0.88 : 1.0, mv.dock)
+        if (mv.isSlow) {
+          // 느린 시연 구간: 제목 오른쪽 빈 통로로 우회하여 결합 자리로 이동 후 복귀
+          const [mx, my] = rbfoxPath(restX, restY, mv.targetX, mv.targetY, mv.dock)
+          drawRbfox(pen, base.x, base.y, P.nucGrid.scale * 0.92, 0.5 * mv.dock, true)
+          movingDraws.push({ x: mx, y: my, s: ms, alpha: 1 })
+        } else {
+          // 빠른 누적 구간: 핵에서 옅어지고 결합 자리 바로 위(제목 아래)에서 짧게 내려와 결합해 제목 가림을 없앤다
+          drawRbfox(pen, base.x, base.y, P.nucGrid.scale * 0.92, 0.45 * mv.dock, true)
+          const nucAlpha = 1 - 0.78 * mv.dock
+          if (nucAlpha > 0.02) drawRbfox(pen, restX, restY, P.nucGrid.scale, nucAlpha)
+          const lift = narrow ? 5 : 6.5
+          const localY = mv.targetY - lift * (1 - mv.dock)
+          movingDraws.push({ x: mv.targetX, y: localY, s: ms, alpha: clamp(mv.dock * 1.4) })
+        }
+      } else {
+        drawRbfox(pen, restX, restY, P.nucGrid.scale, 1)
+      }
+    }
+
+    // 세 pre-mRNA 행
+    for (let gi = 0; gi < 3; gi++) {
+      drawPreMrnaRow(pen, gi, time, info)
+    }
+
+    // 결합/복귀 중인 Rbfox 단백질을 pre-mRNA 위에 겹쳐 그린다
+    for (const m of movingDraws) {
+      drawRbfox(pen, m.x, m.y, m.s, m.alpha)
+    }
+  }
+
+  function drawPreMrnaRow(pen, gi, time, info) {
+    const g = GENES[gi]
+    const { card1, preTop, preH, narrow } = P
+    const rowTop = preTop + gi * preH
+    const act = info.activeByGene[gi]
+    const boxX = card1.x + (narrow ? 8 : 10)
+    const boxW = card1.w - (narrow ? 16 : 20)
+    const boxY = rowTop + 2
+    const boxH = preH - 6
+
+    // 활성 행 강조: 조건 색의 왼쪽 세로 막대와 옅은 테두리 (노란 형광과 분리)
+    const activeColor = act ? (act.condKey === 'high' ? HIGH : LOW) : null
+    if (act) {
+      const fade = phase(act.u, 0, 0.1) * (1 - phase(act.u, 0.9, 1))
+      pen.fillStyle = rgba(activeColor, 0.045 * fade)
+      roundRect(pen, boxX, boxY, boxW, boxH, 6)
+      pen.fill()
+      pen.strokeStyle = rgba(activeColor, 0.35 * fade)
+      pen.lineWidth = 1
+      roundRect(pen, boxX, boxY, boxW, boxH, 6)
+      pen.stroke()
+      pen.fillStyle = rgba(activeColor, 0.9 * fade)
+      roundRect(pen, boxX, boxY, 4, boxH, [6, 0, 0, 6])
+      pen.fill()
+    } else {
+      pen.strokeStyle = rgba(INK, 0.08)
+      pen.lineWidth = 1
+      roundRect(pen, boxX, boxY, boxW, boxH, 6)
+      pen.stroke()
+    }
+
+    // 유전자 이름표
+    txt(pen, boxX + 10, rowTop + (narrow ? 15 : 17), g.label, 1, {
+      size: narrow ? 11 : 11.5, weight: 700,
+    })
+
+    const sg = strandGeom(rowTop)
+
+    // 첫 번째 pre-mRNA에만 'pre-mRNA' 이름표 표시
+    if (gi === 0) {
+      txt(pen, sg.xL0 - 2, sg.y - sg.h / 2 - (narrow ? 4 : 8), 'pre-mRNA', 0.85, {
+        size: 11, weight: 400, color: MUTED,
+      })
+    }
+
+    // 5', 3' 표기
+    txt(pen, sg.xL0 - 6, sg.y + 4, '5′', 0.85, { size: 11, weight: 600, align: 'right' })
+    txt(pen, sg.xR1 + 6, sg.y + 4, '3′', 0.85, { size: 11, weight: 600, align: 'left' })
+
+    // Intron 실선
+    pen.strokeStyle = rgba(INK, 0.9)
+    pen.lineWidth = 1.6
+    pen.beginPath()
+    pen.moveTo(sg.xL1, sg.y)
+    pen.lineTo(sg.xA0, sg.y)
+    pen.moveTo(sg.xA1, sg.y)
+    pen.lineTo(sg.xR0, sg.y)
+    pen.stroke()
+
+    // Exon들: 양옆 회색, 가운데 alternative exon 노랑
+    const ey = sg.y - sg.h / 2
+    pen.strokeStyle = rgba(INK, 0.9)
+    pen.lineWidth = 1.1
+    pen.fillStyle = rgba(EXON_FLANK)
+    pen.fillRect(sg.xL0, ey, sg.xL1 - sg.xL0, sg.h)
+    pen.strokeRect(sg.xL0, ey, sg.xL1 - sg.xL0, sg.h)
+    pen.fillRect(sg.xR0, ey, sg.xR1 - sg.xR0, sg.h)
+    pen.strokeRect(sg.xR0, ey, sg.xR1 - sg.xR0, sg.h)
+
+    pen.fillStyle = rgba(EXON_ALT)
+    pen.fillRect(sg.xA0, ey, sg.xA1 - sg.xA0, sg.h)
+    pen.strokeRect(sg.xA0, ey, sg.xA1 - sg.xA0, sg.h)
+
+    // UGCAUG 결합 서열 막대와 이름표 (유전자 A, B만)
+    if (g.site !== 'none') {
+      const sx = g.site === 'down' ? sg.xDown : sg.xUp
+      const isBoundNow = Boolean(act && act.mol.bound && act.u >= 0.22 && act.u <= 0.64)
+      // 빈 결합 서열은 흰 네모 + 잉크 테두리, 결합 순간 짙은 잉크 채움
+      const bw = narrow ? 18 : 18
+      const bh = 6
+      pen.fillStyle = isBoundNow ? rgba(INK) : '#ffffff'
+      pen.strokeStyle = rgba(INK, 0.95)
+      pen.lineWidth = 1.1
+      pen.fillRect(sx - bw / 2, sg.y - bh / 2, bw, bh)
+      pen.strokeRect(sx - bw / 2, sg.y - bh / 2, bw, bh)
+
+      const ugcY = sg.y + sg.h / 2 + (narrow ? 13 : 15)
+      // 활성 동작 중에만 UGCAUG 글자 뒤 작은 노란 형광 배지 (유전자 C 미사용, 최종 정지 화면 미사용)
+      if (info.allowYellow && act) {
+        const badgeA = phase(act.u, 0.04, 0.16) * (1 - phase(act.u, 0.78, 0.92))
+        if (badgeA > 0.01) {
+          pen.fillStyle = rgba(MARK, 0.58 * badgeA)
+          roundRect(pen, sx - 27, ugcY - 11.5, 54, 14.5, 4)
+          pen.fill()
+        }
+      }
+      txt(pen, sx, ugcY, 'UGCAUG', 1, { size: 11, weight: 600, align: 'center' })
+    }
+
+    // Splicing 꺾은 점선 (UGCAUG 이름표와 겹치지 않게 exon 모서리에서 내려가 아래를 우회)
+    if (act && act.u >= 0.24 && act.u <= 0.84) {
+      const lineA = phase(act.u, 0.24, 0.36) * (1 - phase(act.u, 0.68, 0.84))
+      if (lineA > 0.01) {
+        const yBot = sg.y + sg.h / 2
+        const yClear = yBot + (narrow ? 19 : 23) // UGCAUG 아래 여유 공간
+        const yMrnaTop = rowTop + (narrow ? 75 : 93) - (narrow ? 4 : 4.5)
+        pen.save()
+        pen.strokeStyle = rgba(INK, 0.85 * lineA)
+        pen.lineWidth = 1.25
+        pen.setLineDash([3, 2.6])
+        pen.beginPath()
+        if (act.mol.inc) {
+          // 양옆 exon과 가운데 exon 연결: 네 점선 모두 emerging mRNA의 회색-노랑 경계(sg.xA0, sg.xA1)에 정확히 닿는다
+          pen.moveTo(sg.xL1, yBot)
+          pen.lineTo(sg.xL1, yClear)
+          pen.lineTo(sg.xA0, yMrnaTop)
+          pen.moveTo(sg.xA0, yBot)
+          pen.lineTo(sg.xA0, yMrnaTop)
+          pen.moveTo(sg.xA1, yBot)
+          pen.lineTo(sg.xA1, yMrnaTop)
+          pen.moveTo(sg.xR0, yBot)
+          pen.lineTo(sg.xR0, yClear)
+          pen.lineTo(sg.xA1, yMrnaTop)
+        } else {
+          // 양옆 exon끼리 직접 연결 (가운데 exon skipping: 두 회색 exon 경계 sg.cx에 정확히 닿는다)
+          pen.moveTo(sg.xL1, yBot)
+          pen.lineTo(sg.xL1, yClear)
+          pen.lineTo(sg.cx, yMrnaTop)
+          pen.moveTo(sg.xR0, yBot)
+          pen.lineTo(sg.xR0, yClear)
+          pen.lineTo(sg.cx, yMrnaTop)
+        }
+        pen.stroke()
+        pen.restore()
+      }
+    }
+  }
+
+  /* ---- 오른쪽(아래) 카드: 조건별 20분자 mRNA 칸과 포함 수 비교 축 ---- */
+
+  function drawRightCard(pen, time, info) {
+    const { card2, hdr2, resTop, resH, trayHigh, trayLow, axis, narrow } = P
+    card(pen, card2)
+    txt(pen, card2.x + (narrow ? 10 : 12), card2.y + (narrow ? 19 : 20), '만들어진 mRNA (조건당 20분자)와 포함 수 비교', 1, {
+      size: narrow ? 11.5 : 12.5, weight: 700,
+    })
+    pen.strokeStyle = rgba(INK, 0.1)
+    pen.lineWidth = 1
+    pen.beginPath()
+    pen.moveTo(card2.x + 10, card2.y + (narrow ? 27 : 29))
+    pen.lineTo(card2.x + card2.w - 10, card2.y + (narrow ? 27 : 29))
+    pen.stroke()
+
+    // 열 머리글 및 눈금 헤더
+    pen.fillStyle = '#f5f8f8'
+    roundRect(pen, hdr2.x, hdr2.y, hdr2.w, hdr2.h, 6)
+    pen.fill()
+
+    const cHighX = trayHigh.x + trayHigh.w / 2
+    const cLowX = trayLow.x + trayLow.w / 2
+    const cAxisX = (axis.x0 + axis.x1) / 2
+    const lowAlpha = time >= T.drop ? 1 : 0.45
+
+    if (narrow) {
+      drawCircleMark(pen, cHighX - 18, hdr2.y + 19, 4.5, HIGH, 1)
+      txt(pen, cHighX - 10, hdr2.y + 23, '충분', 1, { size: 11.5, weight: 700, color: HIGH })
+      drawDiamondMark(pen, cLowX - 18, hdr2.y + 19, 5.2, LOW, lowAlpha)
+      txt(pen, cLowX - 10, hdr2.y + 23, '감소', lowAlpha, { size: 11.5, weight: 700, color: LOW_TEXT })
+      txt(pen, cAxisX, hdr2.y + 13, '포함된 mRNA 수 (0~20)', 1, { size: 11, weight: 700, align: 'center' })
+      pen.strokeStyle = rgba(INK, 0.3)
+      pen.lineWidth = 1
+      pen.beginPath()
+      pen.moveTo(axis.x0, hdr2.y + 34)
+      pen.lineTo(axis.x1, hdr2.y + 34)
+      pen.stroke()
+      for (const tick of [0, 5, 10, 15, 20]) {
+        const tx = mix(axis.x0, axis.x1, tick / N_MOL)
+        pen.beginPath()
+        pen.moveTo(tx, hdr2.y + 32)
+        pen.lineTo(tx, hdr2.y + 36)
+        pen.stroke()
+        txt(pen, tx, hdr2.y + 29, String(tick), 0.85, { size: 11, weight: 600, align: 'center' })
+      }
+    } else {
+      txt(pen, (cHighX + cLowX) / 2, hdr2.y + 19, '조건별 20분자 칸', 0.72, { size: 11, weight: 600, align: 'center' })
+      drawCircleMark(pen, cHighX - 18, hdr2.y + 39, 5, HIGH, 1)
+      txt(pen, cHighX - 9, hdr2.y + 43, '충분', 1, { size: 12, weight: 700, color: HIGH })
+      txt(pen, cHighX, hdr2.y + 60, 'Rbfox 12개', 0.75, { size: 11, weight: 400, align: 'center' })
+
+      drawDiamondMark(pen, cLowX - 18, hdr2.y + 39, 5.6, LOW, lowAlpha)
+      txt(pen, cLowX - 9, hdr2.y + 43, '감소', lowAlpha, { size: 12, weight: 700, color: LOW_TEXT })
+      txt(pen, cLowX, hdr2.y + 60, 'Rbfox 2개', 0.75 * lowAlpha, { size: 11, weight: 400, align: 'center' })
+
+      txt(pen, cAxisX, hdr2.y + 23, '포함된 mRNA 수 (0~20)', 1, { size: 11.5, weight: 700, align: 'center' })
+      pen.strokeStyle = rgba(INK, 0.35)
+      pen.lineWidth = 1
+      pen.beginPath()
+      pen.moveTo(axis.x0, hdr2.y + 56)
+      pen.lineTo(axis.x1, hdr2.y + 56)
+      pen.stroke()
+      for (const tick of [0, 5, 10, 15, 20]) {
+        const tx = mix(axis.x0, axis.x1, tick / N_MOL)
+        pen.beginPath()
+        pen.moveTo(tx, hdr2.y + 52)
+        pen.lineTo(tx, hdr2.y + 58)
+        pen.stroke()
+        txt(pen, tx, hdr2.y + 47, String(tick), 0.85, { size: 11, weight: 600, align: 'center' })
+      }
+    }
+
+    // 유전자 A, B, C 결과 행
+    for (let gi = 0; gi < 3; gi++) {
+      const rowTop = resTop + gi * resH
+      const g = GENES[gi]
+      const stHigh = info.state.high[gi]
+      const stLow = info.state.low[gi]
+      const act = info.activeByGene[gi]
+
+      // 행 구분선
+      if (gi > 0) {
+        pen.strokeStyle = rgba(INK, 0.08)
+        pen.lineWidth = 1
+        pen.beginPath()
+        pen.moveTo(card2.x + 10, rowTop)
+        pen.lineTo(card2.x + card2.w - 10, rowTop)
+        pen.stroke()
+      }
+
+      // 좁은 배치에서는 아래 카드 각 블록 위에 유전자 이름표를 둔다
+      if (narrow) {
+        txt(pen, trayHigh.x, rowTop + 14, g.label, 1, { size: 11.5, weight: 700 })
+      }
+
+      // 두 조건의 20분자 칸
+      drawTray(pen, trayHigh, rowTop, sim.high[gi], stHigh, HIGH, 1, act && act.condKey === 'high')
+      const lowOpen = phase(time, T.drop + 0.6, T.drop + 1.4)
+      drawTray(pen, trayLow, rowTop, sim.low[gi], stLow, LOW, mix(0.35, 1, lowOpen), act && act.condKey === 'low')
+
+      // 각 칸 아래 정확한 분자 수 (완료 전에는 현재까지 완료된 분자 중 포함 수, 완료 뒤 20분자 중 포함 수)
+      const countY = rowTop + (narrow ? 102 : 101)
+      if (stHigh.done > 0) {
+        txt(pen, cHighX, countY, `${stHigh.incDone}/${stHigh.done}`, 1, {
+          size: narrow ? 11.5 : 12, weight: 700, align: 'center', color: HIGH,
+        })
+      }
+      if (stLow.done > 0) {
+        txt(pen, cLowX, countY, `${stLow.incDone}/${stLow.done}`, 1, {
+          size: narrow ? 11.5 : 12, weight: 700, align: 'center', color: LOW_TEXT,
+        })
+      }
+
+      // 비교 축 (위쪽 레인 ● 충분, 아래쪽 레인 ◆ 감소)
+      drawComparisonAxis(pen, gi, rowTop, time, stHigh, stLow)
+    }
+  }
+
+  function drawTray(pen, tray, rowTop, gData, st, color, openAlpha, isActive) {
+    const ty = rowTop + tray.yOff
+    pen.save()
+    pen.globalAlpha *= openAlpha
+    pen.fillStyle = isActive ? rgba(color, 0.06) : '#f7f9f9'
+    pen.strokeStyle = isActive ? rgba(color, 0.55) : rgba(color, 0.25)
+    pen.lineWidth = isActive ? 1.3 : 1
+    roundRect(pen, tray.x, ty, tray.w, tray.h, 5)
+    pen.fill()
+    pen.stroke()
+
+    // 20칸 희미한 빈 자리 안내
+    pen.fillStyle = rgba(INK, 0.06)
+    for (let k = 0; k < N_MOL; k++) {
+      const [cx, cy] = slotCenter(tray, rowTop, k)
+      pen.fillRect(cx - tray.barInc / 2, cy - tray.barH / 2, tray.barInc, tray.barH)
+    }
+
+    // 도착 완료된 mRNA 막대 그리기
+    for (let m = 0; m < st.done; m++) {
+      const mol = gData.mols[m]
+      const [cx, cy] = slotCenter(tray, rowTop, mol.slot)
+      drawMrnaBar(pen, cx, cy, mol.inc, tray.barInc, tray.barSkip, tray.barH, 1)
+    }
+    pen.restore()
+  }
+
+  function drawComparisonAxis(pen, gi, rowTop, time, stHigh, stLow) {
+    const { axis, narrow } = P
+    const yH = rowTop + axis.yHigh
+    const yM = rowTop + axis.yArrow
+    const yL = rowTop + axis.yLow
+    const xOf = (v) => mix(axis.x0, axis.x1, v / N_MOL)
+
+    // 세로 눈금 안내선
+    pen.strokeStyle = rgba(INK, 0.09)
+    pen.lineWidth = 1
+    for (const tick of [0, 5, 10, 15, 20]) {
+      const tx = xOf(tick)
+      pen.beginPath()
+      pen.moveTo(tx, yH - 9)
+      pen.lineTo(tx, yL + 10)
+      pen.stroke()
+    }
+
+    // 위아래 레인 트랙선
+    pen.strokeStyle = rgba(HIGH, 0.25)
+    pen.lineWidth = 1.6
+    pen.beginPath()
+    pen.moveTo(axis.x0, yH)
+    pen.lineTo(axis.x1, yH)
+    pen.stroke()
+
+    const lowTrackA = time >= T.drop ? 0.28 : 0.12
+    pen.strokeStyle = rgba(LOW, lowTrackA)
+    pen.lineWidth = 1.6
+    pen.beginPath()
+    pen.moveTo(axis.x0, yL)
+    pen.lineTo(axis.x1, yL)
+    pen.stroke()
+
+    // 완료된 28.5초 이후 비교 화살표와 방향 표지를 한꺼번에 켠다
+    const cmpA = phase(time, T.compare, T.compare + 0.55)
+    if (cmpA > 0.01) {
+      const nH = sim.high[gi].totalInc
+      const nL = sim.low[gi].totalInc
+      const diff = nL - nH
+      const xH = xOf(nH)
+      const xL = xOf(nL)
+
+      pen.save()
+      pen.globalAlpha *= cmpA
+      if (gi === 0 || gi === 1) {
+        const arrColor = diff < 0 ? LOW_TEXT : HIGH
+        // 두 레인 표식에서 화살표 양끝으로 잇는 얇은 수직 안내선
+        pen.strokeStyle = rgba(INK, 0.28)
+        pen.lineWidth = 1
+        pen.setLineDash([2, 2])
+        pen.beginPath()
+        pen.moveTo(xH, yH + 6)
+        pen.lineTo(xH, yM)
+        pen.moveTo(xL, yL - 7)
+        pen.lineTo(xL, yM)
+        pen.stroke()
+        pen.setLineDash([])
+
+        // 방향 화살표
+        const dir = diff > 0 ? 1 : -1
+        const tipX = xL
+        const shaftEnd = tipX - dir * 7
+        pen.strokeStyle = rgba(arrColor)
+        pen.lineWidth = 2.4
+        pen.beginPath()
+        pen.moveTo(xH, yM)
+        pen.lineTo(shaftEnd, yM)
+        pen.stroke()
+
+        pen.fillStyle = rgba(arrColor)
+        pen.beginPath()
+        pen.moveTo(tipX, yM)
+        pen.lineTo(tipX - dir * 8.5, yM - 4.5)
+        pen.lineTo(tipX - dir * 8.5, yM + 4.5)
+        pen.closePath()
+        pen.fill()
+      } else {
+        // 유전자 C: 화살표 없이 짧은 회색 세로 기준선으로 변화 거의 없음을 통일 표기
+        const midX = (xH + xL) / 2
+        pen.strokeStyle = rgba(MUTED, 0.65)
+        pen.lineWidth = 2
+        pen.beginPath()
+        pen.moveTo(midX, yH + 8)
+        pen.lineTo(midX, yL - 8)
+        pen.stroke()
+      }
+
+      const signC = diff > 0 ? `+${diff}` : `${diff}`
+      const labelText = gi === 0
+        ? `포함 감소 (${diff})`
+        : gi === 1
+          ? `포함 증가 (+${diff})`
+          : `변화 거의 없음 (${signC})`
+      const labelColor = gi === 0 ? LOW_TEXT : gi === 1 ? HIGH : MUTED
+      const labelBg = gi === 0 ? rgba(LOW, 0.12) : gi === 1 ? rgba(HIGH, 0.11) : rgba(INK, 0.06)
+      const cx = (axis.x0 + axis.x1) / 2
+      const ly = rowTop + axis.yLabel
+      const fSize = narrow ? 11 : 11.5
+      pen.font = `700 ${fSize}px ${P.font}`
+      const tw = pen.measureText(labelText).width
+      pen.fillStyle = labelBg
+      roundRect(pen, cx - tw / 2 - 7, ly - 12.5, tw + 14, 17, 8)
+      pen.fill()
+      txt(pen, cx, ly, labelText, 1, { size: fSize, weight: 700, align: 'center', color: labelColor })
+      pen.restore()
+    }
+
+    // 실시간 마커: 위쪽 레인 ● 충분, 아래쪽 레인 ◆ 감소
+    if (stHigh.done > 0 || (stHigh.active && stHigh.active.u > 0.78)) {
+      drawCircleMark(pen, xOf(stHigh.smoothInc), yH, narrow ? 5 : 5.5, HIGH, 1)
+    }
+    if (stLow.done > 0 || (stLow.active && stLow.active.u > 0.78)) {
+      drawDiamondMark(pen, xOf(stLow.smoothInc), yL, narrow ? 5.8 : 6.4, LOW, 1)
+    }
+  }
+
+  /* ---- pre-mRNA에서 오른쪽(아래) 칸으로 이동하는 mRNA 분자 ---- */
+
+  function drawFlyingMrnas(pen, info) {
+    const { preTop, preH, resTop, resH, trayHigh, trayLow, narrow } = P
+    for (let gi = 0; gi < 3; gi++) {
+      const act = info.activeByGene[gi]
+      if (!act || act.u < 0.32 || act.u >= 0.96) continue
+      const rowPre = preTop + gi * preH
+      const rowRes = resTop + gi * resH
+      const sg = strandGeom(rowPre)
+      const tray = act.condKey === 'high' ? trayHigh : trayLow
+      const [tx, ty] = slotCenter(tray, rowRes, act.mol.slot)
+
+      const startX = sg.cx
+      const startY = rowPre + (narrow ? 75 : 93)
+      const altStart = sg.xA1 - sg.xA0 // pre-mRNA 노란 exon 폭과 0px 일치 (좁은 42, 넓은 34)
+      const flankStart = narrow ? 16 : 18
+      const wIncStart = altStart + flankStart * 2
+      const wSkipStart = flankStart * 2
+      const hStart = narrow ? 8 : 9
+      const trayAltW = tray.barInc - Math.round(tray.barInc * 0.27) * 2
+      const appear = phase(act.u, 0.32, 0.44)
+
+      if (narrow) {
+        // 좁은 배치: 다른 유전자 행을 침범하지 않도록 자기 행 하단에서 사라지고 대상 칸 바로 위에서 안착하는 2단계 전환
+        if (act.u < 0.74) {
+          const drop = phase(act.u, 0.56, 0.74)
+          const fadeOut = 1 - phase(act.u, 0.58, 0.74)
+          const y = startY + drop * 6
+          drawMrnaBar(pen, startX, y, act.mol.inc, wIncStart, wSkipStart, hStart, appear * fadeOut, altStart)
+        }
+        if (act.u >= 0.70) {
+          const land = phase(act.u, 0.70, 0.95)
+          const fadeIn = phase(act.u, 0.70, 0.82)
+          const y = ty - (1 - land) * 7
+          drawMrnaBar(pen, tx, y, act.mol.inc, tray.barInc, tray.barSkip, tray.barH, fadeIn, trayAltW)
+        }
+      } else {
+        // 넓은 배치: 왼쪽 카드 안에서는 하단 여백(y≈rowPre+95)으로 수평 이동해 UGCAUG와 3'을 피하고,
+        // 두 카드 사이 여백(x=309)으로 빠져나온 뒤 대상 칸 슬롯으로 부드럽게 진입한다.
+        const fly = phase(act.u, 0.60, 0.95)
+        const gutterX = 309
+        const corrY = rowPre + 95
+        let x, y
+        if (fly < 0.50) {
+          const k = phase(fly, 0.0, 0.50)
+          x = mix(startX, gutterX, k)
+          y = mix(startY, corrY, k)
+        } else {
+          const k = phase(fly, 0.50, 1.0)
+          // 제어점 (gutterX + 6, ty)의 2차 Bezier로 x >= 309를 유지하며 슬롯 높이로 올라간다
+          const inv = 1 - k
+          const cx = gutterX + 6
+          x = inv * inv * gutterX + 2 * inv * k * cx + k * k * tx
+          y = inv * inv * corrY + 2 * inv * k * ty + k * k * ty
+        }
+        const wInc = mix(wIncStart, tray.barInc, fly)
+        const wSkip = mix(wSkipStart, tray.barSkip, fly)
+        const altW = mix(altStart, trayAltW, fly)
+        const h = mix(hStart, tray.barH, fly)
+        drawMrnaBar(pen, x, y, act.mol.inc, wInc, wSkip, h, appear, altW)
+      }
+    }
+  }
+
+  /* ---- 하단 범례 (모든 글자 11단위 이상) ---- */
+
+  function drawLegend(pen) {
+    const { W, narrow, legendY } = P
+    const fSize = narrow ? 11 : 11.5
+    const gap = narrow ? 12 : 16
+    pen.font = `600 ${fSize}px ${P.font}`
+
+    const measureItem = (it) => it.iw + 5 + pen.measureText(it.text).width
+    const drawLine = (items, y) => {
+      const totalW = items.reduce((s, it) => s + measureItem(it), 0) + gap * (items.length - 1)
+      let x = (W - totalW) / 2
+      for (const it of items) {
+        it.draw(x, y - 4)
+        txt(pen, x + it.iw + 5, y, it.text, 0.92, { size: fSize, weight: 600 })
+        x += measureItem(it) + gap
+      }
+    }
+
+    const boxSw = (color) => (x, cy) => {
+      pen.fillStyle = rgba(color)
+      pen.strokeStyle = rgba(INK, 0.85)
+      pen.lineWidth = 0.9
+      pen.fillRect(x, cy - 4.5, 13, 9)
+      pen.strokeRect(x, cy - 4.5, 13, 9)
+    }
+    const rbfoxSw = (x, cy) => drawRbfox(pen, x + 8, cy + 1, 0.62, 1)
+    const circSw = (x, cy) => drawCircleMark(pen, x + 5, cy, 4.5, HIGH, 1)
+    const diamSw = (x, cy) => drawDiamondMark(pen, x + 5.5, cy, 5.2, LOW, 1)
+    const longSw = (x, cy) => drawMrnaBar(pen, x + 13, cy, true, 26, 14, 5.5, 1)
+    const shortSw = (x, cy) => drawMrnaBar(pen, x + 7.5, cy, false, 26, 15, 5.5, 1)
+
+    const iFlank = { iw: 13, text: '양옆 exon', draw: boxSw(EXON_FLANK) }
+    const iAlt   = { iw: 13, text: 'alternative exon', draw: boxSw(EXON_ALT) }
+    const iRbfox = { iw: 16, text: 'Rbfox', draw: rbfoxSw }
+    const iHigh  = { iw: 10, text: 'Rbfox 충분', draw: circSw }
+    const iLow   = { iw: 11, text: 'Rbfox 감소', draw: diamSw }
+    const iInc   = { iw: 26, text: 'exon 포함 mRNA', draw: longSw }
+    const iSkip  = { iw: 15, text: 'exon skipping mRNA', draw: shortSw }
+
+    // 1줄/2줄 또는 3줄 배치
+    if (narrow) {
+      drawLine([iFlank, iAlt, iRbfox], legendY[0])
+      drawLine([iInc, iSkip], legendY[1])
+      // iUnit은 아이콘이 없으므로 앞 여백 조정
+      const line3 = [iHigh, iLow, { iw: -5, text: '막대 하나가 mRNA 1분자', draw: () => {} }]
+      drawLine(line3, legendY[2])
+    } else {
+      drawLine([iFlank, iAlt, iRbfox, iHigh, iLow], legendY[0])
+      drawLine([iInc, iSkip, { iw: -5, text: '막대 하나가 mRNA 1분자', draw: () => {} }], legendY[1])
+    }
+  }
+
+  /* ---- 전체 그리기 ---- */
+
+  function paint(pen, time) {
+    const { W, H } = P
+    pen.globalAlpha = 1
+    pen.setLineDash([])
+    pen.fillStyle = BG
+    pen.fillRect(0, 0, W, H)
+
+    const info = analyzeTime(time)
+    drawHeader(pen, time)
+    drawLeftCard(pen, time, info)
+    drawRightCard(pen, time, info)
+    drawFlyingMrnas(pen, info)
+    drawLegend(pen)
+  }
+
+  conceptAnimation({
+    seconds: T.end,
+    size: ({ narrow }) => (narrow ? [350, 892] : [722, 544]),
+    setup,
+    paint,
+    caption(time) {
+      if (time < T.highFirst) return '마우스 뉴런 핵 모형이다. 같은 Rbfox 단백질군이 UGCAUG 자리가 다른 세 pre-mRNA를 만난다.'
+      if (time < T.highBurst) return 'Rbfox가 뒤 intron에 붙으면 가운데 exon이 들어가고 앞 intron에 붙으면 빠진다. 서열이 없는 유전자 C에는 붙지 않는다.'
+      if (time < T.drop) return '분자 20개가 쌓이면 포함된 mRNA와 빠진 mRNA가 함께 섞인 비율로 나타난다. Rbfox가 충분할 때 유전자 A는 높고 B는 낮다.'
+      if (time < T.lowFirst) return '핵 안의 Rbfox 양이 6분의 1로 줄어든다. 이제 UGCAUG 자리가 비어 있는 분자가 늘어난다.'
+      if (time < T.lowSecond) return '결합 자리가 비면 유전자 A는 가운데 exon이 빠지고 유전자 B는 억제가 풀려 들어간다.'
+      if (time < T.compare) return '남은 Rbfox가 간혹 붙는 분자도 섞이며 20개가 쌓인다. 완료 뒤 비교하면 A는 줄고 B는 늘며 C는 거의 같다.'
+      return 'RBFOX 발현이 낮았던 인간 자폐 사후 뇌 표본 3개에서도 skipping이 늘어난 exon은 바로 뒤 intron에 결합 서열이 많았다. 다만 postmortem tissue만으로 원인과 결과를 가려내기 어렵다.'
+    },
+    alt: () => '마우스 뉴런 핵 모형에서 Rbfox 단백질군이 12개에서 2개로 줄어들 때 세 유전자의 pre-mRNA 20분자가 splicing을 거친 결과를 비교한다. 뒤 intron에 UGCAUG가 있는 유전자 A는 exon 포함이 20개 중 15개에서 9개로 줄고 앞 intron에 UGCAUG가 있는 유전자 B는 6개에서 11개로 늘며 서열이 없는 유전자 C는 10개에서 11개로 거의 유지된다. 모의 데이터.',
+  })
+})()
+</script>
+</body>
+</html>

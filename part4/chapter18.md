@@ -34,6 +34,14 @@ M12의 hub gene 가운데 하나는 *RBFOX1*(옛 이름 *A2BP1*)이었다. RBFOX
 
 **그림 18-4. RBFOX1이 exon을 넣고 빼는 자리와 자폐 뇌의 splicing 변화.** (a) RBFOX1은 pre-mRNA의 (U)GCAUG 서열에 붙는다. 노란색은 들어가거나 빠지는 가운데 exon(alternative exon)이고 회색은 양옆의 exon이다. 붙는 자리가 가운데 exon의 바로 뒤 intron(downstream intron)이면 그 exon이 mRNA에 들어가기 쉽고 앞 intron(upstream intron)이나 exon 안이면 빠지기 쉽다. 아래 수는 모형이 예측한 확률로, 왼쪽은 Rbfox(마우스의 Rbfox1, Rbfox2, Rbfox3을 함께 이르는 말)가 그 exon을 넣는 쪽으로 조절할 확률이고 가운데와 오른쪽은 빼는 쪽으로 조절할 확률이다. 이 확률은 mRNA 가운데 그 exon이 들어 있는 비율과 다른 값이다. 모형은 (U)GCAUG 서열, 마우스 뇌의 Rbfox1, Rbfox2, Rbfox3 HITS-CLIP 자료, 여러 세포와 조직의 splicing 자료, 진화적 보존 정보를 합쳐 만들었다(Weyn-Vanhentenryck et al. 2014). (b) *RBFOX1* 발현이 낮은 자폐 표본 3개(정량 RT-PCR로 평균 5.9배 감소)를 골라 대조군 표본 3개와 RNA-seq로 비교했다. Alternative splicing이 달라진 사건 212개가 나왔고 그중 36개는 RBFOX1과 RBFOX2의 표적으로 예측된 exon이었다(P = 2.2 × 10⁻¹⁶). 자폐 표본에서 skipping이 늘어난 exon은 바로 뒤 intron에 RBFOX1 결합 서열이 많았다(P = 1.09 × 10⁻⁷). 같은 자폐 표본에서는 *RBFOX2*(3.3배, P < 0.05)와 *RBFOX3*(3.2배, P < 0.09)의 발현도 낮아 이 변화를 *RBFOX1* 하나의 결과로 보기는 어렵다(Weyn-Vanhentenryck et al. 2014). 자료는 조직 전체에서 얻었으며 뉴런과 핵은 RBFOX1이 일하는 곳을 보이는 모식이다. 5.9배는 *RBFOX1* mRNA를 잰 값이며 그림의 RBFOX1 단백질 개수와 mRNA 모양은 방향만 나타낸다. 흰 네모는 RBFOX1이 붙지 않은 결합 서열이다. *GRIN1*, *CAMK2G*, *NRCAM*은 RBFOX1에 의존한다고 예측된 사건의 예이고 exon이 들어가거나 빠지는 방향은 유전자마다 다를 수 있다. (Voineagu et al. 2011의 Figure 3과 Weyn-Vanhentenryck et al. 2014의 Figure 4를 바탕으로 다시 그림)
 
+<iframe src="../assets/animations/rbfox-exon-ratio.html" title="마우스 뉴런 핵 모형에서 Rbfox 농도 감소에 따른 세 유전자의 exon 포함 비율 변화" loading="lazy" style="display:block;width:100%;height:644px;margin:1.5em 0 1em;border:0">
+
+![마우스 뉴런 핵 모형에서 Rbfox가 12개에서 2개로 줄어들 때 뒤 intron에 UGCAUG가 있는 유전자 A는 exon 포함이 줄고 앞 intron에 UGCAUG가 있는 유전자 B는 늘며 서열이 없는 유전자 C는 거의 유지된다](../assets/animations/rbfox-exon-ratio.png)
+
+</iframe>
+
+위 애니메이션은 마우스 뇌의 Rbfox 단백질군(Rbfox1, Rbfox2, Rbfox3) 결합 위치 규칙(Weyn-Vanhentenryck et al., 2014)을 바탕으로 핵 안의 Rbfox 농도가 낮아질 때 세 유전자의 exon 포함 비율이 어떻게 달라지는지 확률 모형으로 계산한 모의 결과를 보여 준다. 그림 18-4a의 세 결합 자리 가운데 여기서는 앞뒤 intron 두 경우와 결합 서열이 없는 유전자 C를 나란히 비교했다. 세 유전자에서 조건마다 pre-mRNA 20분자가 차례로 splicing을 거치며 Rbfox가 (U)GCAUG 서열에 붙을 확률과 결합 상태에 따른 exon 포함 확률에 따라 각 분자의 결과를 정했다. 한 분자씩 보면 Rbfox가 충분할 때도 일부 분자는 결합 서열이 비어 있고 Rbfox가 줄었을 때도 남은 단백질이 간혹 붙으므로 두 조건 모두 포함된 mRNA와 빠진 mRNA가 함께 섞인 비율로 나타난다. Rbfox가 12개에서 2개로 줄어들면 뒤 intron에 결합 서열이 있는 유전자 A는 포함 수가 줄어들고(20개 중 15개에서 9개로) 앞 intron에 결합 서열이 있는 유전자 B는 억제가 풀려 포함 수가 늘어나며(6개에서 11개로) 결합 서열이 없는 유전자 C는 거의 유지된다(10개에서 11개로). 인간 자폐 사후 피질 가운데 *RBFOX1*, *RBFOX2*, *RBFOX3* 발현이 함께 낮았던 표본 3개에서도 대조군보다 skipping이 늘어난 exon은 바로 뒤 intron에 결합 서열이 많았다(Voineagu et al., 2011; Weyn-Vanhentenryck et al., 2014). 다만 postmortem tissue 비교만으로는 관찰된 변화가 원인인지 이차 반응인지 구분하기 어렵다.
+
 
 # 네트워크 발굴의 방법론적 전제
 
