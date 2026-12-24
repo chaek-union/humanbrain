@@ -1,0 +1,340 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>사람 수가 늘면서 eQTL이 드러나는 과정</title>
+</head>
+<body>
+<noscript><img src="eqtl-people-add-up.png" alt="모의 데이터 60명에서 유전자 X의 mRNA 수의 중앙값은 GG, AG, AA 순서로 낮아지고 유전자 Y의 중앙값은 genotype마다 비슷하다" style="width:100%"></noscript>
+<script src="player.js"></script>
+<script>
+/*
+ * 2장. SNP 하나를 두고 사람을 한 명씩 더하며 Gene X와 Gene Y의 발현을 genotype별로 모은다.
+ *
+ * 모의 데이터다. 그림 2-3a처럼 G인 염색체는 Gene X의 mRNA를 평균 3개, A인 염색체는 1개 만든다.
+ * Gene Y는 allele과 관계없이 평균 2개다. 여기에 사람마다 다른 배수와 Poisson 분포의 흔들림을 더했다.
+ * 점의 높이는 두 염색체에서 나온 mRNA 수의 합이고, 굵은 선은 그때까지 모인 점의 중앙값, 점선은 아홉 명일 때의 중앙값이다.
+ * 첫 두 사람은 같은 AG로 두었다. 나머지의 genotype은 allele마다 반반으로 뽑는다.
+ */
+(() => {
+  const { clamp, mix, phase, seeded } = motion
+  const INK = [38, 56, 58]
+  const MARK = [255, 205, 72]
+  // 그림 2-3의 색
+  const ALLELE = { G: [230, 75, 53], A: [207, 207, 207] }
+  const GENE = [60, 84, 136]
+  const rgba = ([r, g, b], a = 1) => `rgba(${r},${g},${b},${a})`
+  const NAMES = ['GG', 'AG', 'AA']
+
+  /* 60명의 모의 데이터 */
+  const N = 60
+  const people = []
+  {
+    const random = seeded(60468)
+    const poisson = (mean) => {
+      let k = 0
+      let p = Math.exp(-mean)
+      let sum = p
+      const u = random()
+      while (u > sum && k < 30) {
+        k++
+        p *= mean / k
+        sum += p
+      }
+      return k
+    }
+    for (let i = 0; i < N; i++) {
+      const alleles = i < 2 ? ['A', 'G'] : [random() < 0.5 ? 'G' : 'A', random() < 0.5 ? 'G' : 'A']
+      const own = 0.6 + 0.8 * random() // 사람마다 다른 배수
+      const x = alleles.map((b) => poisson((b === 'G' ? 3 : 1) * own))
+      const y = alleles.map(() => poisson(2 * own))
+      people.push({ alleles, made: [x, y], sum: [x[0] + x[1], y[0] + y[1]], col: 2 - alleles.filter((b) => b === 'G').length })
+    }
+    // 같은 칸에서 높이가 같은 점은 옆으로 나란히 놓는다
+    const taken = {}
+    for (const p of people) {
+      p.side = p.sum.map((v, g) => {
+        const key = `${g}/${p.col}/${v}`
+        const n = (taken[key] = (taken[key] ?? -1) + 1)
+        return n % 2 ? (n + 1) / 2 : -n / 2
+      })
+    }
+  }
+  const median = (list) => {
+    const v = [...list].sort((a, b) => a - b)
+    return v.length ? (v[(v.length - 1) >> 1] + v[v.length >> 1]) / 2 : 0
+  }
+  // MED[n][유전자][칸]: 앞의 n명으로 구한 median
+  const MED = Array.from({ length: N + 1 }, (_, n) => [0, 1].map((g) => [0, 1, 2].map((c) => median(people.slice(0, n).filter((p) => p.col === c).map((p) => p.sum[g])))))
+
+  /* 시각(초) */
+  const SLOW = [0.4, 6.4]
+  const QUICK = 10.6
+  const STOP = 13.8
+  const MANY = [20.4, 27.4]
+  const LINK = 27.8
+  const HOME = 31.2
+  const END = 35
+  people.forEach((p, i) => {
+    if (i < 2) Object.assign(p, { start: SLOW[i], fly: SLOW[i] + (i ? 2.1 : 3), land: SLOW[i] + (i ? 3 : 4) })
+    else if (i < 9) Object.assign(p, { start: QUICK + 0.42 * (i - 2), fly: QUICK + 0.42 * (i - 2) + 0.05, land: QUICK + 0.42 * (i - 2) + 0.55 })
+    else {
+      const land = mix(...MANY, ((i - 9) / (N - 10)) ** 0.62)
+      Object.assign(p, { start: land - 0.45, fly: land - 0.4, land })
+    }
+  })
+
+  let P
+  function setup(view) {
+    P = view.narrow
+      ? { W: 350, H: 640, who: [30, 122], chrom: { x: 58, w: 282, y: [92, 186] }, snp: 84, gene: [[122, 74], [246, 74]], gx: 28,
+          crowd: { x: 22, y: 276, dx: 16.2, dy: 27, per: 20, s: 0.62 }, count: [12, 252],
+          plots: [{ x: 26, y: 382, w: 144, h: 204 }, { x: 196, y: 382, w: 144, h: 204 }], swarm: 4.7, dot: 2.3, half: 19 }
+      : { W: 722, H: 484, who: [40, 164], chrom: { x: 76, w: 292, y: [124, 230] }, snp: 106, gene: [[150, 76], [280, 76]], gx: 29,
+          crowd: { x: 28, y: 352, dx: 23.6, dy: 34, per: 15, s: 0.8 }, count: [16, 322],
+          plots: [{ x: 420, y: 38, w: 288, h: 178 }, { x: 420, y: 272, w: 288, h: 178 }], swarm: 7.4, dot: 3.4, half: 36 }
+    P.narrow = view.narrow
+    P.font = view.font
+  }
+  const X = (g, col) => P.plots[g].x + (P.plots[g].w * (col + 0.5)) / 3
+  const Y = (g, v) => P.plots[g].y + P.plots[g].h - 12 - (v / 12) * (P.plots[g].h - 22)
+  const seat = (i) => [P.crowd.x + P.crowd.dx * (i % P.crowd.per), P.crowd.y + P.crowd.dy * Math.floor(i / P.crowd.per)]
+
+  function text(pen, s, x, y, { size = 12, weight = 400, color = INK, a = 1, align = 'left' } = {}) {
+    if (a <= 0) return
+    pen.font = `${weight} ${size}px ${P.font}`
+    pen.textAlign = align
+    pen.textBaseline = 'middle'
+    pen.fillStyle = rgba(color, a)
+    pen.fillText(s, x, y)
+  }
+  function line(pen, x1, y1, x2, y2, color, width = 1) {
+    pen.strokeStyle = color
+    pen.lineWidth = width
+    pen.beginPath()
+    pen.moveTo(x1, y1)
+    pen.lineTo(x2, y2)
+    pen.stroke()
+  }
+  function disc(pen, x, y, r, fill, edge = 0) {
+    pen.beginPath()
+    pen.arc(x, y, r, 0, Math.PI * 2)
+    pen.fillStyle = fill
+    pen.fill()
+    if (edge) {
+      pen.strokeStyle = '#000'
+      pen.lineWidth = edge
+      pen.stroke()
+    }
+  }
+  function person(pen, x, y, s, fill, halo = 0) {
+    if (halo > 0) disc(pen, x, y, 17 * s, rgba(MARK, 0.95 * halo))
+    disc(pen, x, y - 8.5 * s, 4.6 * s, fill)
+    pen.beginPath()
+    pen.roundRect(x - 7 * s, y - 2.4 * s, 14 * s, 14 * s, [6 * s, 6 * s, 2 * s, 2 * s])
+    pen.fill()
+  }
+  function mrna(pen, x, y, color, grown) {
+    if (grown <= 0) return
+    const w = 21 * grown
+    for (const [c, width] of [['#000', 3.6], [rgba(color), 2.4]]) {
+      pen.strokeStyle = c
+      pen.lineWidth = width
+      pen.lineCap = 'round'
+      pen.beginPath()
+      for (let i = 0; i <= w; i += 1.5) pen.lineTo(x + i, y + 1.7 * Math.sin(i * 0.6))
+      pen.stroke()
+      pen.lineCap = 'butt'
+    }
+  }
+  /** 염색체에서 나온 mRNA가 놓이는 자리. 유전자 위에 두 줄로 쌓는다 */
+  const spot = (g, y, k) => [P.gene[g][0] + 9 + P.gx * (k % 2), y - 19 - 9 * Math.floor(k / 2)]
+
+  /** 한 사람의 염색체 한 쌍과 두 유전자의 mRNA */
+  function measure(pen, i, time, alpha, lit) {
+    const p = people[i]
+    const at = p.start
+    const a = alpha * phase(time, at, at + 0.4)
+    const { x, w, y } = P.chrom
+    pen.save()
+    pen.globalAlpha = a
+    text(pen, `사람 ${i + 1}`, P.who[0], P.who[1] - 32, { size: 12.5, weight: 600, align: 'center' })
+    person(pen, P.who[0], P.who[1], 1.3, rgba(INK), lit)
+    text(pen, NAMES[p.col], P.who[0], P.who[1] + 34, { size: 16, weight: 600, align: 'center' })
+    text(pen, 'SNP', P.snp, y[0] - 24, { size: 12, weight: 600, align: 'center' })
+    p.alleles.forEach((base, c) => {
+      pen.fillStyle = '#fff'
+      pen.strokeStyle = '#000'
+      pen.lineWidth = 1
+      pen.beginPath()
+      pen.roundRect(x, y[c] - 4, w, 8, 4)
+      pen.fill()
+      pen.stroke()
+      disc(pen, P.snp, y[c], 12, rgba(ALLELE[base]), 1)
+      text(pen, base, P.snp, y[c] + 0.5, { size: 13, weight: 600, color: base === 'G' ? [255, 255, 255] : [0, 0, 0], align: 'center' })
+      P.gene.forEach(([gx, gw], g) => {
+        pen.fillStyle = rgba(GENE)
+        pen.strokeStyle = '#000'
+        pen.lineWidth = 1
+        pen.beginPath()
+        pen.moveTo(gx, y[c] - 9)
+        pen.lineTo(gx + gw - 9, y[c] - 9)
+        pen.lineTo(gx + gw, y[c])
+        pen.lineTo(gx + gw - 9, y[c] + 9)
+        pen.lineTo(gx, y[c] + 9)
+        pen.closePath()
+        pen.fill()
+        pen.stroke()
+        text(pen, g ? 'Gene Y' : 'Gene X', gx + gw / 2 - 3, y[c] + 0.5, { size: 12, weight: 600, color: [255, 255, 255], align: 'center' })
+        for (let k = 0; k < p.made[g][c]; k++) {
+          const from = at + 0.7 + (i ? 0.16 : 0.26) * k
+          const u = phase(time, from, from + 0.45)
+          const [mx, my] = spot(g, y[c], k)
+          mrna(pen, mx, mix(y[c] - 11, my, u), ALLELE[base], u)
+        }
+      })
+    })
+    pen.restore()
+  }
+
+  function paint(pen, time) {
+    pen.globalAlpha = 1
+    pen.fillStyle = '#e9eeee'
+    pen.fillRect(0, 0, P.W, P.H)
+    const home = phase(time, HOME, HOME + 0.6)
+
+    /* 지금 재는 사람 */
+    text(pen, '모의 데이터(사람)', P.narrow ? 12 : 16, P.narrow ? 16 : 22, { size: 12.5, weight: 600 })
+    // 두 사람을 자세히 본 뒤에는 흐리게 남겨 두고 점만 더한다
+    const rest = phase(time, QUICK, QUICK + 0.6) * (1 - home)
+    if (time >= SLOW[1]) measure(pen, 1, time, 1 - 0.5 * rest, Math.max(1 - phase(time, people[1].land, people[1].land + 0.5), home))
+    else measure(pen, 0, time, 1 - phase(time, SLOW[1] - 0.3, SLOW[1]), 1)
+    if (home > 0) {
+      // SNP와 Gene X를 잇는 표시
+      const y = P.chrom.y[1] + 17
+      const x2 = P.gene[0][0] + P.gene[0][1] / 2
+      pen.strokeStyle = rgba(INK, home)
+      pen.lineWidth = 2
+      pen.beginPath()
+      pen.moveTo(P.snp, y)
+      pen.lineTo(P.snp, y + 9)
+      pen.lineTo(mix(P.snp, x2, home), y + 9)
+      if (home >= 1) pen.lineTo(x2, y - 3)
+      pen.stroke()
+      text(pen, '이 SNP가 Gene X의 eQTL', P.snp - 14, y + 23, { size: 13, weight: 600, a: home })
+    }
+
+    /* 60명 가운데 잰 사람 */
+    const done = people.filter((p) => time >= p.land).length
+    text(pen, `발현을 잰 사람 ${done}명`, ...P.count, { size: 12.5, weight: 600 })
+    people.forEach((p, i) => {
+      const lit = i < 9 ? time >= p.start && time < p.land : time >= p.start && time < p.land + 0.1
+      person(pen, ...seat(i), P.crowd.s, time >= p.start ? rgba(INK, 0.85) : rgba(INK, 0.16), Math.max(lit ? 1 : 0, i === 1 ? home : 0))
+    })
+
+    /* 두 유전자의 그래프 */
+    const settle = phase(time, STOP, STOP + 0.6)
+    const link = phase(time, LINK, LINK + 1.2)
+    P.plots.forEach((Q, g) => {
+      pen.save()
+      pen.shadowColor = 'rgba(28,52,56,0.16)'
+      pen.shadowBlur = 8
+      pen.shadowOffsetY = 2
+      pen.fillStyle = '#fff'
+      pen.beginPath()
+      pen.roundRect(Q.x, Q.y, Q.w, Q.h, 4)
+      pen.fill()
+      pen.restore()
+      text(pen, `${g ? 'Gene Y' : 'Gene X'}의 mRNA 수`, Q.x, Q.y - 14, { size: 13, weight: 600 })
+      if (!P.narrow) text(pen, '점 하나가 한 사람', Q.x + Q.w, Q.y - 14, { size: 11.5, align: 'right' })
+      for (const v of [0, 5, 10]) {
+        line(pen, Q.x, Y(g, v), Q.x + Q.w, Y(g, v), rgba(INK, 0.12))
+        text(pen, String(v), Q.x - 5, Y(g, v), { size: 11, align: 'right' })
+      }
+      NAMES.forEach((name, c) => {
+        const n = people.filter((p) => p.col === c && time >= p.land).length
+        text(pen, name, X(g, c), Q.y + Q.h + 13, { size: 14, weight: 600, align: 'center' })
+        text(pen, `${n}명`, X(g, c) + (P.narrow ? 0 : 27), Q.y + Q.h + (P.narrow ? 29 : 13.5), { size: 11, align: 'center' })
+      })
+
+      // 중앙값. 최근 0.6초의 값을 평균해 부드럽게 움직인다
+      if (settle > 0) {
+        const at = [0, 1, 2].map((c) => {
+          let sum = 0
+          for (let k = 0; k < 13; k++) {
+            const t = time - 0.05 * k
+            sum += MED[Math.max(9, people.filter((p) => t >= p.land).length)][g][c]
+          }
+          return Y(g, sum / 13)
+        })
+        const old = phase(time, MANY[0] - 0.4, MANY[0])
+        if (old > 0) {
+          pen.setLineDash([4, 3])
+          for (const c of [0, 1, 2]) line(pen, X(g, c) - P.half * 1.2, Y(g, MED[9][g][c]), X(g, c) + P.half * 1.2, Y(g, MED[9][g][c]), rgba(GENE, 0.9 * old), 1.5)
+          pen.setLineDash([])
+        }
+        if (link > 0) {
+          pen.save()
+          pen.beginPath()
+          pen.rect(X(g, 0), Q.y, (X(g, 2) - X(g, 0)) * link, Q.h)
+          pen.clip()
+          for (const c of [0, 1]) line(pen, X(g, c), at[c], X(g, c + 1), at[c + 1], rgba(GENE, 0.7), 2)
+          pen.restore()
+        }
+        at.forEach((y, c) => {
+          line(pen, X(g, c) - P.half * settle, y, X(g, c) + P.half * settle, y, rgba(GENE), 5)
+        })
+        // 범례
+        const kx = Q.x + Q.w - (P.narrow ? 94 : 104)
+        const n = people.filter((p) => time >= p.land).length
+        line(pen, kx, Q.y + 13, kx + 18, Q.y + 13, rgba(GENE, settle), 4)
+        text(pen, n === 9 || n === N ? `${n}명의 중앙값` : '현재 중앙값', kx + 23, Q.y + 13, { size: 11, a: settle })
+        if (old > 0) {
+          pen.setLineDash([4, 3])
+          line(pen, kx, Q.y + 28, kx + 18, Q.y + 28, rgba(GENE, 0.9 * old), 1.5)
+          pen.setLineDash([])
+          text(pen, '9명의 중앙값', kx + 23, Q.y + 28, { size: 11, a: old })
+        }
+      }
+
+      // 점
+      for (const p of people) {
+        if (time < p.fly) continue
+        const u = phase(time, p.fly, p.land)
+        const x = X(g, p.col) + P.swarm * p.side[g]
+        const y = Y(g, p.sum[g])
+        const i = people.indexOf(p)
+        const from = i < 2 ? [P.gene[g][0] + P.gene[g][1] / 2, (P.chrom.y[0] + P.chrom.y[1]) / 2 - 24] : seat(i)
+        const glow = Math.max(1 - phase(time, p.land + 0.1, p.land + (i < 2 ? 0.9 : 0.35)), i === 1 ? home : 0)
+        const px = mix(from[0], x, u)
+        const py = mix(from[1], y, u)
+        if (glow > 0) disc(pen, px, py, P.dot + 3.6, rgba(MARK, 0.95 * glow))
+        disc(pen, px, py, P.dot + 0.8, '#fff')
+        disc(pen, px, py, P.dot, rgba([104, 118, 120]))
+      }
+    })
+    if (P.narrow) text(pen, '점 하나가 한 사람', P.W - 10, P.H - 10, { size: 11, align: 'right' })
+  }
+
+  conceptAnimation({
+    seconds: END,
+    size: ({ narrow }) => (narrow ? [350, 640] : [722, 484]),
+    setup,
+    paint,
+    caption(time) {
+      if (time < SLOW[1]) return '가상의 SNP 하나와 가까운 두 유전자를 본다. 한 사람의 두 염색체에서 나온 mRNA를 유전자마다 더한 수가 점의 높이다.'
+      if (time < QUICK) return 'Genotype이 같은 AG라도 발현량은 사람마다 다르다.'
+      if (time < STOP) return '사람을 더할 때마다 genotype에 맞는 칸에 점이 하나씩 늘어난다.'
+      if (time < MANY[0] - 0.4) return '이 아홉 명만으로는 두 유전자 모두 발현량의 중앙값이 GG, AG, AA 순서로 낮아지지 않는다. 어느 유전자가 이 SNP와 연관되는지 알기 어렵다.'
+      if (time < LINK) return '처음에는 크게 바뀌던 중앙값이 사람이 늘면서 거의 바뀌지 않게 된다. 점선은 아홉 명일 때의 중앙값이다.'
+      if (time < HOME) return '60명에서 유전자 X 발현량의 중앙값은 GG, AG, AA 순서로 낮아진다. 유전자 Y의 중앙값은 genotype마다 비슷하다.'
+      return '모의 데이터에서는 이 SNP가 유전자 X의 eQTL이다. 실제 연구에서는 이 정도의 차이가 우연히 나올 수 있는지 통계 검정으로 확인한 뒤 eQTL로 판정한다.'
+    },
+    alt: () =>
+      '사람을 한 명씩 더하며 SNP의 genotype과 유전자 X, 유전자 Y의 mRNA 수를 점으로 찍는 모의 데이터. 아홉 명일 때는 두 유전자의 중앙값이 모두 genotype 순서대로 달라지지 않고, 60명이 모이면 유전자 X의 중앙값만 GG, AG, AA 순서로 낮아진다.',
+  })
+})()
+</script>
+</body>
+</html>
