@@ -23,6 +23,14 @@ Astrocyte는 시냅스를 조절하고 대사를 지원하며 혈관과 뉴런�
 
 **그림 12-3. 시냅스를 둘러싼 astrocyte의 일.** (a) 흥분성 시냅스와 그 둘레를 감싸는 astrocyte 돌기의 개념 도식. 돌기 막의 EAAT1과 EAAT2가 synaptic cleft에서 퍼져 나온 글루타메이트를 거두어 시냅스 밖에 쌓이지 않게 한다. 마우스에서 astrocyte가 분비하는 Chrdl1은 시냅스의 AMPA receptor(AMPAR)를 GluA2가 없는 형태에서 GluA2가 있는 형태로 바꾸어 시냅스를 성숙시키고 plasticity를 제한한다. 확대 상자는 시냅스에 있는 AMPAR의 종류가 바뀌는 것을 나타낸다. AMPAR를 이루는 subunit의 수와 배치는 모식이다. (b) 인간 pluripotent stem cell에서 만든 human cortical spheroid(hCS)를 배양 100일에서 590일 사이의 여러 시점에 풀어 astrocyte를 정제했다. 배양 기간이 길수록 primary branch(일차 가지)가 많았고 마우스 뇌에서 얻은 synaptosome을 삼킨 양은 적었다. 그림은 처음과 마지막 시점을 비교하며 가지와 점의 개수는 많고 적음만 보이는 모식이다. 두 시점의 hCS는 같은 그림을 썼다. (a는 Bergles & Jahr 1997, Allen & Eroglu 2017, Blanco-Suarez et al. 2018의 내용을 그린 개념 도식, b는 Sloan et al. 2017의 Figure 2, 4를 바탕으로 다시 그림)
 
+<iframe src="../assets/animations/glutamate-clearance.html" title="Astrocyte transporter 수에 따른 시냅스 밖 글루타메이트 제거와 축적" loading="lazy" style="display:block;width:100%;height:583px;margin:1.5em 0 1em;border:0">
+
+![설치류 흥분성 시냅스 모형에서 astrocyte 돌기의 GLAST와 GLT-1 transporter가 정상인 조건과 줄어든 조건의 시냅스 밖 글루타메이트 변화를 비교한다](../assets/animations/glutamate-clearance.png)
+
+</iframe>
+
+이 장면은 설치류 흥분성 시냅스에서 astrocyte 돌기의 transporter(GLAST와 GLT-1, 인간 EAAT1과 EAAT2에 해당)가 방출된 글루타메이트를 거두는 과정을 모의 데이터로 그린 모형이다. 두 조건은 시냅스 모양과 방출 횟수, 한 번에 나오는 분자 수를 같게 두고 astrocyte 막의 transporter 수만 다르게 설정했다. 실제 시냅스에서는 글루타메이트 결합이 1밀리초 미만으로 일어나고 transporter 한 주기가 50~100밀리초 걸리지만 장면에서는 변화를 볼 수 있게 시간을 늦추어 그렸다. Transporter가 충분하면 반복 방출 사이마다 시냅스 밖 글루타메이트가 바닥 가까이 내려오고 transporter가 부족하면 미처 치워지지 못한 분자가 시냅스 밖에 쌓여 방출이 멈춘 뒤에도 오래 남는다.
+
 
 # 알츠하이머병의 astrocyte
 

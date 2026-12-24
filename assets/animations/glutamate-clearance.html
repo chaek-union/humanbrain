@@ -1,0 +1,1080 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Astrocyte transporter 수에 따른 시냅스 밖 글루타메이트 제거와 축적</title>
+</head>
+<body>
+<noscript><img src="glutamate-clearance.png" alt="설치류 흥분성 시냅스 모형에서 astrocyte 돌기의 GLAST와 GLT-1 transporter가 정상인 조건과 줄어든 조건을 비교한다. 네 번의 방출 뒤 정상 조건은 시냅스 밖 글루타메이트가 바닥으로 돌아오지만 감소 조건은 방출이 멈춘 뒤에도 시냅스 밖에 글루타메이트가 많이 남는다. 모의 데이터." style="width:100%"></noscript>
+<script src="player.js"></script>
+<script>
+/*
+ * 12장. 흥분성 시냅스에서 방출된 글루타메이트는 synaptic cleft를 지나 바깥으로 퍼져 나온다.
+ *
+ * 두 조건은 시냅스 구조, 방출 시각(5.0, 9.5, 14.0, 18.5초), 회당 방출 분자 수(24개), 난수 씨앗이 모두 같고
+ * astrocyte 돌기 막의 transporter(GLAST, GLT-1; 인간 EAAT1, EAAT2에 해당) 수만 정상 10개와 감소 2개로 다르다.
+ * 입자 궤적, transporter 점유 상태(수송 주기 tau_cycle = 0.90초), 시냅스 밖 글루타메이트 곡선은 모두 아래
+ * 2차원 확산과 포획 시뮬레이션에서 계산한다. 값은 모의 데이터이며 화면은 time만으로 결정된다.
+ */
+(() => {
+  const { clamp, mix, phase, seeded } = motion
+
+  /* ---- 색 (animation/index.md, figure_colors.tsv, ch12 colors.tsv) ---- */
+
+  const BG = '#e9eeee'
+  const INK = [38, 56, 58]
+  const TEAL = [45, 106, 106]
+  const MARK = [255, 205, 72]
+  const SYN_FILL = [244, 169, 157]
+  const SYN_STROKE = [230, 75, 53]
+  const ASTRO = [77, 187, 213]
+  const GLUT = [230, 159, 0]
+  const CURVE = [184, 119, 0]
+  const RECEPTOR = [140, 140, 140]
+  const WARN = [184, 78, 52]
+  const rgba = ([r, g, b], a = 1) => `rgba(${r},${g},${b},${a})`
+  const TAU = Math.PI * 2
+
+  /* ---- 시각(초) ---- */
+
+  const RELEASES = [5.0, 9.5, 14.0, 18.5]
+  const T = {
+    r1: 5.0,
+    r2: 9.5,
+    r3: 14.0,
+    r4: 18.5,
+    stop: 23.0,
+    freeze: 27.5,
+    fadeEnd: 28.1,
+    end: 32.0,
+  }
+
+  /* ---- 시냅스 기하 (중심 (0, 0), 지역 좌표) ---- */
+
+  const CLEFT_X = 37
+  const CLEFT_Y = 10
+  const ASTRO_CX = 2
+  const R_IN = 76
+  const R_OUT = 96
+  const ARC_MAX = 0.78
+  const NEURO_RX = 73.5
+  const NEURO_RY = 62
+
+  /** presynaptic terminal (y ∈ [-88, -10]) 반폭 */
+  function preHalfW(y) {
+    if (y < -88 || y > -10) return 0
+    const t = clamp((y + 88) / 78)
+    let hw = 15 + 30.5 * Math.pow(Math.sin(clamp((t - 0.1) / 0.9) * Math.PI * 0.62), 1.65)
+    if (y > -19) {
+      const k = clamp((y + 19) / 9)
+      hw = 36 + (hw - 36) * Math.sqrt(Math.max(0, 1 - k * k))
+    }
+    return hw
+  }
+
+  /** postsynaptic spine (y ∈ [10, 88]) 반폭 */
+  function postHalfW(y) {
+    return preHalfW(-y) * 0.94
+  }
+
+  /** 시냅스 밖 판정: synaptic cleft 직사각형 바깥 */
+  const isExtrasynaptic = (x, y) => Math.abs(x) > CLEFT_X || Math.abs(y) > CLEFT_Y
+
+  /** astrocyte 돌기 안쪽 막의 transporter 배치 */
+  function makeTransporters(perSide) {
+    const angles = perSide === 5 ? [-0.58, -0.29, 0, 0.29, 0.58] : [0]
+    const list = []
+    for (const side of [-1, 1]) {
+      for (const a of angles) {
+        const cx = side * ASTRO_CX
+        const nx = side * Math.cos(a)
+        const ny = Math.sin(a)
+        list.push({
+          side,
+          a,
+          x: cx + nx * R_IN,
+          y: ny * R_IN,
+          nx,
+          ny,
+          rot: Math.atan2(ny, nx),
+          busyUntil: -1,
+          events: [],
+        })
+      }
+    }
+    return list
+  }
+
+  /* ---- 2차원 확산과 transporter 포획 시뮬레이션 ---- */
+
+  const PER_RELEASE = 24
+  const TOTAL_P = RELEASES.length * PER_RELEASE
+  const DT = 0.05
+  const STEPS = Math.round((T.freeze - T.r1) / DT) // 450 steps: 5.0 ~ 27.5s
+  const TAU_CYCLE = 0.90
+  const UPTAKE_ANIM = 0.52
+  const R_CAP = 20.5
+  const DIFF_STEP = 12.2
+  const PARTICLE_R = 2.8
+
+  // 두 조건이 같은 난수 씨앗과 같은 방출 초기값, 같은 브라운 운동 단계를 공유한다.
+  const SHARED = (() => {
+    const rand = seeded(1204)
+    const gauss = () => {
+      const u = Math.max(1e-6, rand())
+      return Math.sqrt(-2 * Math.log(u)) * Math.cos(TAU * rand())
+    }
+    const init = Array.from({ length: TOTAL_P }, (_, id) => {
+      const batch = Math.floor(id / PER_RELEASE)
+      const idx = id % PER_RELEASE
+      const releaseT = RELEASES[batch] + (idx % 4) * 0.04
+      // 방출 소포 아래 active zone에서 양쪽 synaptic cleft 끝으로 고르게 퍼져 나간다.
+      const vx = [-16, -5.5, 5.5, 16][batch]
+      const sideBias = idx % 2 === 0 ? -1 : 1
+      const x = clamp((vx * 0.35 + sideBias * (2 + rand() * 14) + 32) / 64) * 64 - 32
+      const y = -4.8 + rand() * 2.4
+      return { id, batch, releaseT, x, y, sideBias }
+    })
+    const noiseX = new Float32Array(TOTAL_P * (STEPS + 1))
+    const noiseY = new Float32Array(TOTAL_P * (STEPS + 1))
+    for (let i = 0; i < noiseX.length; i++) {
+      noiseX[i] = gauss()
+      noiseY[i] = gauss()
+    }
+    return { init, noiseX, noiseY }
+  })()
+
+  /** 곡선 반폭 함수 fn(y)에 대해 법선 방향 최소 거리가 pad 이상이 되도록 바깥으로 밀어낸다 */
+  function pushOutsideBulb(x, y, fn, signY, pad) {
+    // signY = -1 (presynaptic, y <= -10), signY = +1 (postsynaptic, y >= +10)
+    const ay = signY * y // 양수 쪽으로 변환: [10, 88]
+    if (ay < 10 - pad) return [x, y]
+    const sgn = x >= 0 ? 1 : -1
+    const ax = Math.abs(x)
+    const yClamped = Math.max(10.01, Math.min(87.5, ay))
+    const hw = fn(signY * yClamped)
+    if (ay < 10 && ax <= hw + 1) {
+      // active zone 또는 postsynaptic 상면(평평한 면) 반사
+      return [x, signY * (10 - pad)]
+    }
+    // 국소 기울기를 반영한 법선 방향 보정 폭
+    const dh = (fn(signY * Math.min(87.9, yClamped + 0.5)) - fn(signY * Math.max(10.01, yClamped - 0.5)))
+    const reqX = hw + pad * Math.hypot(1, dh)
+    if (ax < reqX) {
+      // 코너(ay ≈ 10~15)에서는 가장 가까운 외곽점 기준으로 법선 반사
+      if (ay < 15 && ax < 36) {
+        return [x, signY * (10 - pad)]
+      }
+      x = sgn * reqX
+    }
+    return [x, y]
+  }
+
+  /** 장애물(presynaptic, postsynaptic, astrocyte 막, 국소 세포외 경계) 반사 */
+  function confine(x, y) {
+    const padMem = PARTICLE_R + 1.85 // 입자 반지름(2.8) + 양쪽 테두리 반폭(1.23) + 여유(0.62)
+    const padWall = PARTICLE_R + 1.45
+    // Receptor 상단 충돌 방지
+    if (Math.abs(x) < 27 && y > CLEFT_Y - 4.2 - padWall && y < CLEFT_Y + 4) {
+      y = CLEFT_Y - 4.2 - padWall
+    }
+    ;[x, y] = pushOutsideBulb(x, y, preHalfW, -1, padMem)
+    ;[x, y] = pushOutsideBulb(x, y, postHalfW, 1, padMem)
+
+    // Astrocyte 안쪽 막 반사
+    const side = x >= 0 ? 1 : -1
+    const dx = x - side * ASTRO_CX
+    const dist = Math.hypot(dx, y)
+    const ang = Math.atan2(y, Math.abs(dx))
+    const maxR = R_IN - padWall
+    if (Math.abs(ang) <= ARC_MAX + 0.08 && dist > maxR) {
+      x = side * ASTRO_CX + (dx / dist) * maxR
+      y = (y / dist) * maxR
+    }
+    // 국소 세포외 공간(이웃 시냅스 조직) 완만한 반사 경계
+    const ex = x / (NEURO_RX - padWall)
+    const ey = y / (NEURO_RY - padWall)
+    const er = Math.hypot(ex, ey)
+    if (er > 1) {
+      x /= er
+      y /= er
+    }
+    // 반사 뒤 다시 시냅스 외곽선을 침범하지 않도록 최종 법선 보정
+    ;[x, y] = pushOutsideBulb(x, y, preHalfW, -1, padMem)
+    ;[x, y] = pushOutsideBulb(x, y, postHalfW, 1, padMem)
+    if (Math.abs(x) < 27 && y > CLEFT_Y - 4.2 - padWall && y < CLEFT_Y + 4) {
+      y = CLEFT_Y - 4.2 - padWall
+    }
+    return [x, y]
+  }
+
+  function simulate(perSide) {
+    const transporters = makeTransporters(perSide)
+    const particles = SHARED.init.map((d) => ({
+      ...d,
+      active: false,
+      captured: false,
+      capTime: Infinity,
+      capTr: -1,
+      capX: 0,
+      capY: 0,
+      px: d.x,
+      py: d.y,
+    }))
+
+    // 모든 스텝의 좌표를 Float32Array에 기록(시각 time에서 선형 보간)
+    const posX = new Float32Array((STEPS + 1) * TOTAL_P)
+    const posY = new Float32Array((STEPS + 1) * TOTAL_P)
+    const state = new Uint8Array((STEPS + 1) * TOTAL_P) // 0=미방출, 1=자유, 2=포획됨
+    const rawExtra = new Float32Array(STEPS + 1)
+
+    for (let s = 0; s <= STEPS; s++) {
+      const t = T.r1 + s * DT
+      const base = s * TOTAL_P
+
+      for (let i = 0; i < TOTAL_P; i++) {
+        const p = particles[i]
+        if (!p.active && t >= p.releaseT) {
+          p.active = true
+          p.px = p.x
+          p.py = p.y
+        }
+        if (p.active && !p.captured && s > 0) {
+          const nIdx = i * (STEPS + 1) + s
+          const inCleft = !isExtrasynaptic(p.px, p.py)
+          let vx = SHARED.noiseX[nIdx] * DIFF_STEP
+          let vy = SHARED.noiseY[nIdx] * DIFF_STEP
+          if (inCleft) {
+            // 좁은 cleft 안에서는 농도 기울기에 따라 양쪽 바깥으로 고르게 빠져나온다.
+            vx += p.sideBias * 6.8
+            vy *= 0.55
+          } else {
+            // 시냅스 밖 공간에서 astrocyte 막 쪽으로 완만히 퍼짐
+            const side = p.px >= 0 ? 1 : -1
+            const r = Math.hypot(p.px - side * ASTRO_CX, p.py)
+            if (r < R_IN - 14) vx += side * 1.4
+            if (Math.abs(p.py) > 40) vy -= Math.sign(p.py) * 1.6
+          }
+          ;[p.px, p.py] = confine(p.px + vx, p.py + vy)
+        }
+      }
+
+      // 빈 transporter가 포획 반경 안의 가장 가까운 시냅스 밖 글루타메이트를 잡는다.
+      for (let j = 0; j < transporters.length; j++) {
+        const tr = transporters[j]
+        if (t < tr.busyUntil - 1e-6) continue
+        let best = -1
+        let bestD = R_CAP
+        for (let i = 0; i < TOTAL_P; i++) {
+          const p = particles[i]
+          if (!p.active || p.captured) continue
+          if (!isExtrasynaptic(p.px, p.py)) continue
+          const d = Math.hypot(p.px - tr.x, p.py - tr.y)
+          if (d < bestD) {
+            bestD = d
+            best = i
+          }
+        }
+        if (best >= 0) {
+          const p = particles[best]
+          p.captured = true
+          p.capTime = t
+          p.capTr = j
+          p.capX = p.px
+          p.capY = p.py
+          tr.busyUntil = t + TAU_CYCLE
+          tr.events.push({ start: t, end: t + TAU_CYCLE })
+        }
+      }
+
+      // 기록 및 시냅스 밖 자유 분자 수 집계
+      let extra = 0
+      for (let i = 0; i < TOTAL_P; i++) {
+        const p = particles[i]
+        posX[base + i] = p.px
+        posY[base + i] = p.py
+        if (!p.active) state[base + i] = 0
+        else if (p.captured) state[base + i] = 2
+        else {
+          state[base + i] = 1
+          if (isExtrasynaptic(p.px, p.py)) extra++
+        }
+      }
+      rawExtra[s] = extra
+    }
+
+    // 짧은 이동 평균(약 0.35초 창 = 7 스텝)으로 곡선 계산
+    const halfWin = 3
+    const curve = new Float32Array(STEPS + 1)
+    for (let s = 0; s <= STEPS; s++) {
+      let sum = 0
+      let cnt = 0
+      for (let k = Math.max(0, s - halfWin); k <= Math.min(STEPS, s + halfWin); k++) {
+        sum += rawExtra[k]
+        cnt++
+      }
+      curve[s] = sum / cnt
+    }
+
+    return { perSide, transporters, particles, posX, posY, state, rawExtra, curve }
+  }
+
+  const SIM = [simulate(5), simulate(1)] // 0: 정상(10개), 1: 감소(2개)
+  const MAX_Y = Math.ceil(Math.max(...SIM[0].curve, ...SIM[1].curve) * 1.12)
+
+  /* ---- 배치 ---- */
+
+  let P
+  function setup({ narrow, font }) {
+    if (narrow) {
+      const W = 350
+      const H = 768
+      const cardW = 330
+      const cardH = 322
+      const cards = [0, 1].map((idx) => {
+        const x = 10
+        const y = 32 + idx * (cardH + 10)
+        return {
+          x,
+          y,
+          w: cardW,
+          h: cardH,
+          cx: x + cardW / 2,
+          cy: y + 115,
+          scale: 0.80,
+          plot: { x: x + 16, y: y + 226, w: cardW - 32, h: 55 },
+        }
+      })
+      P = { W, H, narrow: true, font, cards }
+    } else {
+      const W = 722
+      const H = 484
+      const cardW = 342
+      const cardH = 394
+      const cards = [0, 1].map((idx) => {
+        const x = 12 + idx * (cardW + 14)
+        const y = 48
+        return {
+          x,
+          y,
+          w: cardW,
+          h: cardH,
+          cx: x + cardW / 2,
+          cy: y + 138,
+          scale: 1.0,
+          plot: { x: x + 18, y: y + 274, w: cardW - 36, h: 72 },
+        }
+      })
+      P = { W, H, narrow: false, font, cards }
+    }
+  }
+
+  /* ---- 그리기 도구 ---- */
+
+  function text(pen, x, y, str, { size = 12, weight = 400, align = 'left', color = INK, alpha = 1 } = {}) {
+    if (alpha <= 0) return
+    pen.font = `${weight} ${size}px ${P.font}`
+    pen.textAlign = align
+    pen.fillStyle = rgba(color, alpha)
+    pen.fillText(str, x, y)
+  }
+
+  function roundRect(pen, x, y, w, h, r) {
+    pen.beginPath()
+    pen.moveTo(x + r, y)
+    pen.lineTo(x + w - r, y)
+    pen.quadraticCurveTo(x + w, y, x + w, y + r)
+    pen.lineTo(x + w, y + h - r)
+    pen.quadraticCurveTo(x + w, y + h, x + w - r, y + h)
+    pen.lineTo(x + r, y + h)
+    pen.quadraticCurveTo(x, y + h, x, y + h - r)
+    pen.lineTo(x, y + r)
+    pen.quadraticCurveTo(x, y, x + r, y)
+    pen.closePath()
+  }
+
+  function drawCard(pen, c) {
+    pen.save()
+    pen.shadowColor = 'rgba(38,56,58,0.09)'
+    pen.shadowBlur = 11
+    pen.shadowOffsetX = 0
+    pen.shadowOffsetY = 2.5
+    pen.fillStyle = '#ffffff'
+    roundRect(pen, c.x, c.y, c.w, c.h, 8)
+    pen.fill()
+    pen.restore()
+  }
+
+  /** presynaptic / postsynaptic 외곽선 경로 */
+  function traceTerminal(pen, flipY) {
+    const N = 40
+    const ys = []
+    for (let i = 0; i <= N; i++) ys.push(-88 + (78 * i) / N)
+    pen.beginPath()
+    // 왼쪽 위에서 아래로
+    for (let i = 0; i <= N; i++) {
+      const y = ys[i]
+      const hw = flipY ? postHalfW(-y) : preHalfW(y)
+      const py = flipY ? -y : y
+      if (i === 0) pen.moveTo(-hw, py)
+      else pen.lineTo(-hw, py)
+    }
+    // 오른쪽 아래에서 위로
+    for (let i = N; i >= 0; i--) {
+      const y = ys[i]
+      const hw = flipY ? postHalfW(-y) : preHalfW(y)
+      const py = flipY ? -y : y
+      pen.lineTo(hw, py)
+    }
+    pen.closePath()
+  }
+
+  /** 양쪽 대칭 astrocyte 돌기 */
+  function drawAstrocyteProcess(pen, side) {
+    const cx = side * ASTRO_CX
+    const aMax = ARC_MAX
+    const stemHalf = 0.14
+    const stemEnd = side * 109
+    pen.save()
+    pen.fillStyle = rgba(ASTRO)
+    pen.strokeStyle = rgba(INK)
+    pen.lineWidth = 1.4
+    pen.lineJoin = 'round'
+    pen.beginPath()
+    // 안쪽 호 (위 -> 아래)
+    const steps = 28
+    for (let i = 0; i <= steps; i++) {
+      const a = -aMax + (2 * aMax * i) / steps
+      const x = cx + side * R_IN * Math.cos(a)
+      const y = R_IN * Math.sin(a)
+      if (i === 0) pen.moveTo(x, y)
+      else pen.lineTo(x, y)
+    }
+    // 아래 둥근 끝
+    const botA = aMax
+    const bx1 = cx + side * ((R_IN + R_OUT) * 0.5) * Math.cos(botA + 0.08)
+    const by1 = ((R_IN + R_OUT) * 0.5) * Math.sin(botA + 0.08)
+    const bx2 = cx + side * R_OUT * Math.cos(botA - 0.03)
+    const by2 = R_OUT * Math.sin(botA - 0.03)
+    pen.quadraticCurveTo(bx1, by1, bx2, by2)
+
+    // 바깥 호 아래쪽 (아래 -> 줄기 아래)
+    for (let i = 0; i <= 10; i++) {
+      const a = mix(botA - 0.03, stemHalf, i / 10)
+      pen.lineTo(cx + side * R_OUT * Math.cos(a), R_OUT * Math.sin(a))
+    }
+    // 바깥으로 이어지는 짧은 돌기 줄기
+    const syBot = R_OUT * Math.sin(stemHalf) * 0.72
+    pen.lineTo(stemEnd, syBot)
+    pen.lineTo(stemEnd, -syBot)
+
+    // 바깥 호 위쪽 (줄기 위 -> 위)
+    for (let i = 0; i <= 10; i++) {
+      const a = mix(-stemHalf, -(aMax - 0.03), i / 10)
+      pen.lineTo(cx + side * R_OUT * Math.cos(a), R_OUT * Math.sin(a))
+    }
+    // 위 둥근 끝
+    const tx1 = cx + side * ((R_IN + R_OUT) * 0.5) * Math.cos(-aMax - 0.08)
+    const ty1 = ((R_IN + R_OUT) * 0.5) * Math.sin(-aMax - 0.08)
+    const tx2 = cx + side * R_IN * Math.cos(-aMax)
+    const ty2 = R_IN * Math.sin(-aMax)
+    pen.quadraticCurveTo(tx1, ty1, tx2, ty2)
+    pen.closePath()
+    pen.fill()
+    pen.stroke()
+    pen.restore()
+  }
+
+  /** Synaptic vesicle (presynaptic terminal 내부) */
+  function drawVesicle(pen, x, y, fullness, alpha = 1) {
+    if (alpha <= 0) return
+    pen.save()
+    pen.globalAlpha *= alpha
+    pen.fillStyle = '#ffffff'
+    pen.strokeStyle = rgba(INK, 0.75)
+    pen.lineWidth = 1.0
+    pen.beginPath()
+    pen.arc(x, y, 7.2, 0, TAU)
+    pen.fill()
+    pen.stroke()
+    pen.strokeStyle = rgba(INK, 0.28)
+    pen.lineWidth = 0.7
+    pen.beginPath()
+    pen.arc(x, y, 5.4, 0, TAU)
+    pen.stroke()
+    if (fullness > 0.05) {
+      pen.fillStyle = rgba(GLUT, fullness)
+      for (const [dx, dy] of [[-2.2, -1.6], [2.1, -1.4], [0, 0.3], [-1.8, 2.2], [2.0, 2.0]]) {
+        pen.beginPath()
+        pen.arc(x + dx, y + dy, 1.15, 0, TAU)
+        pen.fill()
+      }
+    }
+    pen.restore()
+  }
+
+  /** Postsynaptic receptor (정적 해부 요소, 3개 소단위 막대 묶음) */
+  function drawReceptor(pen, cx, y) {
+    pen.save()
+    pen.fillStyle = rgba(RECEPTOR)
+    pen.strokeStyle = rgba(INK)
+    pen.lineWidth = 0.85
+    for (const dx of [-4.0, 0, 4.0]) {
+      roundRect(pen, cx + dx - 1.5, y - 4.8, 3.0, 10.6, 1.3)
+      pen.fill()
+      pen.stroke()
+    }
+    pen.restore()
+  }
+
+  /** Astrocyte 막의 transporter (그림 12-3a의 이중 원통 채널 형태) */
+  function drawTransporter(pen, x, y, rot, activeStrength, strokeW = 1.05) {
+    pen.save()
+    pen.translate(x, y)
+    pen.rotate(rot)
+    // 활성 흡수 중일 때만 노란 형광 후광(마지막 정지 화면과 PNG에서는 activeStrength = 0)
+    if (activeStrength > 0.02) {
+      pen.fillStyle = rgba(MARK, 0.42 * activeStrength)
+      roundRect(pen, -8.8, -6.9, 19.6, 13.8, 6.0)
+      pen.fill()
+    }
+    const r = Math.round(mix(255, MARK[0], activeStrength))
+    const g = Math.round(mix(255, MARK[1], activeStrength))
+    const b = Math.round(mix(255, MARK[2], activeStrength))
+    pen.fillStyle = `rgb(${r},${g},${b})`
+    pen.strokeStyle = rgba(INK)
+    pen.lineWidth = strokeW
+    // 막을 가로지르는 두 원통 엽(길이 16.0 >= 글루타메이트 지름의 2.8배)
+    for (const dy of [-4.2, 0.4]) {
+      roundRect(pen, -6.4, dy, 16.0, 3.8, 1.8)
+      pen.fill()
+      pen.stroke()
+    }
+    pen.restore()
+  }
+
+  /** 글루타메이트 분자 원 */
+  function drawGlutamate(pen, x, y, alpha = 1) {
+    if (alpha <= 0.02) return
+    pen.save()
+    pen.globalAlpha *= alpha
+    pen.fillStyle = rgba(GLUT)
+    pen.strokeStyle = rgba(INK)
+    pen.lineWidth = 0.95
+    pen.beginPath()
+    pen.arc(x, y, PARTICLE_R, 0, TAU)
+    pen.fill()
+    pen.stroke()
+    pen.restore()
+  }
+
+  /** 지시선과 라벨 */
+  function leader(pen, x1, y1, x2, y2) {
+    pen.save()
+    pen.strokeStyle = rgba(INK, 0.55)
+    pen.lineWidth = 0.9
+    pen.beginPath()
+    pen.moveTo(x1, y1)
+    pen.lineTo(x2, y2)
+    pen.stroke()
+    pen.restore()
+  }
+
+  /* ---- 시냅스 모형 그리기 ---- */
+
+  function drawSynapse(pen, idx, time) {
+    const card = P.cards[idx]
+    const sim = SIM[idx]
+    const simTime = Math.min(time, T.freeze)
+    // 노란 형광은 활성 구간(5.0~27.5초)에만 쓰고 마지막 정지 화면(28.1~32.0초, PNG)에는 남기지 않는다.
+    const yellowAllow = 1 - phase(time, T.freeze, T.fadeEnd)
+
+    pen.save()
+    pen.translate(card.cx, card.cy)
+    pen.scale(card.scale, card.scale)
+
+    // 1. Synaptic cleft 경계 점선
+    pen.save()
+    pen.strokeStyle = rgba(TEAL, 0.55)
+    pen.lineWidth = 1.1
+    pen.setLineDash([2.5, 2.5])
+    for (const sx of [-CLEFT_X, CLEFT_X]) {
+      pen.beginPath()
+      pen.moveTo(sx, -CLEFT_Y - 1)
+      pen.lineTo(sx, CLEFT_Y + 1)
+      pen.stroke()
+    }
+    pen.restore()
+
+    // 2. Presynaptic terminal
+    pen.save()
+    pen.fillStyle = rgba(SYN_FILL)
+    pen.strokeStyle = rgba(SYN_STROKE)
+    pen.lineWidth = 1.5
+    traceTerminal(pen, false)
+    pen.fill()
+    pen.stroke()
+    // 윗부분 절단면 덮기(깔끔한 개방형 줄기)
+    pen.strokeStyle = rgba(SYN_FILL)
+    pen.lineWidth = 2.4
+    pen.beginPath()
+    pen.moveTo(-14.2, -88)
+    pen.lineTo(14.2, -88)
+    pen.stroke()
+    pen.restore()
+
+    // Presynaptic vesicles (상단 예비 2개 + 하단 방출 4개)
+    drawVesicle(pen, -12, -46, 1, 1)
+    drawVesicle(pen, 12, -46, 1, 1)
+    const vXs = [-22.5, -7.5, 7.5, 22.5]
+    RELEASES.forEach((rt, k) => {
+      const dock = phase(simTime, rt - 0.35, rt)
+      const released = phase(simTime, rt, rt + 0.18)
+      const vy = mix(-24, -18.5, dock * (1 - released * 0.6))
+      drawVesicle(pen, vXs[k], vy, 1 - released, 1 - 0.35 * released)
+    })
+
+    // 3. Postsynaptic spine + receptors
+    pen.save()
+    pen.fillStyle = rgba(SYN_FILL)
+    pen.strokeStyle = rgba(SYN_STROKE)
+    pen.lineWidth = 1.5
+    traceTerminal(pen, true)
+    pen.fill()
+    pen.stroke()
+    pen.strokeStyle = rgba(SYN_FILL)
+    pen.lineWidth = 2.4
+    pen.beginPath()
+    pen.moveTo(-13.8, 88)
+    pen.lineTo(13.8, 88)
+    pen.stroke()
+    pen.restore()
+
+    for (const rx of [-21, 0, 21]) drawReceptor(pen, rx, CLEFT_Y)
+
+    // 4. 양옆 대칭 astrocyte 돌기
+    drawAstrocyteProcess(pen, -1)
+    drawAstrocyteProcess(pen, 1)
+
+    // 5. Astrocyte 막의 transporter
+    sim.transporters.forEach((tr) => {
+      let busy = 0
+      if (simTime >= T.r1 && yellowAllow > 0) {
+        for (const ev of tr.events) {
+          if (simTime >= ev.start && simTime <= ev.end) {
+            const rampIn = clamp((simTime - ev.start) / 0.1)
+            const rampOut = clamp((ev.end - simTime) / 0.15)
+            busy = Math.max(busy, Math.min(rampIn, rampOut))
+            break
+          }
+        }
+      }
+      drawTransporter(pen, tr.x, tr.y, tr.rot, busy * yellowAllow)
+    })
+
+    // 6. 글루타메이트 분자 (time에 따른 보간 위치 + 흡수 중 돌기 내부 이동)
+    if (simTime >= T.r1) {
+      const f = clamp((simTime - T.r1) / (T.freeze - T.r1)) * STEPS
+      const s0 = Math.min(STEPS, Math.floor(f))
+      const s1 = Math.min(STEPS, s0 + 1)
+      const frac = f - s0
+      const b0 = s0 * TOTAL_P
+      const b1 = s1 * TOTAL_P
+
+      for (let i = 0; i < TOTAL_P; i++) {
+        const p = sim.particles[i]
+        if (simTime < p.releaseT) continue
+        if (simTime < p.capTime) {
+          const st0 = sim.state[b0 + i]
+          const st1 = sim.state[b1 + i]
+          let x = sim.posX[b0 + i]
+          let y = sim.posY[b0 + i]
+          if (st0 === 1 && st1 === 1) {
+            x = mix(x, sim.posX[b1 + i], frac)
+            y = mix(y, sim.posY[b1 + i], frac)
+          }
+          const appear = clamp((simTime - p.releaseT) / 0.12)
+          drawGlutamate(pen, x, y, appear)
+        } else {
+          // 포획된 분자는 transporter를 지나 astrocyte 안쪽으로 짧게 들어온 뒤 옅어지며 사라진다.
+          // 27.5초 직전에 잡힌 분자도 28.02초 안에 돌기 안으로 들어가도록 time으로 마무리한다.
+          const u = (time - p.capTime) / UPTAKE_ANIM
+          if (u < 1) {
+            const tr = sim.transporters[p.capTr]
+            const midX = tr.x + tr.nx * 2
+            const midY = tr.y + tr.ny * 2
+            const inX = tr.x + tr.nx * 14
+            const inY = tr.y + tr.ny * 14
+            const x = u < 0.4 ? mix(p.capX, midX, u / 0.4) : mix(midX, inX, (u - 0.4) / 0.6)
+            const y = u < 0.4 ? mix(p.capY, midY, u / 0.4) : mix(midY, inY, (u - 0.4) / 0.6)
+            const alpha = u < 0.45 ? 1 : 1 - (u - 0.45) / 0.55
+            drawGlutamate(pen, x, y, alpha)
+          }
+        }
+      }
+    }
+
+    pen.restore()
+
+    // 7. 카드 네 모서리 고정 해부 라벨 (돌기/입자와 겹치지 않는 바깥 여백, 고정 줄간격으로 좁은 배치 겹침 방지)
+    const sx = (lx) => card.cx + lx * card.scale
+    const sy = (ly) => card.cy + ly * card.scale
+    const fz = 11
+    const lh = 14.5
+    const leftX = card.x + 10
+    const rightX = card.x + card.w - 10
+    const measure = (str, weight = 400) => {
+      pen.font = `${weight} ${fz}px ${P.font}`
+      return pen.measureText(str).width
+    }
+
+    if (idx === 0) {
+      // 왼쪽 위: Presynaptic terminal
+      const yPre = sy(-78)
+      text(pen, leftX, yPre, 'Presynaptic', { size: fz, color: INK })
+      text(pen, leftX, yPre + lh, 'terminal', { size: fz, color: INK })
+      leader(pen, leftX + measure('Presynaptic') + 5, yPre - 3, sx(-17), yPre - 3)
+
+      // 오른쪽 위: Astrocyte 돌기 (위쪽 파란 돌기 몸체를 가리켜 transporter와 겹치지 않게 함)
+      const yAst = sy(-78)
+      text(pen, rightX, yAst, 'Astrocyte', { size: fz, align: 'right', color: INK })
+      text(pen, rightX, yAst + lh, '돌기', { size: fz, align: 'right', color: INK })
+      leader(pen, rightX - measure('Astrocyte') - 5, yAst - 3, sx(69), sy(-61))
+
+      // 왼쪽 아래 1: 시냅스 밖 (돌기 아래 여백과 안쪽 모서리를 넉넉히 피해 열린 시냅스 밖 공간으로 연결)
+      const yOut = sy(73)
+      text(pen, leftX, yOut, '시냅스 밖', { size: fz, color: INK })
+      pen.save()
+      pen.strokeStyle = rgba(INK, 0.55)
+      pen.lineWidth = 0.9
+      pen.beginPath()
+      pen.moveTo(leftX + measure('시냅스 밖') + 4, yOut - 3)
+      pen.lineTo(sx(-51.5), yOut - 3)
+      pen.lineTo(sx(-51.5), sy(38))
+      pen.stroke()
+      pen.fillStyle = rgba(INK, 0.7)
+      pen.beginPath()
+      pen.arc(sx(-51.5), sy(38), 1.8, 0, TAU)
+      pen.fill()
+      pen.restore()
+
+      // 왼쪽 아래 2: Synaptic cleft (고정 줄간격 아래 배치, cleft 경계 점선 가운데로 연결)
+      const yCleft = yOut + 15.5
+      text(pen, leftX, yCleft, 'Synaptic cleft', { size: fz, color: TEAL, weight: 600 })
+      pen.save()
+      pen.strokeStyle = rgba(TEAL, 0.72)
+      pen.lineWidth = 0.9
+      pen.beginPath()
+      pen.moveTo(leftX + measure('Synaptic cleft', 600) + 5, yCleft - 3.5)
+      pen.lineTo(sx(-46.8), yCleft - 3.5)
+      pen.lineTo(sx(-46.8), sy(0))
+      pen.lineTo(sx(-38), sy(0))
+      pen.stroke()
+      pen.restore()
+
+      // 오른쪽 아래: Postsynaptic spine
+      const yPost = sy(71)
+      text(pen, rightX, yPost, 'Postsynaptic', { size: fz, align: 'right', color: INK })
+      text(pen, rightX, yPost + lh, 'spine', { size: fz, align: 'right', color: INK })
+      leader(pen, rightX - measure('Postsynaptic') - 5, yPost - 3, sx(17), yPost - 3)
+    } else {
+      // 감소 조건 카드에는 축적 위치인 '시냅스 밖'만 표시 (돌기 끝단과 넉넉히 분리)
+      const yOut = sy(76)
+      text(pen, leftX, yOut, '시냅스 밖', { size: fz, color: INK })
+      pen.save()
+      pen.strokeStyle = rgba(INK, 0.55)
+      pen.lineWidth = 0.9
+      pen.beginPath()
+      pen.moveTo(leftX + measure('시냅스 밖') + 4, yOut - 3)
+      pen.lineTo(sx(-51), yOut - 3)
+      pen.lineTo(sx(-51), sy(40))
+      pen.stroke()
+      pen.fillStyle = rgba(INK, 0.7)
+      pen.beginPath()
+      pen.arc(sx(-51), sy(40), 1.8, 0, TAU)
+      pen.fill()
+      pen.restore()
+    }
+  }
+
+  /* ---- 실시간 곡선 그래프 ---- */
+
+  function drawGraph(pen, idx, time) {
+    const card = P.cards[idx]
+    const sim = SIM[idx]
+    const { x, y, w, h } = card.plot
+    const base = y + h
+    const span = T.freeze - T.r1 // 22.5초 = 4.5초 x 5구간
+    const tx = (t) => x + ((t - T.r1) / span) * w
+    const ty = (v) => base - (v / MAX_Y) * h
+
+    // 상단 가로 구분선
+    pen.strokeStyle = rgba(INK, 0.1)
+    pen.lineWidth = 1
+    pen.beginPath()
+    pen.moveTo(card.x + 12, y - 24)
+    pen.lineTo(card.x + card.w - 12, y - 24)
+    pen.stroke()
+
+    // 가로 표제 (세로 회전 없음)
+    text(pen, card.x + 14, y - 9, '시냅스 밖 글루타메이트', { size: 11.5, weight: 600, color: INK })
+
+    // 방출 멈춤 구간(23.0~27.5초) 연한 배경 띠
+    const xStop = tx(T.stop)
+    pen.fillStyle = rgba(TEAL, 0.065)
+    pen.fillRect(xStop, y, x + w - xStop, h)
+
+    // 옅은 가로 보조선
+    pen.strokeStyle = rgba(TEAL, 0.12)
+    pen.lineWidth = 0.8
+    for (const frac of [0.33, 0.67]) {
+      const gy = base - h * frac
+      pen.beginPath()
+      pen.moveTo(x, gy)
+      pen.lineTo(x + w, gy)
+      pen.stroke()
+    }
+
+    // 1~4차 방출 시각 세로 보조선
+    pen.strokeStyle = rgba(INK, 0.12)
+    pen.lineWidth = 0.8
+    for (let k = 1; k < RELEASES.length; k++) {
+      const rx = tx(RELEASES[k])
+      pen.beginPath()
+      pen.moveTo(rx, y)
+      pen.lineTo(rx, base)
+      pen.stroke()
+    }
+
+    // 23.0초 방출 멈춤 세로 점선
+    pen.save()
+    pen.strokeStyle = rgba(TEAL, 0.72)
+    pen.lineWidth = 1.15
+    pen.setLineDash([3, 3])
+    pen.beginPath()
+    pen.moveTo(xStop, y)
+    pen.lineTo(xStop, base)
+    pen.stroke()
+    pen.restore()
+
+    // 실시간 곡선 (5.0 ~ min(time, 27.5))
+    const curT = Math.min(time, T.freeze)
+    if (curT > T.r1) {
+      const f = clamp((curT - T.r1) / span) * STEPS
+      const lastFull = Math.floor(f)
+      const frac = f - lastFull
+      const endVal =
+        lastFull >= STEPS
+          ? sim.curve[STEPS]
+          : mix(sim.curve[lastFull], sim.curve[lastFull + 1], frac)
+      const endX = tx(curT)
+      const endY = ty(endVal)
+
+      // 면 채움
+      pen.fillStyle = rgba(GLUT, 0.16)
+      pen.beginPath()
+      pen.moveTo(tx(T.r1), base)
+      for (let s = 0; s <= lastFull; s++) {
+        pen.lineTo(tx(T.r1 + s * DT), ty(sim.curve[s]))
+      }
+      pen.lineTo(endX, endY)
+      pen.lineTo(endX, base)
+      pen.closePath()
+      pen.fill()
+
+      // 곡선 테두리
+      pen.strokeStyle = rgba(CURVE)
+      pen.lineWidth = 2.0
+      pen.lineJoin = 'round'
+      pen.lineCap = 'round'
+      pen.beginPath()
+      for (let s = 0; s <= lastFull; s++) {
+        const px = tx(T.r1 + s * DT)
+        const py = ty(sim.curve[s])
+        if (s === 0) pen.moveTo(px, py)
+        else pen.lineTo(px, py)
+      }
+      pen.lineTo(endX, endY)
+      pen.stroke()
+
+      // 진행 중인 선두 점 (27.5초 전까지)
+      if (time < T.freeze) {
+        pen.fillStyle = rgba(CURVE)
+        pen.strokeStyle = '#ffffff'
+        pen.lineWidth = 1.4
+        pen.beginPath()
+        pen.arc(endX, endY, 3.2, 0, TAU)
+        pen.fill()
+        pen.stroke()
+      }
+    }
+
+    // 축 (수치 눈금 없음)
+    pen.strokeStyle = rgba(INK, 0.7)
+    pen.lineWidth = 1.15
+    pen.beginPath()
+    pen.moveTo(x, y)
+    pen.lineTo(x, base)
+    pen.lineTo(x + w, base)
+    pen.stroke()
+
+    // 눈금과 라벨: 1, 2, 3, 4, 방출 멈춤
+    RELEASES.forEach((rt, k) => {
+      const rx = tx(rt)
+      pen.strokeStyle = rgba(INK, 0.7)
+      pen.lineWidth = 1
+      pen.beginPath()
+      pen.moveTo(rx, base)
+      pen.lineTo(rx, base + 4)
+      pen.stroke()
+      text(pen, rx, base + 16, String(k + 1), { size: 11, align: 'center', color: INK })
+    })
+    text(pen, (xStop + x + w) / 2, base + 16, '방출 멈춤', { size: 11, weight: 600, align: 'center', color: TEAL })
+    text(pen, (tx(RELEASES[0]) + tx(RELEASES[3])) / 2, base + 32, '방출 횟수', { size: 11, align: 'center', color: INK, alpha: 0.85 })
+  }
+
+  /* ---- 범례 ---- */
+
+  function drawLegend(pen, time) {
+    // 노란 형광 범례 항목도 활성 구간에만 표시해 마지막 정지 화면과 PNG에 노란 형광이 남지 않게 한다.
+    const activeLegend = phase(time, T.r1 - 0.15, T.r1 + 0.25) * (1 - phase(time, T.freeze, T.fadeEnd))
+
+    const iconGlut = (x, y) => {
+      pen.save()
+      pen.fillStyle = rgba(GLUT)
+      pen.strokeStyle = rgba(INK)
+      pen.lineWidth = 1
+      pen.beginPath()
+      pen.arc(x + 5, y - 4, 4.2, 0, TAU)
+      pen.fill()
+      pen.stroke()
+      pen.restore()
+    }
+    const iconTr = (x, y, yellow) => {
+      pen.save()
+      pen.translate(x + 8, y - 4)
+      pen.scale(0.95, 0.95)
+      drawTransporter(pen, 0, 0, 0, yellow ? 1 : 0, 0.9)
+      pen.restore()
+    }
+    const iconRec = (x, y) => {
+      pen.save()
+      pen.fillStyle = rgba(RECEPTOR)
+      pen.strokeStyle = rgba(INK)
+      pen.lineWidth = 0.85
+      for (const dx of [0, 3.6, 7.2]) {
+        roundRect(pen, x + dx, y - 9.5, 2.8, 10, 1.2)
+        pen.fill()
+        pen.stroke()
+      }
+      pen.restore()
+    }
+
+    if (P.narrow) {
+      const y1 = 710
+      const y2 = 733
+      const y3 = 755
+      const c1 = 14
+      const c2 = 176
+
+      iconGlut(c1, y1)
+      text(pen, c1 + 16, y1, '글루타메이트', { size: 11.5, color: INK })
+
+      iconRec(c2, y1)
+      text(pen, c2 + 16, y1, 'Receptor', { size: 11.5, color: INK })
+
+      iconTr(c1, y2, false)
+      text(pen, c1 + 23, y2, 'Transporter', { size: 11.5, color: INK })
+
+      if (activeLegend > 0.02) {
+        pen.save()
+        pen.globalAlpha = activeLegend
+        iconTr(c2, y2, true)
+        text(pen, c2 + 23, y2, '흡수 중', { size: 11.5, color: INK })
+        pen.restore()
+      }
+
+      text(pen, c1, y3, 'GLAST, GLT-1 (인간 EAAT1, EAAT2에 해당)', { size: 11, color: TEAL })
+    } else {
+      const y = 466
+      let x = 16
+      iconGlut(x, y)
+      text(pen, x + 15, y, '글루타메이트', { size: 12, color: INK })
+      x += 108
+
+      iconTr(x, y, false)
+      text(pen, x + 23, y, 'Transporter', { size: 12, color: INK })
+      x += 118
+
+      iconRec(x, y)
+      text(pen, x + 16, y, 'Receptor', { size: 12, color: INK })
+      x += 92
+
+      if (activeLegend > 0.02) {
+        pen.save()
+        pen.globalAlpha = activeLegend
+        iconTr(x, y, true)
+        text(pen, x + 23, y, '흡수 중', { size: 12, color: INK })
+        pen.restore()
+      }
+    }
+  }
+
+  /* ---- 메인 그리기 ---- */
+
+  function paint(pen, time) {
+    const { W, H, narrow, cards } = P
+    pen.globalAlpha = 1
+    pen.setLineDash([])
+    pen.fillStyle = BG
+    pen.fillRect(0, 0, W, H)
+
+    // 상단 공통 헤더
+    if (narrow) {
+      text(pen, 10, 20, '설치류 흥분성 시냅스 모형', { size: 12, weight: 700, color: INK })
+      text(pen, W - 10, 20, '모의 데이터', { size: 11, align: 'right', color: INK, alpha: 0.8 })
+    } else {
+      text(pen, 14, 21, '설치류 흥분성 시냅스 모형', { size: 13, weight: 700, color: INK })
+      text(pen, W - 14, 21, '모의 데이터', { size: 12, align: 'right', color: INK, alpha: 0.8 })
+      text(pen, 14, 38, 'GLAST, GLT-1 (인간 EAAT1, EAAT2에 해당)', { size: 11.5, color: TEAL })
+    }
+
+    const titles = [
+      { name: 'GLAST, GLT-1 정상', count: 'transporter 10개', color: TEAL },
+      { name: 'GLAST, GLT-1 감소', count: 'transporter 2개', color: WARN },
+    ]
+
+    for (let idx = 0; idx < 2; idx++) {
+      const c = cards[idx]
+      drawCard(pen, c)
+      text(pen, c.x + 14, c.y + 22, titles[idx].name, { size: narrow ? 13 : 13.5, weight: 700, color: INK })
+      text(pen, c.x + c.w - 14, c.y + 22, titles[idx].count, { size: 11.5, weight: 600, align: 'right', color: titles[idx].color })
+      drawSynapse(pen, idx, time)
+      drawGraph(pen, idx, time)
+    }
+
+    drawLegend(pen, time)
+  }
+
+  /* ---- 재생기 등록 ---- */
+
+  conceptAnimation({
+    seconds: T.end,
+    size: ({ narrow }) => (narrow ? [350, 768] : [722, 484]),
+    setup,
+    paint,
+    caption(time) {
+      if (time < T.r1) return '설치류 흥분성 시냅스와 astrocyte 돌기 모형이다. 글루타메이트 transporter인 GLAST와 GLT-1(인간 EAAT1, EAAT2)이 정상인 조건과 줄어든 조건을 함께 비교한다.'
+      if (time < T.r2) return '글루타메이트가 방출되면 synaptic cleft를 지나 바깥으로 퍼져 나온다. 정상 조건에서는 transporter가 분자를 빠르게 거두지만 감소 조건에서는 수가 적어 일부가 시냅스 밖에 남는다.'
+      if (time < T.r3) return '두 번째 방출 뒤에도 정상 조건은 시냅스 밖 농도가 다시 바닥 가까이 내려온다. 감소 조건은 먼저 나온 분자가 남았을 때 새 분자가 더해져 농도가 높아진다.'
+      if (time < T.stop) return '같은 간격으로 방출이 네 번 이어지면 차이가 커진다. 정상 조건은 매번 원래 수준 가까이 내려오지만 감소 조건은 글루타메이트가 시냅스 밖에 계속 쌓인다.'
+      if (time < T.freeze) return '방출이 멈춘 뒤에도 감소 조건은 transporter가 적어 시냅스 밖 글루타메이트가 오래 남는다. 글루타메이트가 시냅스 밖에 오래 쌓이면 뉴런이 지나치게 자극되어 excitotoxicity 위험이 커진다.'
+      return '같은 횟수로 방출되어도 astrocyte transporter가 충분하면 시냅스 밖 농도가 낮게 유지된다. 설치류에서 GLAST나 GLT-1이 줄거나 없으면 cerebrospinal fluid의 글루타메이트가 높아지고 ischemia 손상에 더 취약해진다.'
+    },
+    alt: () => '설치류 흥분성 시냅스 모형에서 astrocyte 돌기의 GLAST와 GLT-1 transporter가 정상인 조건과 줄어든 조건을 비교한다. 네 번의 방출 뒤 정상 조건은 시냅스 밖 글루타메이트가 바닥으로 돌아오지만 감소 조건은 방출이 멈춘 뒤에도 시냅스 밖에 글루타메이트가 많이 남는다. 모의 데이터.',
+  })
+})()
+</script>
+</body>
+</html>
