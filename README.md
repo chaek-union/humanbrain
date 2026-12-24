@@ -2,7 +2,7 @@
 
 저자: [안준용 (Joon-Yong An), 고려대학교 보건과학대학 바이오시스템의과학부](https://joonanlab.github.io/team/)
 
-*마지막 수정: 2026년 12월 24일*
+*마지막 수정: 2026년 12월 25일*
 
 ![신경유전체학을 통해 본 인간의 뇌 표지](assets/neurogenomics-human-brain-cover.png)
 

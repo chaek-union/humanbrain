@@ -24,7 +24,7 @@
 
 이 책은 7개의 파트로 구성되어 있다. 각 파트는 독립된 주제를 다루지만, 전체적으로는 하나의 흐름을 따른다. Bulk(벌크) transcriptome에서 단일 세포로, 단일 세포에서 세포 유형의 생물학으로, 세포 유형에서 유전자 네트워크의 수렴으로, 그리고 postmortem tissue의 한계를 넘어 오가노이드와 새로운 기술로 확장되는 흐름이다.
 
-Part 1. 인간 뇌 오믹스 연구의 시작. Microarray(마이크로어레이) 시대에 시작된 인간 뇌 transcriptome 연구의 기원을 다룬다. Kang et al. (2011)의 시공간 transcriptome, Miller et al. (2014)의 BrainSpan 프로젝트, 그리고 유전자 co-expression network(공발현 네트워크) 분석이 어떻게 뇌 발달의 분자적 지형도를 처음으로 그려냈는지를 살펴본다.
+Part 1. 인간 뇌 오믹스 연구의 시작. Microarray(마이크로어레이) 시대에 시작된 인간 뇌 transcriptome 연구의 기원을 다룬다. [Kang et al. 2011](https://doi.org/10.1038/nature10523)의 시공간 transcriptome, [Miller et al. 2014](https://doi.org/10.1038/nature13185)의 BrainSpan 프로젝트, 그리고 유전자 co-expression network(공발현 네트워크) 분석이 어떻게 뇌 발달의 분자적 지형도를 처음으로 그려냈는지를 살펴본다.
 
 Part 2. 단일 세포 시대의 뇌 아틀라스. 단일 세포 RNA 시퀀싱 기술의 등장과 함께 시작된 뇌 세포 아틀라스 프로젝트들을 다룬다. 발달 중인 뇌의 세포 지도, 성인 뇌의 3,000가지 이상의 세포 유형, 그리고 epigenome과 3D genome 구조를 통합한 멀티오믹스 연구를 소개한다.
 
