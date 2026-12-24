@@ -1,0 +1,1267 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Myelin과 saltatory conduction</title>
+</head>
+<body>
+<noscript><img src="saltatory-conduction.png" alt="굵기가 같은 두 axon에서 myelin이 감긴 쪽은 action potential이 node of Ranvier마다 다시 만들어져 도착 지점에 일찍 닿고 myelin이 없는 쪽은 막 전체에서 차례로 다시 만들어져 늦게 닿는다" style="width:100%"></noscript>
+<script src="player.js"></script>
+<script>
+/*
+ * 14장. 굵기가 같은 중추신경계 axon에서 myelin sheath가 감기면 action potential의 전달 방식과 도착 시각이 어떻게 달라지는가.
+ *
+ * 두 axon의 membrane potential 파형, 지나간 최고점 자취, 능동 재생 지점의 도달 시각은 모두 아래 1차원 흥분성 케이블
+ * 편미분방정식(172개 구획, 음함수 삼중대각 확산 + 양함수 반응항)을 직접 적분해 계산한다. 값은 모두 모의 데이터다.
+ */
+(() => {
+  const { clamp, mix, phase, flash } = motion
+  const INK = [38, 56, 58]
+  const TEAL = [45, 106, 106]
+  const ZONE = [214, 238, 233]
+  const MARK = [255, 205, 72]
+  const OLIGO = [247, 233, 138]
+  const NUCLEUS = [235, 212, 94]
+  const AXON = [184, 172, 154]
+  const NAV = [0, 114, 178]
+  const MYEL = [204, 121, 167]
+  const BARE = [94, 84, 72]
+  const rgba = ([r, g, b], a = 1) => `rgba(${r},${g},${b},${a})`
+  const TAU = Math.PI * 2
+
+  /* ---- 1차원 전기 전도 모형 (코드에서 직접 수치 적분) ---- */
+
+  const N = 172
+  const I0 = 44 // 화면 왼쪽 출발(Node 0)
+  const I1 = 132 // 화면 오른쪽 도착(Node 4)
+  const SPAN = I1 - I0 // 88구획(4마디 × 22구획)
+  const ALL_NODES = [22, 44, 66, 88, 110, 132, 154]
+  const VIEW_NODES = [44, 66, 88, 110, 132]
+  const D0 = 4.5
+  const DT = 0.04
+  const V_TH = 0.36
+
+  const sig = (v, mid, k) => 1 / (1 + Math.exp(-(v - mid) / k))
+  const m0 = sig(0, V_TH, 0.045)
+  const mInf = (v) => Math.max(0, (sig(v, V_TH, 0.045) - m0) / (1 - m0))
+  const w0 = sig(0, 0.42, 0.07)
+  const wInf = (v) => Math.max(0, (sig(v, 0.42, 0.07) - w0) / (1 - w0))
+
+  function runCable(myelinated) {
+    const C = new Float64Array(N)
+    const gNa = new Float64Array(N)
+    const gK = new Float64Array(N)
+    const gL = new Float64Array(N)
+    const eps = new Float64Array(N)
+    const nodeSet = new Set(ALL_NODES)
+    for (let i = 0; i < N; i++) {
+      if (!myelinated) {
+        C[i] = 1.0
+        gNa[i] = 1.8
+        gK[i] = 2.2
+        gL[i] = 0.06
+        eps[i] = 0.052
+      } else if (nodeSet.has(i) || i <= 4) {
+        C[i] = 1.0
+        gNa[i] = 10.2
+        gK[i] = 15.2
+        gL[i] = 0.06
+        eps[i] = 0.24
+      } else {
+        C[i] = 0.02
+        gNa[i] = 0
+        gK[i] = 0
+        gL[i] = 0.006
+        eps[i] = 0
+      }
+    }
+    const a = new Float64Array(N)
+    const b = new Float64Array(N)
+    const c = new Float64Array(N)
+    const cp = new Float64Array(N)
+    const d = new Float64Array(N)
+    for (let i = 0; i < N; i++) {
+      const r = (DT * D0) / C[i]
+      a[i] = i > 0 ? -r : 0
+      c[i] = i < N - 1 ? -r : 0
+      b[i] = 1 + (i > 0 ? r : 0) + (i < N - 1 ? r : 0)
+    }
+    cp[0] = c[0] / b[0]
+    for (let i = 1; i < N; i++) cp[i] = c[i] / (b[i] - a[i] * cp[i - 1])
+
+    const V = new Float64Array(N)
+    const W = new Float64Array(N)
+    const peakV = new Float64Array(N)
+    const peakT = new Float64Array(N)
+    const steps = Math.ceil(72 / DT)
+    const stride = 2 // 0.08 단위마다 저장(보간해 부드럽게 그림)
+    const frames = []
+    for (let s = 1; s <= steps; s++) {
+      const t = s * DT
+      for (let i = 0; i < N; i++) {
+        const v = V[i]
+        const w = W[i]
+        const stim = t < 2.0 && i <= 4 ? 1.2 : 0
+        const na = gNa[i] * mInf(v) * Math.max(0, 1 - w) * (1 - v)
+        d[i] = v + (DT / C[i]) * (na - gK[i] * w * v - gL[i] * v + stim)
+        if (eps[i] > 0) W[i] = w + DT * eps[i] * (wInf(v) - w)
+      }
+      d[0] /= b[0]
+      for (let i = 1; i < N; i++) d[i] = (d[i] - a[i] * d[i - 1]) / (b[i] - a[i] * cp[i - 1])
+      V[N - 1] = d[N - 1]
+      for (let i = N - 2; i >= 0; i--) V[i] = d[i] - cp[i] * V[i + 1]
+      for (let i = 0; i < N; i++) {
+        if (V[i] > peakV[i]) {
+          peakV[i] = V[i]
+          peakT[i] = t
+        }
+      }
+      if (s % stride === 0) frames.push({ t, v: V.slice(I0, I1 + 1) })
+    }
+
+    const t0 = peakT[I0]
+    const fdt = DT * stride
+    // 기준 시각 t0(출발 통과) 이후의 경과 시각별 파형과 지나간 최고점 자취를 정리한다.
+    const startIdx = Math.max(0, Math.floor(t0 / fdt) - 1)
+    const out = []
+    const env = []
+    const curMax = new Float32Array(SPAN + 1)
+    for (let k = startIdx; k < frames.length; k++) {
+      const rel = frames[k].t - t0
+      if (rel < -0.1) continue
+      const v = frames[k].v
+      if (rel >= 0) {
+        for (let j = 0; j <= SPAN; j++) if (v[j] > curMax[j]) curMax[j] = v[j]
+      }
+      out.push({ rel, v })
+      env.push(curMax.slice())
+    }
+    const relPeakT = new Float32Array(SPAN + 1)
+    const active = new Uint8Array(SPAN + 1)
+    for (let j = 0; j <= SPAN; j++) {
+      relPeakT[j] = Math.max(0, peakT[I0 + j] - t0)
+      active[j] = gNa[I0 + j] > 0 ? 1 : 0
+    }
+    return { out, env, relPeakT, active, peakV: peakV.slice(I0, I1 + 1), fdt }
+  }
+
+  const SIM_MYEL = runCable(true)
+  const SIM_BARE = runCable(false)
+  const T_SIM_END = SIM_BARE.relPeakT[SPAN]
+  const NODE_IDX = VIEW_NODES.map((i) => i - I0) // [0, 22, 44, 66, 88]
+  const NODE_SIM_T = NODE_IDX.map((j) => SIM_MYEL.relPeakT[j])
+  const T_SIM_MYEL_END = NODE_SIM_T[4]
+  // 2번 마디(Node 1~Node 2, j=22..44)에서 수동 감쇠 최고점 자취가 가장 낮은 실제 골짜기 지점
+  let DIP_J = 33
+  for (let j = 22; j <= 44; j++) {
+    if (SIM_MYEL.peakV[j] < SIM_MYEL.peakV[DIP_J]) DIP_J = j
+  }
+
+  /** 시뮬레이션 경과 시각 rel에 대한 선형 보간 파형과 지나간 최고점 */
+  function sampleSim(sim, rel) {
+    if (rel <= 0) {
+      const z = new Float32Array(SPAN + 1)
+      return { v: z, env: z }
+    }
+    const { out, env, fdt } = sim
+    const pos = Math.max(0, Math.min(out.length - 1, (rel - out[0].rel) / fdt))
+    const k0 = Math.floor(pos)
+    const k1 = Math.min(out.length - 1, k0 + 1)
+    const f = pos - k0
+    const v = new Float32Array(SPAN + 1)
+    const e = new Float32Array(SPAN + 1)
+    const v0 = out[k0].v
+    const v1 = out[k1].v
+    const e0 = env[k0]
+    const e1 = env[k1]
+    for (let j = 0; j <= SPAN; j++) {
+      v[j] = v0[j] + (v1[j] - v0[j]) * f
+      e[j] = e0[j] + (e1[j] - e0[j]) * f
+    }
+    return { v, env: e }
+  }
+
+  /* ---- 시각(초) ---- */
+
+  const T = {
+    wrapStart: 3.5,
+    wrapEnd: 9.0,
+    fire: 10.0,
+    bareArrive: 27.0,
+    compStart: 16.5,
+    compEnd: 20.5,
+    end: 32.0,
+  }
+  const simToAnim = (rel) => T.fire + (rel / T_SIM_END) * (T.bareArrive - T.fire)
+  const animToSim = (time) => Math.max(0, ((time - T.fire) / (T.bareArrive - T.fire)) * T_SIM_END)
+  const NODE_ANIM_T = NODE_SIM_T.map(simToAnim)
+  const MYEL_ARRIVE = NODE_ANIM_T[4]
+
+  /* ---- 배치 ---- */
+
+  let P
+  function setup({ narrow, font }) {
+    if (narrow) {
+      const x0 = 50
+      const dx = 64
+      const x4 = x0 + 4 * dx // 306
+      P = {
+        narrow: true,
+        font,
+        W: 350,
+        H: 606,
+        pad: 8,
+        topCard: { x: 8, y: 28, w: 334, h: 346 },
+        botCard: { x: 8, y: 384, w: 334, h: 212 },
+        x0,
+        x4,
+        dx,
+        spanW: x4 - x0, // 256
+        axonL: 24,
+        axonR: 332,
+        nodeW: 10,
+        axonH: 12,
+        myelinH: 7.5,
+        yMyel: 122,
+        yBare: 202,
+        somaY: 74,
+        somas: [
+          { x: 92, y: 74, rx: 12, ry: 8.5 },
+          { x: 248, y: 74, rx: 12, ry: 8.5 },
+        ],
+        band3: { top: 224, y0: 358, y1: 278 },
+        bot: { y0: 568, y1: 442 },
+      }
+    } else {
+      const x0 = 148
+      const dx = 112
+      const x4 = x0 + 4 * dx // 596
+      P = {
+        narrow: false,
+        font,
+        W: 722,
+        H: 514,
+        pad: 12,
+        topCard: { x: 12, y: 32, w: 698, h: 286 },
+        botCard: { x: 12, y: 328, w: 698, h: 176 },
+        x0,
+        x4,
+        dx,
+        spanW: x4 - x0, // 448
+        axonL: 104,
+        axonR: 640,
+        nodeW: 16,
+        axonH: 14,
+        myelinH: 9,
+        yMyel: 114,
+        yBare: 172,
+        somaY: 58,
+        somas: [
+          { x: 224, y: 58, rx: 15.5, ry: 10.5 },
+          { x: 484, y: 58, rx: 15.5, ry: 10.5 },
+        ],
+        band3: { top: 208, y0: 304, y1: 236 },
+        bot: { y0: 472, y1: 364 },
+      }
+    }
+    P.nodesX = [0, 1, 2, 3, 4].map((k) => P.x0 + k * P.dx)
+    // 여섯 myelin 마디 구간: 왼쪽 이어지는 마디, 가운데 온전한 네 마디, 오른쪽 이어지는 마디
+    const half = P.nodeW / 2
+    P.sheaths = [
+      { l: P.axonL, r: P.nodesX[0] - half, openL: true, openR: false, oligo: 0 },
+      { l: P.nodesX[0] + half, r: P.nodesX[1] - half, openL: false, openR: false, oligo: 0 },
+      { l: P.nodesX[1] + half, r: P.nodesX[2] - half, openL: false, openR: false, oligo: 0 },
+      { l: P.nodesX[2] + half, r: P.nodesX[3] - half, openL: false, openR: false, oligo: 1 },
+      { l: P.nodesX[3] + half, r: P.nodesX[4] - half, openL: false, openR: false, oligo: 1 },
+      { l: P.nodesX[4] + half, r: P.axonR, openL: false, openR: true, oligo: -1 },
+    ]
+  }
+
+  /* ---- 그리는 도구 ---- */
+
+  function text(pen, x, y, str, { size = 12, weight = 600, align = 'left', color = INK, alpha = 1 } = {}) {
+    if (alpha <= 0) return
+    pen.save()
+    pen.font = `${weight} ${size}px ${P.font}`
+    pen.textAlign = align
+    pen.fillStyle = rgba(color, alpha)
+    pen.fillText(str, x, y)
+    pen.restore()
+  }
+
+  function roundRect(pen, x, y, w, h, r) {
+    const rr = Math.min(r, w / 2, h / 2)
+    pen.beginPath()
+    pen.moveTo(x + rr, y)
+    pen.arcTo(x + w, y, x + w, y + h, rr)
+    pen.arcTo(x + w, y + h, x, y + h, rr)
+    pen.arcTo(x, y + h, x, y, rr)
+    pen.arcTo(x, y, x + w, y, rr)
+    pen.closePath()
+  }
+
+  function card(pen, { x, y, w, h }) {
+    pen.save()
+    pen.shadowColor = rgba(INK, 0.09)
+    pen.shadowBlur = 7
+    pen.shadowOffsetY = 2
+    pen.fillStyle = '#ffffff'
+    roundRect(pen, x, y, w, h, 8)
+    pen.fill()
+    pen.shadowColor = 'transparent'
+    pen.strokeStyle = rgba(INK, 0.12)
+    pen.lineWidth = 1
+    pen.stroke()
+    pen.restore()
+  }
+
+  function leader(pen, x1, y1, x2, y2, alpha = 1) {
+    if (alpha <= 0) return
+    pen.save()
+    pen.strokeStyle = rgba(INK, 0.55 * alpha)
+    pen.lineWidth = 1
+    pen.beginPath()
+    pen.moveTo(x1, y1)
+    pen.lineTo(x2, y2)
+    pen.stroke()
+    pen.restore()
+  }
+
+  /** axon 본체와 실시간 전기 신호 내부 음영 */
+  function drawAxon(pen, cy, vArr, color, liveAlpha) {
+    const { axonL, axonR, axonH, x0, spanW } = P
+    const top = cy - axonH / 2
+    pen.save()
+    // 기본 axon 바탕
+    pen.fillStyle = rgba(AXON, 1)
+    pen.fillRect(axonL, top, axonR - axonL, axonH)
+
+    // 실시간 전위 음영(출발~도착 구간, axon 안쪽을 따라 흐름)
+    if (liveAlpha > 0 && vArr) {
+      const segW = spanW / SPAN
+      for (let j = 0; j < SPAN; j++) {
+        const vm = 0.5 * (vArr[j] + vArr[j + 1])
+        if (vm < 0.04) continue
+        const a = clamp((vm - 0.04) / 0.85) * 0.82 * liveAlpha
+        pen.fillStyle = rgba(color, a)
+        pen.fillRect(x0 + j * segW - 0.3, top + 1, segW + 0.6, axonH - 2)
+      }
+      // 양끝 이어지는 구간에 미세한 연속성(출발 직전, 도착 직후)
+      if (vArr[0] > 0.06) {
+        const g = pen.createLinearGradient(axonL, 0, x0, 0)
+        g.addColorStop(0, rgba(color, 0))
+        g.addColorStop(1, rgba(color, clamp((vArr[0] - 0.04) / 0.85) * 0.65 * liveAlpha))
+        pen.fillStyle = g
+        pen.fillRect(axonL, top + 1, x0 - axonL, axonH - 2)
+      }
+      if (vArr[SPAN] > 0.06) {
+        const g = pen.createLinearGradient(P.x4, 0, axonR, 0)
+        g.addColorStop(0, rgba(color, clamp((vArr[SPAN] - 0.04) / 0.85) * 0.65 * liveAlpha))
+        g.addColorStop(1, rgba(color, 0))
+        pen.fillStyle = g
+        pen.fillRect(P.x4, top + 1, axonR - P.x4, axonH - 2)
+      }
+    }
+
+    // 위아래 axon 막 실선
+    pen.strokeStyle = rgba(INK, 0.9)
+    pen.lineWidth = 1.25
+    pen.beginPath()
+    pen.moveTo(axonL, top)
+    pen.lineTo(axonR, top)
+    pen.moveTo(axonL, top + axonH)
+    pen.lineTo(axonR, top + axonH)
+    pen.stroke()
+    pen.restore()
+  }
+
+  /** 막 관통 Na+ channel 작은 파란 막대 한 쌍(위아래 막) */
+  function drawNavPair(pen, x, cy, alpha = 1, boost = 0) {
+    if (alpha <= 0) return
+    const { axonH, narrow } = P
+    const bw = narrow ? 1.8 : 2.3
+    const bh = (narrow ? 3.8 : 4.4) + boost * 1.1
+    pen.save()
+    pen.globalAlpha *= alpha
+    pen.fillStyle = rgba(NAV, 1)
+    pen.strokeStyle = rgba(INK, 0.65)
+    pen.lineWidth = 0.45
+    for (const sgn of [-1, 1]) {
+      const ym = cy + sgn * (axonH / 2)
+      pen.fillRect(x - bw / 2, ym - bh / 2, bw, bh)
+      pen.strokeRect(x - bw / 2, ym - bh / 2, bw, bh)
+    }
+    pen.restore()
+  }
+
+  /** Myelin 없는 axon의 균일한 Na+ channel 분포(Node 3 위치와 위상을 맞춰 초기 지시선이 채널에 정확히 닿게 함) */
+  function drawUniformNav(pen, cy, vArr, liveAlpha, alpha = 1) {
+    if (alpha <= 0) return
+    const step = P.narrow ? 12 : 16
+    const anchor = P.nodesX[3]
+    const nMin = Math.ceil((P.axonL + 7 - anchor) / step)
+    const nMax = Math.floor((P.axonR - 7 - anchor) / step)
+    for (let k = nMin; k <= nMax; k++) {
+      const x = anchor + k * step
+      let boost = 0
+      if (vArr && liveAlpha > 0 && x >= P.x0 && x <= P.x4) {
+        const j = Math.round(((x - P.x0) / P.spanW) * SPAN)
+        boost = clamp((vArr[j] - V_TH) / 0.45) * liveAlpha
+      }
+      drawNavPair(pen, x, cy, alpha, boost)
+    }
+  }
+
+  /** Myelin 있는 axon의 Na+ channel: 초기 균일 분포 -> 3.5~9초에 node 집중, myelin 아래 드묾 */
+  function drawMyelinatedNav(pen, cy, wrap, vArr, liveAlpha) {
+    const cluster = phase(wrap, 0.42, 0.95)
+    // 초기 균일 분포가 서서히 사라짐(마디 아래 드문 1~2개만 남김)
+    if (cluster < 1) drawUniformNav(pen, cy, null, 0, 1 - cluster)
+    if (cluster <= 0) return
+
+    // 다섯 node에 빽빽하게 모인 Na+ channel
+    const count = P.narrow ? 4 : 5
+    const spread = P.narrow ? 6.6 : 11.2
+    P.nodesX.forEach((nx, idx) => {
+      let boost = 0
+      if (vArr && liveAlpha > 0) {
+        boost = clamp((vArr[NODE_IDX[idx]] - V_TH) / 0.45) * liveAlpha
+      }
+      for (let k = 0; k < count; k++) {
+        const dx = (k / (count - 1) - 0.5) * spread
+        drawNavPair(pen, nx + dx, cy, cluster, boost)
+      }
+    })
+    // Myelin 아래 axon 막에는 마디마다 1~2개만 드물게 유지
+    P.sheaths.forEach((s, idx) => {
+      if (idx === 0 || idx === 5) {
+        drawNavPair(pen, 0.5 * (s.l + s.r), cy, cluster * 0.85, 0)
+      } else {
+        const w = s.r - s.l
+        drawNavPair(pen, s.l + w * 0.34, cy, cluster * 0.85, 0)
+        if (!P.narrow) drawNavPair(pen, s.l + w * 0.72, cy, cluster * 0.85, 0)
+      }
+    })
+  }
+
+  /** Oligodendrocyte soma 2개와 아래로 뻗어 myelin 마디 위쪽 테두리에 닿는 process 5개 */
+  function drawOligodendrocytes(pen, time) {
+    const { somas, sheaths, yMyel, axonH, myelinH, narrow } = P
+    const grow = phase(time, T.wrapStart, T.wrapStart + 2.5)
+    const wrap = phase(time, T.wrapStart + 1.5, T.wrapEnd)
+    const topEdge = yMyel - axonH / 2 - 1 - myelinH * wrap
+
+    // 1) Process 5개: soma에서 myelin 마디 위쪽 바깥 테두리까지만 뻗는다
+    if (grow > 0) {
+      const pw = narrow ? 3.4 : 4.2
+      sheaths.forEach((s) => {
+        if (s.oligo < 0) return
+        const soma = somas[s.oligo]
+        const tx = 0.5 * (s.l + s.r)
+        const ty = mix(yMyel - axonH / 2 - 1, topEdge + 1, wrap)
+        const sx = soma.x + clamp((tx - soma.x) / 80) * (soma.rx * 0.45)
+        const sy = soma.y + soma.ry * 0.65
+        const cx1 = mix(sx, tx, 0.25)
+        const cy1 = mix(sy, ty, 0.55)
+        const cx2 = mix(sx, tx, 0.75)
+        const cy2 = mix(sy, ty, 0.45)
+        // cubic Bezier를 grow까지만 샘플링해 자연스럽게 뻗어 내리는 모습
+        const segs = 22
+        const pts = []
+        for (let k = 0; k <= segs; k++) {
+          const u = (k / segs) * grow
+          const om = 1 - u
+          const px = om * om * om * sx + 3 * om * om * u * cx1 + 3 * om * u * u * cx2 + u * u * u * tx
+          const py = om * om * om * sy + 3 * om * om * u * cy1 + 3 * om * u * u * cy2 + u * u * u * ty
+          pts.push([px, py])
+        }
+        pen.save()
+        pen.lineCap = 'round'
+        pen.lineJoin = 'round'
+        // 바깥 잉크 테두리
+        pen.strokeStyle = rgba(INK, 0.9)
+        pen.lineWidth = pw + 2.2
+        pen.beginPath()
+        pts.forEach(([x, y], i) => (i ? pen.lineTo(x, y) : pen.moveTo(x, y)))
+        pen.stroke()
+        // 안쪽 oligodendrocyte 색
+        pen.strokeStyle = rgba(OLIGO, 1)
+        pen.lineWidth = pw
+        pen.beginPath()
+        pts.forEach(([x, y], i) => (i ? pen.lineTo(x, y) : pen.moveTo(x, y)))
+        pen.stroke()
+        pen.restore()
+      })
+    }
+
+    // 2) Myelin sheath 세로 단면(위아래 막 층만 감싸 axon 내부와 막 표면이 드러남)
+    if (wrap > 0) {
+      const h = myelinH * wrap
+      const rCorner = Math.min(3.5, h * 0.45)
+      sheaths.forEach((s) => {
+        const cx = 0.5 * (s.l + s.r)
+        const halfW = 0.5 * (s.r - s.l) * mix(0.25, 1, wrap)
+        const lx = s.openL ? s.l : cx - halfW
+        const rx = s.openR ? s.r : cx + halfW
+        const w = rx - lx
+        if (w <= 1) return
+
+        for (const side of [-1, 1]) {
+          const yTop = side < 0 ? yMyel - axonH / 2 - 1 - h : yMyel + axonH / 2 + 1
+          pen.save()
+          pen.fillStyle = rgba(OLIGO, 1)
+          pen.strokeStyle = rgba(INK, 0.9)
+          pen.lineWidth = 1.15
+          pen.beginPath()
+          const rL = s.openL ? 0 : rCorner
+          const rR = s.openR ? 0 : rCorner
+          pen.moveTo(lx + rL, yTop)
+          pen.lineTo(rx - rR, yTop)
+          if (rR) pen.quadraticCurveTo(rx, yTop, rx, yTop + rR)
+          else pen.lineTo(rx, yTop)
+          pen.lineTo(rx, yTop + h - rR)
+          if (rR) pen.quadraticCurveTo(rx, yTop + h, rx - rR, yTop + h)
+          else pen.lineTo(rx, yTop + h)
+          pen.lineTo(lx + rL, yTop + h)
+          if (rL) pen.quadraticCurveTo(lx, yTop + h, lx, yTop + h - rL)
+          else pen.lineTo(lx, yTop + h)
+          pen.lineTo(lx, yTop + rL)
+          if (rL) pen.quadraticCurveTo(lx, yTop, lx + rL, yTop)
+          else pen.lineTo(lx, yTop)
+          pen.closePath()
+          pen.fill()
+          pen.stroke()
+
+          // 감긴 막 층을 뜻하는 얇은 수평선(그림 14-1b 세로 단면과 맞춤)
+          if (h > 4.5) {
+            pen.strokeStyle = rgba(INK, 0.35)
+            pen.lineWidth = 0.7
+            for (const frac of [0.35, 0.68]) {
+              const ly = yTop + h * frac
+              pen.beginPath()
+              pen.moveTo(lx + (s.openL ? 0 : 2.5), ly)
+              pen.lineTo(rx - (s.openR ? 0 : 2.5), ly)
+              pen.stroke()
+            }
+          }
+          pen.restore()
+        }
+      })
+    }
+
+    // 3) Oligodendrocyte soma 2개(axon 위에 떨어져 놓임)
+    somas.forEach((s) => {
+      pen.save()
+      pen.translate(s.x, s.y)
+      pen.fillStyle = rgba(OLIGO, 1)
+      pen.strokeStyle = rgba(INK, 0.92)
+      pen.lineWidth = 1.3
+      pen.beginPath()
+      pen.ellipse(0, 0, s.rx, s.ry, 0, 0, TAU)
+      pen.fill()
+      pen.stroke()
+      // 핵
+      pen.fillStyle = rgba(NUCLEUS, 0.95)
+      pen.strokeStyle = rgba(INK, 0.65)
+      pen.lineWidth = 0.85
+      pen.beginPath()
+      pen.ellipse(0, 0, s.rx * 0.44, s.ry * 0.48, 0, 0, TAU)
+      pen.fill()
+      pen.stroke()
+      pen.restore()
+    })
+  }
+
+  /** 위 카드 3단: 공용 Membrane potential 파형 구역 */
+  function drawWaveBand(pen, time, myelS, bareS, liveAlpha) {
+    const { topCard, band3, x0, x4, spanW, nodesX, narrow } = P
+    const y0 = band3.y0
+    const y1 = band3.y1
+    const h = y0 - y1
+    const Y = (v) => y0 - v * h
+    const X = (j) => x0 + (j / SPAN) * spanW
+    const wrapNodes = phase(time, T.wrapStart + 2.2, T.wrapEnd)
+
+    // 2단과 3단 사이 얇은 구분선
+    pen.save()
+    pen.strokeStyle = rgba(INK, 0.13)
+    pen.lineWidth = 1
+    pen.beginPath()
+    pen.moveTo(topCard.x + 12, band3.top)
+    pen.lineTo(topCard.x + topCard.w - 12, band3.top)
+    pen.stroke()
+    pen.restore()
+
+    // 16.5~20.5초 비교 강조 배경 띠(3단 안에서만 2번 마디 + Node 2 구간에 옅은 노란 배경 띠)
+    // 활성 구간에만 쓰고 마지막 정지 화면(t=32)과 PNG에는 남기지 않는다.
+    const compAlpha = phase(time, T.compStart, T.compStart + 0.5) * (1 - phase(time, T.compEnd - 0.5, T.compEnd + 0.2))
+    if (compAlpha > 0) {
+      const sh2 = P.sheaths[2] // 2번 마디(Node 1 ~ Node 2)
+      const bxL = sh2.l
+      const bxR = nodesX[2] + P.nodeW / 2 + 4
+      pen.save()
+      pen.fillStyle = rgba(MARK, 0.22 * compAlpha)
+      pen.fillRect(bxL, y1 - 2, bxR - bxL, h + 4)
+      pen.restore()
+    }
+
+    // 다섯 node 수직 안내 점선(Node 1~3은 myelin 형성과 함께 나타남)
+    pen.save()
+    pen.setLineDash([2, 3])
+    pen.lineWidth = 0.9
+    nodesX.forEach((nx, k) => {
+      if (k === 0) return
+      const a = k === 4 ? 0.22 : 0.22 * wrapNodes
+      if (a <= 0) return
+      pen.strokeStyle = rgba(INK, a)
+      pen.beginPath()
+      pen.moveTo(nx, y1 - 2)
+      pen.lineTo(nx, y0)
+      pen.stroke()
+    })
+    pen.restore()
+
+    // 세로축(Membrane potential 기준선), 안정 전위선(0), 점선 문턱값(0.36)
+    pen.save()
+    pen.strokeStyle = rgba(INK, 0.55)
+    pen.fillStyle = rgba(INK, 0.55)
+    pen.lineWidth = 1.05
+    const axisTop = y1 - 9
+    pen.beginPath()
+    pen.moveTo(x0, y0)
+    pen.lineTo(x0, axisTop + 3)
+    pen.stroke()
+    pen.beginPath()
+    pen.moveTo(x0, axisTop)
+    pen.lineTo(x0 - 3, axisTop + 6)
+    pen.lineTo(x0 + 3, axisTop + 6)
+    pen.closePath()
+    pen.fill()
+
+    pen.strokeStyle = rgba(INK, 0.45)
+    pen.lineWidth = 1
+    pen.beginPath()
+    pen.moveTo(x0, y0)
+    pen.lineTo(x4, y0)
+    pen.stroke()
+
+    const yTh = Y(V_TH)
+    pen.strokeStyle = rgba(INK, 0.5)
+    pen.lineWidth = 1
+    pen.setLineDash([4, 3])
+    pen.beginPath()
+    pen.moveTo(x0, yTh)
+    pen.lineTo(x4, yTh)
+    pen.stroke()
+    pen.setLineDash([])
+    pen.restore()
+
+    // 문턱값 이름표
+    if (narrow) {
+      text(pen, topCard.x + topCard.w - 6, yTh - 4, '문턱값', { size: 11, weight: 400, align: 'right' })
+    } else {
+      text(pen, x4 + 8, yTh + 4, '문턱값', { size: 11.5, weight: 400 })
+    }
+
+    // 지나간 최고점 자취(점선)와 현재 파형(실선)
+    const traceAlpha = phase(time, T.fire - 0.05, T.fire + 0.25)
+    if (traceAlpha > 0) {
+      const strokeSeries = (arr, color, width, dash, alpha) => {
+        if (alpha <= 0) return
+        pen.save()
+        pen.strokeStyle = rgba(color, alpha)
+        pen.lineWidth = width
+        pen.lineJoin = 'round'
+        pen.lineCap = 'round'
+        pen.setLineDash(dash)
+        pen.beginPath()
+        for (let j = 0; j <= SPAN; j++) {
+          const px = X(j)
+          const py = Y(arr[j])
+          if (j === 0) pen.moveTo(px, py)
+          else pen.lineTo(px, py)
+        }
+        pen.stroke()
+        pen.restore()
+      }
+      // 점선: 지나간 최고점(Myelin 없음 평평한 자취 먼저, Myelin 있음 보라 자취 위)
+      strokeSeries(bareS.env, BARE, 1.7, [4, 3], 0.85 * traceAlpha)
+      strokeSeries(myelS.env, MYEL, 1.9, [4, 3], 0.95 * traceAlpha)
+
+      // 실선: 현재 파형(신호가 지나가는 동안 선명하게 보이고 통과 후 부드럽게 사라짐)
+      if (liveAlpha > 0) {
+        strokeSeries(bareS.v, BARE, 2.2, [], 0.92 * liveAlpha)
+        strokeSeries(myelS.v, MYEL, 2.4, [], 0.98 * liveAlpha)
+      }
+    }
+
+    // 16.5~20.5초 청록 세로 괄호는 실제 골짜기 최저점(DIP_J)에 맞춰 파형 위에 흰 후광과 함께 그림
+    if (compAlpha > 0) {
+      const dipX = X(DIP_J)
+      const yPeak = Y(SIM_MYEL.peakV[44])
+      const yDip = Y(SIM_MYEL.peakV[DIP_J])
+      pen.save()
+      pen.strokeStyle = rgba(TEAL, 0.9 * compAlpha)
+      pen.lineWidth = 1.2
+      pen.setLineDash([2.5, 2.5])
+      pen.beginPath()
+      pen.moveTo(dipX - 6, yPeak)
+      pen.lineTo(nodesX[2], yPeak)
+      pen.stroke()
+      pen.setLineDash([])
+      // 흰 후광 + 청록 세로 괄호
+      for (const [col, lw] of [[[255, 255, 255], 3.8], [TEAL, 1.8]]) {
+        pen.strokeStyle = rgba(col, 0.95 * compAlpha)
+        pen.lineWidth = lw
+        pen.beginPath()
+        pen.moveTo(dipX - 5, yPeak)
+        pen.lineTo(dipX + 5, yPeak)
+        pen.moveTo(dipX, yPeak)
+        pen.lineTo(dipX, yDip)
+        pen.moveTo(dipX - 5, yDip)
+        pen.lineTo(dipX + 5, yDip)
+        pen.stroke()
+      }
+      pen.restore()
+    }
+
+    // 3단 고정 제목과 우상단 간결 범례(범례는 파형이 시작되는 10초부터 표시)
+    const titleY = band3.top + 17
+    text(pen, topCard.x + (narrow ? 10 : 12), titleY, 'Membrane potential', { size: narrow ? 11.5 : 12, weight: 600 })
+
+    if (traceAlpha > 0) {
+      const legY = narrow ? band3.top + 33 : band3.top + 17
+      const legRight = topCard.x + topCard.w - (narrow ? 10 : 12)
+      const legSize = narrow ? 11 : 11.5
+      const showSolid = liveAlpha > 0.02
+
+      pen.save()
+      pen.font = `400 ${legSize}px ${P.font}`
+      const dashedTxt = '점선: 지나간 최고점'
+      const dashedW = pen.measureText(dashedTxt).width
+      const dLineX = legRight - dashedW - 22
+      pen.setLineDash([3, 2])
+      pen.lineWidth = 1.6
+      pen.strokeStyle = rgba(MYEL, traceAlpha)
+      pen.beginPath()
+      pen.moveTo(dLineX, legY - 5.5)
+      pen.lineTo(dLineX + 16, legY - 5.5)
+      pen.stroke()
+      pen.strokeStyle = rgba(BARE, 0.9 * traceAlpha)
+      pen.beginPath()
+      pen.moveTo(dLineX, legY - 1.5)
+      pen.lineTo(dLineX + 16, legY - 1.5)
+      pen.stroke()
+      pen.setLineDash([])
+      text(pen, legRight, legY, dashedTxt, { size: legSize, weight: 400, align: 'right', alpha: traceAlpha })
+
+      if (showSolid) {
+        const solidTxt = '실선: 현재 파형'
+        const solidW = pen.measureText(solidTxt).width
+        const sRight = dLineX - 12
+        const sLineX = sRight - solidW - 22
+        pen.lineWidth = 2
+        pen.strokeStyle = rgba(MYEL, liveAlpha)
+        pen.beginPath()
+        pen.moveTo(sLineX, legY - 5.5)
+        pen.lineTo(sLineX + 16, legY - 5.5)
+        pen.stroke()
+        pen.strokeStyle = rgba(BARE, liveAlpha)
+        pen.beginPath()
+        pen.moveTo(sLineX, legY - 1.5)
+        pen.lineTo(sLineX + 16, legY - 1.5)
+        pen.stroke()
+        text(pen, sRight, legY, solidTxt, { size: legSize, weight: 400, align: 'right', alpha: liveAlpha })
+      }
+      pen.restore()
+    }
+  }
+
+  /** 아래 카드: Action potential이 다시 만들어진 시각 */
+  function drawBottomGraph(pen, time, simT) {
+    const { botCard, bot, x0, x4, spanW, nodesX, narrow } = P
+    const y0 = bot.y0
+    const y1 = bot.y1
+    const h = y0 - y1
+    const X = (j) => x0 + (j / SPAN) * spanW
+    const Y = (tSim) => y0 - (tSim / T_SIM_END) * h
+    const wrapNodes = phase(time, T.wrapStart + 2.2, T.wrapEnd)
+
+    // 카드 제목
+    text(pen, botCard.x + (narrow ? 10 : 12), botCard.y + (narrow ? 20 : 20), 'Action potential이 다시 만들어진 시각', {
+      size: narrow ? 11.5 : 12,
+      weight: 600,
+    })
+
+    // 수직 node 점선(Node 1~3은 myelin 형성 때 등장, 도착 세로선은 0초부터 약하게)
+    pen.save()
+    pen.setLineDash([2.5, 3])
+    pen.lineWidth = 0.9
+    nodesX.forEach((nx, k) => {
+      if (k === 0) return
+      const a = k === 4 ? 0.25 : 0.24 * wrapNodes
+      if (a <= 0) return
+      pen.strokeStyle = rgba(INK, a)
+      pen.beginPath()
+      pen.moveTo(nx, y1 - 4)
+      pen.lineTo(nx, y0)
+      pen.stroke()
+    })
+    pen.restore()
+
+    // 좌표축
+    pen.save()
+    pen.strokeStyle = rgba(INK, 0.78)
+    pen.fillStyle = rgba(INK, 0.78)
+    pen.lineWidth = 1.2
+    // 가로축
+    pen.beginPath()
+    pen.moveTo(x0, y0)
+    pen.lineTo(x4 + (narrow ? 6 : 10), y0)
+    pen.stroke()
+    // 세로축과 화살촉
+    const axisTop = narrow ? y1 - 10 : y1 - 12
+    pen.beginPath()
+    pen.moveTo(x0, y0)
+    pen.lineTo(x0, axisTop + 4)
+    pen.stroke()
+    pen.beginPath()
+    pen.moveTo(x0, axisTop)
+    pen.lineTo(x0 - 3.5, axisTop + 7)
+    pen.lineTo(x0 + 3.5, axisTop + 7)
+    pen.closePath()
+    pen.fill()
+    pen.restore()
+
+    // 세로축 이름과 원점 0
+    if (narrow) {
+      // 제목(y=404)과 화살촉(y=432) 사이에 여유를 두고 배치
+      text(pen, botCard.x + 10, botCard.y + 38, '경과 시간', { size: 11, weight: 600 })
+      text(pen, x0 - 7, y0 + 4, '0', { size: 11, weight: 400, align: 'right' })
+    } else {
+      text(pen, x0 - 10, y1 + 2, '경과 시간', { size: 11.5, weight: 600, align: 'right' })
+      text(pen, x0 - 10, y0 + 4, '0', { size: 11.5, weight: 400, align: 'right' })
+    }
+
+    // 9~10초 전환 박자: 원점 시각 기준선(0)을 부드럽게 강조해 신호 시작 예고
+    const ready = phase(time, T.wrapEnd, T.wrapEnd + 0.35) * (1 - phase(time, T.fire, T.fire + 0.25))
+    if (ready > 0) {
+      pen.save()
+      pen.strokeStyle = rgba(TEAL, 0.8 * ready)
+      pen.lineWidth = 1.8
+      pen.beginPath()
+      pen.moveTo(x0 - 4, y0)
+      pen.lineTo(x0 + 18, y0)
+      pen.stroke()
+      pen.restore()
+    }
+
+    // 가로축 눈금
+    const tickY = y0 + (narrow ? 16 : 17)
+    const tickSize = narrow ? 11 : 11.5
+    text(pen, nodesX[0], tickY, '출발', { size: tickSize, weight: 600, align: 'center' })
+    if (wrapNodes > 0) {
+      text(pen, nodesX[1], tickY, 'Node 1', { size: tickSize, weight: 400, align: 'center', alpha: wrapNodes })
+      text(pen, nodesX[2], tickY, narrow ? '2' : 'Node 2', { size: tickSize, weight: 400, align: 'center', alpha: wrapNodes })
+      text(pen, nodesX[3], tickY, narrow ? '3' : 'Node 3', { size: tickSize, weight: 400, align: 'center', alpha: wrapNodes })
+    }
+    if (narrow) {
+      text(pen, nodesX[4], tickY, '도착', { size: tickSize, weight: 600, align: 'center' })
+    } else {
+      pen.save()
+      pen.font = `600 ${tickSize}px ${P.font}`
+      const wBase = pen.measureText('도착').width
+      const wFull = pen.measureText('도착 (Node 4)').width
+      const leftX = nodesX[4] - mix(wBase, wFull, wrapNodes) / 2
+      pen.restore()
+      text(pen, leftX, tickY, '도착', { size: tickSize, weight: 600, align: 'left' })
+      if (wrapNodes > 0) {
+        text(pen, leftX + wBase, tickY, ' (Node 4)', { size: tickSize, weight: 600, align: 'left', alpha: wrapNodes })
+      }
+    }
+
+    // 도착 시각 기준선과 오른쪽 차이 괄호(27~32초, 마지막 화면과 PNG에는 노란 형광 미사용 -> 옅은 청록 띠 + 잉크 괄호)
+    const yMyelEnd = Y(T_SIM_MYEL_END)
+    const yBareEnd = Y(T_SIM_END)
+    const brX = narrow ? x4 + 10 : x4 + 20
+
+    // 보라색 가로 점선 도착 기준선(15.35초 이후)
+    const myelDone = phase(time, MYEL_ARRIVE, MYEL_ARRIVE + 0.45)
+    if (myelDone > 0) {
+      pen.save()
+      pen.strokeStyle = rgba(MYEL, 0.85 * myelDone)
+      pen.lineWidth = 1.25
+      pen.setLineDash([4, 3])
+      pen.beginPath()
+      pen.moveTo(x0, yMyelEnd)
+      pen.lineTo(mix(x4, brX, myelDone), yMyelEnd)
+      pen.stroke()
+      pen.setLineDash([])
+      pen.restore()
+    }
+
+    // 회갈색 가로 점선 도착 기준선(27.0초 이후)
+    const bareDone = phase(time, T.bareArrive, T.bareArrive + 0.45)
+    if (bareDone > 0) {
+      pen.save()
+      pen.strokeStyle = rgba(BARE, 0.85 * bareDone)
+      pen.lineWidth = 1.25
+      pen.setLineDash([4, 3])
+      pen.beginPath()
+      pen.moveTo(x0, yBareEnd)
+      pen.lineTo(mix(x4, brX, bareDone), yBareEnd)
+      pen.stroke()
+      pen.setLineDash([])
+      pen.restore()
+    }
+
+    // 27~32초 도착 시각 차이 괄호 + 옅은 청록 배경 띠(노란 형광 잔류 없음)
+    const diffOn = phase(time, T.bareArrive + 0.25, T.bareArrive + 0.9)
+    if (diffOn > 0) {
+      pen.save()
+      const stripL = narrow ? x4 + 1 : x4 + 4
+      pen.fillStyle = rgba(ZONE, 0.85 * diffOn)
+      pen.fillRect(stripL, yBareEnd, brX - stripL, yMyelEnd - yBareEnd)
+
+      pen.strokeStyle = rgba(INK, 0.9 * diffOn)
+      pen.lineWidth = 1.5
+      pen.beginPath()
+      pen.moveTo(brX - 7, yBareEnd)
+      pen.lineTo(brX, yBareEnd)
+      pen.lineTo(brX, yMyelEnd)
+      pen.lineTo(brX - 7, yMyelEnd)
+      pen.stroke()
+
+      const midY = 0.5 * (yBareEnd + yMyelEnd)
+      if (narrow) {
+        // 좁은 배치: 두 곡선 사이의 오른쪽 넓은 빈 공간에 배치
+        text(pen, x4 - 6, midY + 1, '도착 시각', { size: 11, weight: 600, align: 'right', alpha: diffOn })
+        text(pen, x4 - 6, midY + 15, '차이', { size: 11, weight: 600, align: 'right', alpha: diffOn })
+      } else {
+        text(pen, brX + 8, midY - 3, '도착 시각', { size: 11.5, weight: 600, alpha: diffOn })
+        text(pen, brX + 8, midY + 12, '차이', { size: 11.5, weight: 600, alpha: diffOn })
+      }
+      pen.restore()
+    }
+
+    // 신호 전파 곡선 (time >= 10.0)
+    if (time >= T.fire) {
+      // 1) Myelin 없음: 전 구간(gNa > 0) 연속 실선
+      pen.save()
+      pen.strokeStyle = rgba(BARE, 0.95)
+      pen.lineWidth = 2.2
+      pen.lineCap = 'round'
+      pen.lineJoin = 'round'
+      pen.beginPath()
+      let started = false
+      let lastX = x0
+      let lastY = y0
+      for (let j = 0; j <= SPAN; j++) {
+        if (!SIM_BARE.active[j]) continue
+        const tj = SIM_BARE.relPeakT[j]
+        if (tj <= simT) {
+          const px = X(j)
+          const py = Y(tj)
+          if (!started) {
+            pen.moveTo(px, py)
+            started = true
+          } else pen.lineTo(px, py)
+          lastX = px
+          lastY = py
+        } else if (j > 0) {
+          const tPrev = SIM_BARE.relPeakT[j - 1]
+          if (simT > tPrev && tj > tPrev) {
+            const f = (simT - tPrev) / (tj - tPrev)
+            lastX = X(j - 1 + f)
+            lastY = Y(simT)
+            pen.lineTo(lastX, lastY)
+          }
+          break
+        }
+      }
+      pen.stroke()
+      // 전파 진행 중인 끝점 표시(도착 후에는 깔끔히 유지)
+      if (time < T.bareArrive + 0.1) {
+        pen.fillStyle = rgba(BARE, 1)
+        pen.strokeStyle = '#ffffff'
+        pen.lineWidth = 1.4
+        pen.beginPath()
+        pen.arc(lastX, lastY, narrow ? 3.5 : 4, 0, TAU)
+        pen.fill()
+        pen.stroke()
+      }
+      pen.restore()
+
+      // 2) Myelin 있음: 능동 재생이 일어나는 다섯 node의 이산 점과 마디 구간 점선 직선 연결선
+      const litNodes = []
+      for (let k = 0; k < 5; k++) {
+        if (time >= NODE_ANIM_T[k] - 0.01) litNodes.push(k)
+      }
+      if (litNodes.length > 1) {
+        pen.save()
+        pen.strokeStyle = rgba(MYEL, 0.9)
+        pen.lineWidth = 1.9
+        pen.setLineDash([4, 3])
+        pen.beginPath()
+        litNodes.forEach((k, idx) => {
+          const px = nodesX[k]
+          const py = Y(NODE_SIM_T[k])
+          if (idx === 0) pen.moveTo(px, py)
+          else pen.lineTo(px, py)
+        })
+        pen.stroke()
+        pen.setLineDash([])
+        pen.restore()
+      }
+      // 다섯 node 채운 원과 방금 점화된 순간의 활성 고리(잉크 바깥 테두리 + 노란 안쪽 고리, 10~16초에만 짧게)
+      litNodes.forEach((k) => {
+        const px = nodesX[k]
+        const py = Y(NODE_SIM_T[k])
+        const r = narrow ? 4.0 : 4.7
+        const glow = time < 17.5 ? flash(time, NODE_ANIM_T[k], 0.9) : 0
+        if (glow > 0.02) {
+          pen.save()
+          // 잉크색 바깥 테두리 + 노란 형광 안쪽 고리(흰 바탕 대비 확보)
+          pen.strokeStyle = rgba(INK, 0.85 * glow)
+          pen.lineWidth = 4.6
+          pen.beginPath()
+          pen.arc(px, py, r + 3.2, 0, TAU)
+          pen.stroke()
+          pen.strokeStyle = rgba(MARK, 0.98 * glow)
+          pen.lineWidth = 2.6
+          pen.beginPath()
+          pen.arc(px, py, r + 3.2, 0, TAU)
+          pen.stroke()
+          pen.restore()
+        }
+        pen.save()
+        pen.fillStyle = rgba(MYEL, 1)
+        pen.strokeStyle = '#ffffff'
+        pen.lineWidth = 1.4
+        pen.beginPath()
+        pen.arc(px, py, r, 0, TAU)
+        pen.fill()
+        pen.stroke()
+        pen.restore()
+      })
+    }
+
+    // 곡선 이름과 표식(모든 글자는 잉크색으로 대비 4.5:1 이상 확보)
+    const bareLabelA = phase(time, T.fire + 1.2, T.fire + 2.0)
+    const myelLabelA = phase(time, NODE_ANIM_T[2], NODE_ANIM_T[2] + 0.7)
+    if (narrow) {
+      if (bareLabelA > 0) {
+        const bx = 62
+        const by = 463
+        pen.save()
+        pen.strokeStyle = rgba(BARE, bareLabelA)
+        pen.lineWidth = 2.2
+        pen.beginPath()
+        pen.moveTo(bx, by - 4)
+        pen.lineTo(bx + 15, by - 4)
+        pen.stroke()
+        pen.restore()
+        text(pen, bx + 20, by, 'Myelin 없음 (막 전체)', { size: 11, weight: 600, alpha: bareLabelA })
+      }
+      if (myelLabelA > 0) {
+        // 위쪽 넓은 빈 공간에 Myelin 없음 아래로 한 줄 범례를 나란히 배치해 점과 곡선 접촉을 완전히 없앰
+        const mx = 62
+        const my = 481
+        pen.save()
+        pen.strokeStyle = rgba(MYEL, myelLabelA)
+        pen.lineWidth = 1.8
+        pen.setLineDash([3, 2])
+        pen.beginPath()
+        pen.moveTo(mx, my - 4)
+        pen.lineTo(mx + 15, my - 4)
+        pen.stroke()
+        pen.setLineDash([])
+        pen.fillStyle = rgba(MYEL, myelLabelA)
+        pen.beginPath()
+        pen.arc(mx + 7.5, my - 4, 3.2, 0, TAU)
+        pen.fill()
+        pen.restore()
+        text(pen, mx + 20, my, 'Myelin 있음 (node마다)', { size: 11, weight: 600, alpha: myelLabelA })
+      }
+    } else {
+      if (bareLabelA > 0) {
+        const bx = 166
+        const by = 392
+        pen.save()
+        pen.strokeStyle = rgba(BARE, bareLabelA)
+        pen.lineWidth = 2.2
+        pen.beginPath()
+        pen.moveTo(bx, by - 4)
+        pen.lineTo(bx + 18, by - 4)
+        pen.stroke()
+        pen.restore()
+        text(pen, bx + 23, by, 'Myelin 없음 (막 전체)', { size: 11.5, weight: 600, alpha: bareLabelA })
+      }
+      if (myelLabelA > 0) {
+        const mx = 408
+        const my = 423
+        pen.save()
+        pen.strokeStyle = rgba(MYEL, myelLabelA)
+        pen.lineWidth = 1.9
+        pen.setLineDash([3, 2])
+        pen.beginPath()
+        pen.moveTo(mx, my - 4)
+        pen.lineTo(mx + 18, my - 4)
+        pen.stroke()
+        pen.setLineDash([])
+        pen.fillStyle = rgba(MYEL, myelLabelA)
+        pen.beginPath()
+        pen.arc(mx + 9, my - 4, 3.6, 0, TAU)
+        pen.fill()
+        pen.restore()
+        text(pen, mx + 23, my, 'Myelin 있음 (node마다)', { size: 11.5, weight: 600, alpha: myelLabelA })
+      }
+    }
+  }
+
+  /** 위 카드 1단과 2단 이름표 */
+  function drawAnatomyLabels(pen, time) {
+    const { topCard, yMyel, yBare, somas, nodesX, sheaths, axonH, myelinH, narrow } = P
+    const rowLabels = phase(time, T.wrapStart + 1.8, T.wrapStart + 3.2)
+    const myelLabels = phase(time, T.wrapStart + 2.8, T.wrapEnd)
+
+    if (narrow) {
+      // 1단: myelin이 감기기 시작할 때 행 이름 표시(0~3.5초에는 아직 둘 다 myelin 없음)
+      text(pen, topCard.x + 10, topCard.y + 17, 'Myelin 있음', { size: 11.5, weight: 600, alpha: rowLabels })
+      // Oligodendrocyte(왼쪽 soma 위쪽 옆)
+      text(pen, 108, 52, 'Oligodendrocyte', { size: 11, weight: 600 })
+      leader(pen, 108, 56, somas[0].x + 7, somas[0].y - somas[0].ry + 1, 1)
+      // Myelin sheath(두 soma 사이 빈 공간에서 2번 마디 지시)
+      if (myelLabels > 0) {
+        const sh2 = sheaths[2]
+        const sx = 0.5 * (sh2.l + sh2.r)
+        text(pen, 174, 84, 'Myelin sheath', { size: 11, weight: 600, align: 'center', alpha: myelLabels })
+        leader(pen, 166, 88, sx + 8, yMyel - axonH / 2 - myelinH - 2, myelLabels)
+      }
+      // 1단과 2단 사이 빈 공간: Node of Ranvier(Node 1 아래), Na+ channel(Node 3 아래)
+      const midY = 156
+      if (myelLabels > 0) {
+        text(pen, nodesX[1], midY, 'Node of Ranvier', { size: 11, weight: 600, align: 'center', alpha: myelLabels })
+        leader(pen, nodesX[1], midY - 12, nodesX[1], yMyel + axonH / 2 + 4, myelLabels)
+      }
+      text(pen, nodesX[3] + 8, midY, 'Na⁺ channel', { size: 11, weight: 600, align: 'center' })
+      leader(pen, nodesX[3] + 4, midY - 12, nodesX[3], yMyel + axonH / 2 + 4, 1)
+
+      // 2단: Myelin 없음 옆에 같은 굵기 axon 이어 적기(폭을 측정해 쉼표 간격 정확히 맞춤)
+      const row2Y = 181
+      if (rowLabels < 1) {
+        text(pen, topCard.x + 10, row2Y, 'Axon (같은 굵기)', { size: 11, weight: 400, alpha: 1 - rowLabels })
+      }
+      if (rowLabels > 0) {
+        pen.save()
+        pen.font = `600 11.5px ${P.font}`
+        const mw = pen.measureText('Myelin 없음').width
+        pen.restore()
+        text(pen, topCard.x + 10, row2Y, 'Myelin 없음', { size: 11.5, weight: 600, alpha: rowLabels })
+        text(pen, topCard.x + 10 + mw, row2Y, ', 같은 굵기 axon', { size: 11, weight: 400, alpha: rowLabels })
+      }
+    } else {
+      // 왼쪽 열: myelin이 감기기 시작할 때 Myelin 있음 / Myelin 없음 표시
+      text(pen, topCard.x + 12, yMyel + 4, 'Myelin 있음', { size: 12, weight: 600, alpha: rowLabels })
+      text(pen, topCard.x + 12, yBare + 4, 'Myelin 없음', { size: 12, weight: 600, alpha: rowLabels })
+
+      // Oligodendrocyte(왼쪽 soma 옆)
+      text(pen, somas[0].x - somas[0].rx - 10, somas[0].y + 4, 'Oligodendrocyte', { size: 11.5, weight: 600, align: 'right' })
+
+      // Myelin sheath(두 soma 사이 빈 공간에서 2번 마디 지시)
+      if (myelLabels > 0) {
+        const sh2 = sheaths[2]
+        const tx = sh2.r - 18
+        text(pen, 356, 62, 'Myelin sheath', { size: 11.5, weight: 600, align: 'center', alpha: myelLabels })
+        leader(pen, 350, 67, tx, yMyel - axonH / 2 - myelinH - 2, myelLabels)
+      }
+
+      // 1단과 2단 사이 빈 공간: Node of Ranvier(Node 1 지시), Na+ channel(Node 3 지시)
+      const midY = 150
+      if (myelLabels > 0) {
+        text(pen, nodesX[1], midY, 'Node of Ranvier', { size: 11.5, weight: 600, align: 'center', alpha: myelLabels })
+        leader(pen, nodesX[1], midY - 12, nodesX[1], yMyel + axonH / 2 + 4, myelLabels)
+      }
+      text(pen, nodesX[3], midY, 'Na⁺ channel', { size: 11.5, weight: 600, align: 'center' })
+      leader(pen, nodesX[3], midY - 12, nodesX[3], yMyel + axonH / 2 + 4, 1)
+
+      // 2단 아래 오른쪽 빈 공간: Axon (같은 굵기)(지시선 끝을 두 Na+ channel 사이의 bare axon 막에 맞춤)
+      const axY = 197
+      text(pen, P.axonR, axY, 'Axon (같은 굵기)', { size: 11.5, weight: 400, align: 'right' })
+      leader(pen, P.axonR - 36, axY - 12, P.axonR - 36, yBare + axonH / 2 + 2, 1)
+    }
+  }
+
+  /* ---- 전체 장면 ---- */
+
+  function paint(pen, time) {
+    const { W, H, narrow, topCard, botCard } = P
+    pen.globalAlpha = 1
+    pen.setLineDash([])
+    pen.fillStyle = '#e9eeee'
+    pen.fillRect(0, 0, W, H)
+
+    // 상단 고정 표시(0~32초)
+    const hy = narrow ? 19 : 21
+    const padX = narrow ? 10 : 14
+    text(pen, padX, hy, '포유류 중추신경계', { size: narrow ? 11.5 : 12.5, weight: 700 })
+    text(pen, W - padX, hy, '모의 데이터', { size: narrow ? 11 : 12, weight: 400, align: 'right' })
+
+    // 두 흰 카드
+    card(pen, topCard)
+    card(pen, botCard)
+
+    // 현재 시각의 PDE 상태
+    const simT = time >= T.fire ? animToSim(time) : 0
+    const myelS = sampleSim(SIM_MYEL, simT)
+    const bareS = sampleSim(SIM_BARE, simT)
+    // 신호가 출발해 도착을 지난 뒤(27.6~29.6초) 현재 파형과 내부 흥분 음영은 부드럽게 사라져 완성 정지 화면을 깔끔히 남긴다
+    const liveAlpha = phase(time, T.fire - 0.05, T.fire + 0.1) * (1 - phase(time, T.bareArrive + 0.6, T.bareArrive + 2.6))
+    const wrap = phase(time, T.wrapStart + 1.5, T.wrapEnd)
+
+    // 위 카드 1단: Oligodendrocyte + Myelin 있음 axon
+    drawOligodendrocytes(pen, time)
+    drawAxon(pen, P.yMyel, myelS.v, MYEL, liveAlpha)
+    drawMyelinatedNav(pen, P.yMyel, wrap, myelS.v, liveAlpha)
+
+    // 위 카드 2단: Myelin 없음 axon(같은 굵기)
+    drawAxon(pen, P.yBare, bareS.v, BARE, liveAlpha)
+    drawUniformNav(pen, P.yBare, bareS.v, liveAlpha, 1)
+
+    // 위 카드 1단과 2단 이름표
+    drawAnatomyLabels(pen, time)
+
+    // 위 카드 3단: 공용 Membrane potential 파형 구역
+    drawWaveBand(pen, time, myelS, bareS, liveAlpha)
+
+    // 아래 카드: Action potential이 다시 만들어진 시각
+    drawBottomGraph(pen, time, simT)
+  }
+
+  const CAPTIONS = [
+    [0, '굵기가 같은 두 axon을 나란히 놓았다. 아직 둘 다 myelin이 없고 sodium channel이 막을 따라 고르게 퍼져 있다.'],
+    [3.5, 'Oligodendrocyte가 process를 뻗어 위쪽 axon을 여러 마디의 myelin으로 감싼다. 마디 사이의 node of Ranvier에는 sodium channel이 빽빽하게 모여 있고 myelin 아래에는 드물다.'],
+    [9.0, '이제 두 axon의 왼쪽 끝에서 같은 시각에 action potential을 일으켜 전달 과정을 비교한다.'],
+    [10.0, '두 axon의 왼쪽 끝에서 동시에 action potential이 출발한다. 위쪽 axon에서는 전기 신호가 myelin 아래를 빠르게 지나가고 node마다 다시 만들어져 도착 지점에 먼저 닿는다.'],
+    [16.0, '지나간 최고점 자취를 보면 myelin 아래에서는 membrane potential이 node에서보다 낮게 지나가고 node에서만 최고 높이에 이른다. 그사이 아래쪽 axon은 막의 모든 자리에서 action potential을 차례로 다시 만들며 천천히 나아간다.'],
+    [21.5, 'Myelin이 없는 axon에서도 신호는 끊기지 않고 끝까지 전달된다. 다만 막의 모든 구간에서 차례로 다시 만들어야 하므로 도착 시각이 늦다.'],
+    [27.0, '같은 굵기의 axon이라도 myelin이 감기면 action potential이 node마다 다시 만들어져 훨씬 일찍 도착한다. 이 전달 방식이 saltatory conduction이다.'],
+  ]
+
+  conceptAnimation({
+    seconds: T.end,
+    size: ({ narrow }) => (narrow ? [350, 606] : [722, 514]),
+    setup,
+    paint,
+    caption: (time) => {
+      let msg = CAPTIONS[0][1]
+      for (const [from, textStr] of CAPTIONS) if (time >= from) msg = textStr
+      return msg
+    },
+    alt: () => '포유류 중추신경계에서 굵기가 같은 두 axon의 전도 과정을 1차원 전기 전도 모형으로 비교한다. Oligodendrocyte가 myelin sheath를 감은 위쪽 axon은 전기 신호가 myelin 아래를 빠르게 지나가고 node of Ranvier마다 action potential이 최고 높이로 다시 만들어져 도착 지점에 일찍 닿는다. Myelin이 없는 아래쪽 axon은 막 전체에서 차례로 다시 만들어져 끝까지 전달되지만 도착이 늦다. 모의 데이터.',
+  })
+})()
+</script>
+</body>
+</html>
