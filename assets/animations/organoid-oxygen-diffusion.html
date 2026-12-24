@@ -1,0 +1,1860 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>인간 뇌 오가노이드 산소 확산 모형</title>
+</head>
+<body>
+<noscript><img src="organoid-oxygen-diffusion.png" alt="혈관 없는 통째 배양, 300 µm ALI 절편 배양, 성체 마우스 뇌 이식 세 조건의 산소 확산과 단면 농도 비교" style="width:100%"></noscript>
+<script src="player.js"></script>
+<script>
+/*
+ * 28장. 오가노이드의 미래 — 혈관이 없는 인간 뇌 오가노이드의 산소 확산 한계와 두 극복 방향.
+ *
+ * 세 조건(혈관 없는 통째 배양, 300 µm ALI 절편 배양, 성체 마우스 뇌 이식)의 2차원 산소 농도장,
+ * 1차원 단면 농도 곡선, 모의 저산소 영역 비율을 초기화 시 115x115 정사각 격자(h=1, 중심 (57,57))에서
+ * 동일한 2차원 반응-확산 방정식(L_d = 14.0, C_hyp = 0.35, 노출 경계 C = 1.0)으로 직접 계산한다.
+ * 모든 화면 요소는 재생 시각 time만으로 결정된다.
+ */
+(() => {
+  const { clamp, mix, phase } = motion
+
+  // 공통 색 (animation/index.md 및 part6/chapter28/colors.tsv)
+  const BG = '#e9eeee'
+  const CARD_BG = '#FFFFFF'
+  const INK = [38, 56, 58]
+  const MUTED = [84, 104, 106]
+  const TEAL = [45, 106, 106]
+  const O2_BLUE = [92, 126, 178]
+  const GLOW = [255, 205, 72]
+
+  const TISSUE_ORG = '#E3E0D6'
+  const TISSUE_MOUSE = '#D9D9D9'
+  const MEDIUM = '#BFD7EA'
+  const RG_HEX = '#00A087'
+  const NEURON_HEX = '#E64B35'
+  const HYPOXIC = [194, 181, 222]
+  const HYPOXIC_LINE = '#5E4B8B'
+  const VESSEL_WALL = '#FDB863'
+  const VESSEL_BLOOD = '#B2182B'
+  const FLOW_DOT = '#F4A582'
+  const BORDER_IDLE = '#CBD5D7'
+  const BORDER_ACTIVE = '#2D6A6A'
+
+  const rgba = ([r, g, b], a = 1) => `rgba(${r},${g},${b},${a})`
+
+  // 2차원 반응-확산 격자 매개변수
+  const GRID = 115
+  const CX = 57
+  const CY = 57
+  const LD = 14.0
+  const K_DECAY = 1 / (LD * LD)
+  const C_HYP = 0.35
+  const C_DEAD = 0.20
+  const OMEGA = 1.72
+  const END = 34.0
+
+  // 카드 1 죽어 가는 세포 고정 중심 좌표(격자 단위, r < 15.2, 중심에서 바깥쪽 순)
+  const DYING_CELLS = [
+    [0.0, 0.0],
+    [4.4, -2.5],
+    [-4.2, 2.9],
+    [-4.5, -3.7],
+    [3.8, 4.7],
+    [1.1, -8.4],
+    [-1.7, 8.5],
+    [8.7, 0.8],
+    [-8.8, -1.2],
+    [8.4, -7.1],
+    [-8.1, 7.5],
+    [8.7, 7.4],
+  ]
+
+  // 카드 3 바깥 마우스 뇌 조직의 숙주 모혈관(이식편 R=38 바깥에 고정)
+  const OUTER_VESSELS = [
+    [[-50, -28], [-44, -20], [-40.5, -15.5], [-35.2, -14.3]],
+    [[-40.5, -15.5], [-43, -4], [-47, 8]],
+    [[3, -48], [12, -43.5], [14.5, -35.1]],
+    [[12, -43.5], [26, -41.5], [38, -33]],
+    [[50, 26], [44, 19], [40.5, 14.5], [35.8, 12.8]],
+    [[40.5, 14.5], [43, 2], [47, -10]],
+    [[-26, 44], [-15, 42.5], [-10.0, 36.7]],
+    [[-15, 42.5], [-1, 45.5], [15, 44]],
+  ]
+
+  // 카드 3 이식편(R=38) 내부로 침투하는 비대칭 4줄기 마우스 숙주 혈관
+  // y=0 단면선과 dx = -18, 0, +18 세 곳에서 교차
+  const INNER_VESSELS = [
+    // 줄기 1: 왼쪽 위 진입 (-35.2, -14.3) -> dx=-18 교차
+    { id: 1, trunk: true, start: 0.0, end: 1.0, pts: [[-35.2, -14.3], [-33.2, -17.5], [-29.8, -17.2], [-23.8, -10.8], [-18.0, 0.0], [-19.5, 9.5]] },
+    { id: 1, trunk: false, start: 0.56, end: 0.96, pts: [[-23.8, -10.8], [-16.5, -21.2], [-9.5, -25.2]] },
+    // 줄기 2: 위쪽 오른쪽 진입 (14.5, -35.1) -> dx=0 교차
+    { id: 2, trunk: true, start: 0.0, end: 1.0, pts: [[14.5, -35.1], [17.8, -32.2], [14.5, -27.2], [7.2, -18.2], [2.0, -8.5], [0.0, 0.0], [-2.5, 7.5]] },
+    { id: 2, trunk: false, start: 0.54, end: 0.96, pts: [[14.5, -27.2], [22.5, -20.8], [26.8, -13.0]] },
+    // 줄기 3: 오른쪽 아래 진입 (35.8, 12.8) -> dx=+18 교차
+    { id: 3, trunk: true, start: 0.0, end: 1.0, pts: [[35.8, 12.8], [34.2, 16.8], [30.2, 16.8], [24.2, 10.2], [18.0, 0.0], [19.0, -10.0]] },
+    { id: 3, trunk: false, start: 0.56, end: 0.96, pts: [[24.2, 10.2], [19.2, 21.2], [11.5, 25.5]] },
+    // 줄기 4: 아래쪽 왼쪽 진입 (-10.0, 36.7) -> 하부 공급(y=0 미교차)
+    { id: 4, trunk: true, start: 0.0, end: 1.0, pts: [[-10.0, 36.7], [-14.2, 34.8], [-12.2, 29.2], [-6.8, 22.0], [2.5, 19.5]] },
+    { id: 4, trunk: false, start: 0.58, end: 0.96, pts: [[-12.2, 29.2], [-21.8, 23.2]] },
+  ]
+
+  const ENTRY_PTS = [
+    [-35.2, -14.3],
+    [14.5, -35.1],
+    [35.8, 12.8],
+    [-10.0, 36.7],
+  ]
+
+  // --- 수학 / PDE 풀이 유틸리티 ---
+
+  function partialPolyline(pts, frac) {
+    if (frac <= 0) return []
+    const lens = []
+    let total = 0
+    for (let i = 0; i < pts.length - 1; i++) {
+      const d = Math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1])
+      lens.push(d)
+      total += d
+    }
+    let rem = Math.min(1, frac) * total
+    const out = [pts[0]]
+    for (let i = 0; i < lens.length; i++) {
+      if (rem >= lens[i]) {
+        out.push(pts[i + 1])
+        rem -= lens[i]
+      } else if (rem > 1e-6) {
+        const t = rem / lens[i]
+        out.push([pts[i][0] + t * (pts[i + 1][0] - pts[i][0]), pts[i][1] + t * (pts[i + 1][1] - pts[i][1])])
+        break
+      } else break
+    }
+    return out
+  }
+
+  function distSegSq(px, py, x1, y1, x2, y2) {
+    const vx = x2 - x1
+    const vy = y2 - y1
+    const l2 = vx * vx + vy * vy
+    let t = l2 > 0 ? ((px - x1) * vx + (py - y1) * vy) / l2 : 0
+    t = Math.max(0, Math.min(1, t))
+    const dx = px - (x1 + t * vx)
+    const dy = py - (y1 + t * vy)
+    return dx * dx + dy * dy
+  }
+
+  function solveSOR(active, maxIter = 600, initC = null) {
+    const C = new Float32Array(GRID * GRID)
+    C.fill(1.0)
+    const len = active.length
+    if (initC) {
+      for (let k = 0; k < len; k++) C[active[k]] = initC[active[k]]
+    } else {
+      for (let k = 0; k < len; k++) C[active[k]] = 0.5
+    }
+    const invDen = 1 / (4 + K_DECAY)
+    for (let it = 0; it < maxIter; it++) {
+      let maxD = 0
+      const check = (it & 15) === 15
+      for (let k = 0; k < len; k++) {
+        const idx = active[k]
+        const next = (C[idx - 1] + C[idx + 1] + C[idx - GRID] + C[idx + GRID]) * invDen
+        const d = OMEGA * (next - C[idx])
+        C[idx] += d
+        if (check) {
+          const ad = d < 0 ? -d : d
+          if (ad > maxD) maxD = ad
+        }
+      }
+      if (check && maxD < 2e-6) break
+    }
+    return C
+  }
+
+  function buildSimulation() {
+    // 1. 카드 1: 반지름 R = 14 .. 48 정상 상태 2D 반응-확산 해
+    const c1Radii = [14, 16, 18, 20, 22, 24, 26, 28, 30, 32, 33, 34, 36, 38, 40, 42, 43, 45, 48]
+    const c1Steps = []
+    let prevC1 = null
+    let field32 = null
+    for (const R of c1Radii) {
+      const act = []
+      const R2 = R * R
+      for (let y = 1; y < GRID - 1; y++) {
+        for (let x = 1; x < GRID - 1; x++) {
+          const dx = x - CX
+          const dy = y - CY
+          if (dx * dx + dy * dy < R2) act.push(y * GRID + x)
+        }
+      }
+      const activeArr = new Int32Array(act)
+      const C = solveSOR(activeArr, 600, prevC1)
+      prevC1 = C
+      if (R === 32) field32 = C
+      let hyp = 0
+      for (let k = 0; k < activeArr.length; k++) if (C[activeArr[k]] < C_HYP) hyp++
+      const hypPct = (100 * hyp) / activeArr.length
+      // 1D 수평 단면선(y = CY) 정규화 샘플 (u = -1..1, 121개)
+      const prof = new Float32Array(121)
+      for (let i = 0; i < 121; i++) {
+        const u = -1 + (2 * i) / 120
+        const gx = CX + u * R
+        const ix = Math.floor(gx)
+        const fx = gx - ix
+        const c0 = C[CY * GRID + Math.max(0, Math.min(GRID - 1, ix))]
+        const c1 = C[CY * GRID + Math.max(0, Math.min(GRID - 1, ix + 1))]
+        prof[i] = i === 0 || i === 120 ? 1.0 : c0 + (c1 - c0) * fx
+      }
+      // 저산소 경계 반지름(r_hyp) 계산
+      let rHyp = 0
+      if (C[CY * GRID + CX] < C_HYP) {
+        for (let dx = 0; dx < R; dx++) {
+          const a = C[CY * GRID + (CX + dx)]
+          const b = C[CY * GRID + (CX + dx + 1)]
+          if (a < C_HYP && b >= C_HYP) {
+            rHyp = dx + (C_HYP - a) / Math.max(1e-6, b - a)
+            break
+          }
+        }
+      }
+      c1Steps.push({ R, C, hypPct, prof, rHyp })
+    }
+
+    // 2. 카드 2: R=32 중심부 가로 절편(|y-57| < 11)의 시간 의존 반응-확산 명시적 차분(0..1000단계, tau=0..200)
+    const sliceAct = []
+    for (let y = 1; y < GRID - 1; y++) {
+      for (let x = 1; x < GRID - 1; x++) {
+        const dx = x - CX
+        const dy = y - CY
+        if (dx * dx + dy * dy < 32 * 32 && Math.abs(dy) < 11) sliceAct.push(y * GRID + x)
+      }
+    }
+    const sliceArr = new Int32Array(sliceAct)
+    const C2 = new Float32Array(GRID * GRID)
+    C2.fill(1.0)
+    for (let k = 0; k < sliceArr.length; k++) C2[sliceArr[k]] = field32[sliceArr[k]]
+    const C2next = new Float32Array(C2)
+    const dt = 0.2
+    const snapSteps = [0, 15, 35, 65, 100, 160, 250, 360, 500, 720, 1000]
+    const snapSet = new Set(snapSteps)
+    const c2Steps = []
+    for (let step = 0; step <= 1000; step++) {
+      if (snapSet.has(step)) {
+        let hyp = 0
+        for (let k = 0; k < sliceArr.length; k++) if (C2[sliceArr[k]] < C_HYP) hyp++
+        const prof = new Float32Array(23) // dy = -11 .. +11
+        for (let i = 0; i <= 22; i++) prof[i] = C2[(CY - 11 + i) * GRID + CX]
+        c2Steps.push({ tau: step * dt, C: new Float32Array(C2), hypPct: (100 * hyp) / sliceArr.length, prof })
+      }
+      if (step < 1000) {
+        for (let k = 0; k < sliceArr.length; k++) {
+          const idx = sliceArr[k]
+          const lap = C2[idx - 1] + C2[idx + 1] + C2[idx - GRID] + C2[idx + GRID] - 4 * C2[idx]
+          C2next[idx] = C2[idx] + dt * (lap - K_DECAY * C2[idx])
+        }
+        for (let k = 0; k < sliceArr.length; k++) C2[sliceArr[k]] = C2next[sliceArr[k]]
+      }
+    }
+
+    // 3. 카드 3: R=38 이식편, 숙주 혈관 진행도 prog = 0..1 정상 상태 2D 반응-확산 해
+    const c3Progs = [0.0, 0.08, 0.16, 0.25, 0.35, 0.46, 0.58, 0.70, 0.82, 0.91, 1.0]
+    const c3Steps = []
+    const R3 = 38
+    const R3Sq = R3 * R3
+    const c3Inside = []
+    for (let y = 1; y < GRID - 1; y++) {
+      for (let x = 1; x < GRID - 1; x++) {
+        const dx = x - CX
+        const dy = y - CY
+        if (dx * dx + dy * dy < R3Sq) c3Inside.push(y * GRID + x)
+      }
+    }
+    const c3InsideArr = new Int32Array(c3Inside)
+    let prevC3 = null
+    for (const prog of c3Progs) {
+      const segs = []
+      for (const v of INNER_VESSELS) {
+        if (prog > v.start) {
+          const f = Math.min(1, (prog - v.start) / (v.end - v.start))
+          const p = partialPolyline(v.pts, f)
+          for (let i = 0; i < p.length - 1; i++) segs.push([p[i][0], p[i][1], p[i + 1][0], p[i + 1][1]])
+        }
+      }
+      const act = []
+      for (let k = 0; k < c3InsideArr.length; k++) {
+        const idx = c3InsideArr[k]
+        const x = idx % GRID
+        const y = (idx - x) / GRID
+        const dx = x - CX
+        const dy = y - CY
+        let hit = false
+        for (let s = 0; s < segs.length; s++) {
+          const g = segs[s]
+          if (distSegSq(dx, dy, g[0], g[1], g[2], g[3]) <= 2.0) {
+            hit = true
+            break
+          }
+        }
+        if (!hit) act.push(idx)
+      }
+      const C = solveSOR(new Int32Array(act), 600, prevC3)
+      prevC3 = C
+      let hyp = 0
+      for (let k = 0; k < c3InsideArr.length; k++) if (C[c3InsideArr[k]] < C_HYP) hyp++
+      const prof = new Float32Array(77) // dx = -38 .. +38
+      for (let i = 0; i <= 76; i++) prof[i] = C[CY * GRID + (CX - 38 + i)]
+      c3Steps.push({ prog, C, hypPct: (100 * hyp) / c3InsideArr.length, prof })
+    }
+
+    return { c1Steps, c2Steps, c3Steps }
+  }
+
+  const SIM = buildSimulation()
+
+  // 오프스크린 2D 농도장 버퍼(재사용)
+  const fieldCanvas = document.createElement('canvas')
+  fieldCanvas.width = GRID
+  fieldCanvas.height = GRID
+  const fieldCtx = fieldCanvas.getContext('2d')
+  const fieldImg = fieldCtx.createImageData(GRID, GRID)
+  const fieldBuf = new Float32Array(GRID * GRID)
+
+  // 보간 헬퍼
+  function sampleCard1(R) {
+    const steps = SIM.c1Steps
+    if (R <= steps[0].R) return { a: steps[0], b: steps[0], t: 0 }
+    if (R >= steps[steps.length - 1].R) return { a: steps[steps.length - 1], b: steps[steps.length - 1], t: 0 }
+    for (let i = 0; i < steps.length - 1; i++) {
+      if (R >= steps[i].R && R <= steps[i + 1].R) {
+        return { a: steps[i], b: steps[i + 1], t: (R - steps[i].R) / (steps[i + 1].R - steps[i].R) }
+      }
+    }
+    return { a: steps[steps.length - 1], b: steps[steps.length - 1], t: 0 }
+  }
+
+  function sampleCard2(tau) {
+    const steps = SIM.c2Steps
+    if (tau <= steps[0].tau) return { a: steps[0], b: steps[0], t: 0 }
+    if (tau >= steps[steps.length - 1].tau) return { a: steps[steps.length - 1], b: steps[steps.length - 1], t: 0 }
+    for (let i = 0; i < steps.length - 1; i++) {
+      if (tau >= steps[i].tau && tau <= steps[i + 1].tau) {
+        return { a: steps[i], b: steps[i + 1], t: (tau - steps[i].tau) / (steps[i + 1].tau - steps[i].tau) }
+      }
+    }
+    return { a: steps[steps.length - 1], b: steps[steps.length - 1], t: 0 }
+  }
+
+  function sampleCard3(prog) {
+    const steps = SIM.c3Steps
+    if (prog <= 0) return { a: steps[0], b: steps[0], t: 0 }
+    if (prog >= 1) return { a: steps[steps.length - 1], b: steps[steps.length - 1], t: 0 }
+    for (let i = 0; i < steps.length - 1; i++) {
+      if (prog >= steps[i].prog && prog <= steps[i + 1].prog) {
+        return { a: steps[i], b: steps[i + 1], t: (prog - steps[i].prog) / (steps[i + 1].prog - steps[i].prog) }
+      }
+    }
+    return { a: steps[steps.length - 1], b: steps[steps.length - 1], t: 0 }
+  }
+
+  function bilinear(C, gx, gy) {
+    const ix = Math.floor(gx)
+    const iy = Math.floor(gy)
+    if (ix < 0 || ix >= GRID - 1 || iy < 0 || iy >= GRID - 1) return 1.0
+    const fx = gx - ix
+    const fy = gy - iy
+    const i00 = iy * GRID + ix
+    const c0 = C[i00] + (C[i00 + 1] - C[i00]) * fx
+    const c1 = C[i00 + GRID] + (C[i00 + GRID + 1] - C[i00 + GRID]) * fx
+    return c0 + (c1 - c0) * fy
+  }
+
+  // 농도 값 c -> 오프스크린 RGBA 픽셀 기록
+  function writeFieldPixel(data, off, c) {
+    if (c < C_HYP - 0.012) {
+      data[off] = HYPOXIC[0]
+      data[off + 1] = HYPOXIC[1]
+      data[off + 2] = HYPOXIC[2]
+      data[off + 3] = Math.round(0.72 * 255)
+    } else if (c < C_HYP + 0.012) {
+      const u = (c - (C_HYP - 0.012)) / 0.024
+      const aHyp = 0.72 * (1 - u)
+      const aO2 = 0.02 * u
+      data[off] = Math.round(mix(HYPOXIC[0], O2_BLUE[0], u))
+      data[off + 1] = Math.round(mix(HYPOXIC[1], O2_BLUE[1], u))
+      data[off + 2] = Math.round(mix(HYPOXIC[2], O2_BLUE[2], u))
+      data[off + 3] = Math.round((aHyp + aO2) * 255)
+    } else {
+      const u = clamp((c - C_HYP) / (1 - C_HYP))
+      const a = 0.15 * u
+      data[off] = O2_BLUE[0]
+      data[off + 1] = O2_BLUE[1]
+      data[off + 2] = O2_BLUE[2]
+      data[off + 3] = Math.round(a * 255)
+    }
+  }
+
+  // Marching squares로 C = C_HYP 폐곡선 등고선 추출 (카드 3 비대칭 저산소 경계)
+  function extractContourLoops(field, xMin, xMax, yMin, yMax, level) {
+    const segs = []
+    const interp = (a, b) => clamp((level - a) / (b - a))
+    for (let y = yMin; y < yMax; y++) {
+      for (let x = xMin; x < xMax; x++) {
+        const v0 = field[y * GRID + x]
+        const v1 = field[y * GRID + x + 1]
+        const v2 = field[(y + 1) * GRID + x + 1]
+        const v3 = field[(y + 1) * GRID + x]
+        const code = (v0 < level ? 1 : 0) | (v1 < level ? 2 : 0) | (v2 < level ? 4 : 0) | (v3 < level ? 8 : 0)
+        if (code === 0 || code === 15) continue
+        const pTop = [x + interp(v0, v1), y]
+        const pRight = [x + 1, y + interp(v1, v2)]
+        const pBot = [x + interp(v3, v2), y + 1]
+        const pLeft = [x, y + interp(v0, v3)]
+        switch (code) {
+          case 1: case 14: segs.push([pLeft, pTop]); break
+          case 2: case 13: segs.push([pTop, pRight]); break
+          case 3: case 12: segs.push([pLeft, pRight]); break
+          case 4: case 11: segs.push([pRight, pBot]); break
+          case 5: segs.push([pLeft, pTop], [pRight, pBot]); break
+          case 6: case 9: segs.push([pTop, pBot]); break
+          case 7: case 8: segs.push([pLeft, pBot]); break
+          case 10: segs.push([pTop, pRight], [pLeft, pBot]); break
+        }
+      }
+    }
+    if (!segs.length) return []
+    const key = (p) => `${Math.round(p[0] * 100)},${Math.round(p[1] * 100)}`
+    const adj = new Map()
+    const addEdge = (k, sIdx, end) => {
+      let arr = adj.get(k)
+      if (!arr) adj.set(k, (arr = []))
+      arr.push([sIdx, end])
+    }
+    segs.forEach((s, i) => {
+      addEdge(key(s[0]), i, 0)
+      addEdge(key(s[1]), i, 1)
+    })
+    const used = new Uint8Array(segs.length)
+    const loops = []
+    for (let i = 0; i < segs.length; i++) {
+      if (used[i]) continue
+      used[i] = 1
+      const chain = [segs[i][0], segs[i][1]]
+      let curr = segs[i][1]
+      for (let guard = 0; guard < 1200; guard++) {
+        const list = adj.get(key(curr))
+        if (!list) break
+        let nextSeg = -1
+        let nextEnd = 0
+        for (const [si, end] of list) {
+          if (!used[si]) {
+            nextSeg = si
+            nextEnd = end
+            break
+          }
+        }
+        if (nextSeg === -1) break
+        used[nextSeg] = 1
+        curr = segs[nextSeg][1 - nextEnd]
+        chain.push(curr)
+      }
+      if (chain.length >= 4) loops.push(chain)
+    }
+    return loops
+  }
+
+  // --- 배치 상태 ---
+  let P
+
+  function setup(view) {
+    const N = view.narrow
+    const W = N ? 350 : 722
+    const H = N ? 854 : 516
+    const S = N ? 1.0 : 1.25 // 격자 1칸당 장면 단위(세 조건과 그래프 공통)
+    const cards = []
+    if (!N) {
+      const cardW = 226
+      const cardH = 414
+      const cardY = 42
+      for (let i = 0; i < 3; i++) {
+        const x = 12 + i * (cardW + 10)
+        const innerX = x + 10
+        const innerW = 206
+        const secY = cardY + 68
+        const secH = 162
+        const graphY = cardY + 236
+        const plotW = 176
+        const plotX = x + (cardW - plotW) / 2 // 단면 중심(x+113)과 정확히 수직 정렬
+        const plotY = graphY + 20
+        const plotH = 74
+        const barY = cardY + 366
+        cards.push({
+          x, y: cardY, w: cardW, h: cardH,
+          innerX, innerW,
+          secX: innerX, secY, secW: innerW, secH,
+          cx: x + cardW / 2, cy: secY + secH / 2,
+          graphX: innerX, graphY, graphW: innerW,
+          plotX, plotY, plotW, plotH, plotCx: plotX + plotW / 2,
+          barX: innerX, barY, barW: innerW,
+        })
+      }
+    } else {
+      const cardW = 330
+      const cardH = 234
+      for (let i = 0; i < 3; i++) {
+        const x = 10
+        const y = 54 + i * (cardH + 8)
+        const innerX = x + 8
+        const innerW = 314
+        const bodyY = y + 62
+        const secW = 148
+        const secH = 164
+        const rightX = innerX + secW + 10
+        const rightW = 156
+        const plotX = rightX + 16
+        const plotY = bodyY + 18
+        const plotW = 138
+        const plotH = 70
+        const barY = bodyY + 120
+        cards.push({
+          x, y, w: cardW, h: cardH,
+          innerX, innerW,
+          secX: innerX, secY: bodyY, secW, secH,
+          cx: innerX + secW / 2, cy: bodyY + secH / 2,
+          graphX: rightX, graphY: bodyY, graphW: rightW,
+          plotX, plotY, plotW, plotH, plotCx: plotX + plotW / 2,
+          barX: rightX, barY, barW: rightW,
+        })
+      }
+    }
+    P = { N, W, H, S, cards, font: view.font }
+  }
+
+  // --- 그리기 기본 헬퍼 ---
+
+  function text(pen, x, y, str, { size = 11, weight = 400, color = INK, align = 'left', baseline = 'alphabetic', alpha = 1 } = {}) {
+    if (alpha <= 0) return
+    pen.font = `${weight} ${size}px ${P.font}`
+    pen.textAlign = align
+    pen.textBaseline = baseline
+    pen.fillStyle = typeof color === 'string' ? color : rgba(color, alpha)
+    if (typeof color === 'string' && alpha < 1) {
+      pen.save()
+      pen.globalAlpha *= alpha
+      pen.fillText(str, x, y)
+      pen.restore()
+    } else {
+      pen.fillText(str, x, y)
+    }
+  }
+
+  function pill(pen, x, y, str, { bg, fg, border = null, size = 11, align = 'left', padX = 7, h = 18 } = {}) {
+    pen.font = `600 ${size}px ${P.font}`
+    const tw = pen.measureText(str).width
+    const w = Math.ceil(tw + padX * 2)
+    const rx = align === 'right' ? x - w : align === 'center' ? x - w / 2 : x
+    pen.fillStyle = bg
+    pen.beginPath()
+    pen.roundRect(rx, y, w, h, h / 2)
+    pen.fill()
+    if (border) {
+      pen.strokeStyle = border
+      pen.lineWidth = 0.9
+      pen.stroke()
+    }
+    text(pen, rx + w / 2, y + h / 2 + 0.5, str, { size, weight: 600, color: fg, align: 'center', baseline: 'middle' })
+    return w
+  }
+
+  // 부드러운 유기적 외곽선 경로 (theta = 0, pi에서 정확히 반지름 r)
+  function organoidPath(pen, cx, cy, r, lobed = true) {
+    const steps = 96
+    pen.beginPath()
+    for (let i = 0; i <= steps; i++) {
+      const a = (i / steps) * Math.PI * 2
+      const mod = lobed ? 1 + 0.022 * Math.sin(6 * a) * Math.sin(a) : 1
+      const rr = r * mod
+      const px = cx + rr * Math.cos(a)
+      const py = cy + rr * Math.sin(a)
+      if (i === 0) pen.moveTo(px, py)
+      else pen.lineTo(px, py)
+    }
+    pen.closePath()
+  }
+
+  function drawRosette(pen, x, y, rOut, rLum) {
+    if (rOut < 1.5) return
+    pen.fillStyle = RG_HEX
+    pen.beginPath()
+    pen.arc(x, y, rOut, 0, Math.PI * 2)
+    pen.fill()
+    // 방사형 세포 경계선
+    pen.strokeStyle = 'rgba(18,56,50,0.55)'
+    pen.lineWidth = 0.65
+    const spokes = rOut < 5 ? 8 : 12
+    pen.beginPath()
+    for (let i = 0; i < spokes; i++) {
+      const a = (i / spokes) * Math.PI * 2
+      pen.moveTo(x + rLum * Math.cos(a), y + rLum * Math.sin(a))
+      pen.lineTo(x + rOut * Math.cos(a), y + rOut * Math.sin(a))
+    }
+    pen.stroke()
+    // 바깥 테두리
+    pen.strokeStyle = rgba(INK, 0.85)
+    pen.lineWidth = 0.7
+    pen.beginPath()
+    pen.arc(x, y, rOut, 0, Math.PI * 2)
+    pen.stroke()
+    // 흰 내강(lumen)
+    pen.fillStyle = '#FFFFFF'
+    pen.beginPath()
+    pen.arc(x, y, rLum, 0, Math.PI * 2)
+    pen.fill()
+    pen.strokeStyle = rgba(INK, 0.85)
+    pen.lineWidth = 0.65
+    pen.stroke()
+  }
+
+  function drawDyingCell(pen, x, y, r, alpha) {
+    if (alpha <= 0.02) return
+    pen.save()
+    pen.globalAlpha *= alpha
+    pen.fillStyle = '#FFFFFF'
+    pen.strokeStyle = rgba(INK, 0.92)
+    pen.lineWidth = 0.9
+    pen.beginPath()
+    pen.arc(x, y, r, 0, Math.PI * 2)
+    pen.fill()
+    pen.stroke()
+    // 응축된 핵 조각 3개
+    pen.fillStyle = '#404040'
+    for (const [ox, oy, sr] of [[-0.36, -0.25, 0.27], [0.34, -0.18, 0.24], [0.02, 0.36, 0.25]]) {
+      pen.beginPath()
+      pen.arc(x + ox * r, y + oy * r, Math.max(0.65, sr * r), 0, Math.PI * 2)
+      pen.fill()
+    }
+    pen.restore()
+  }
+
+  // 부드러운 곡선 혈관 경로 그리기
+  function traceSmoothPath(pen, pts, cx, cy, S) {
+    if (pts.length < 2) return
+    pen.beginPath()
+    pen.moveTo(cx + pts[0][0] * S, cy + pts[0][1] * S)
+    if (pts.length === 2) {
+      pen.lineTo(cx + pts[1][0] * S, cy + pts[1][1] * S)
+      return
+    }
+    for (let i = 1; i < pts.length - 1; i++) {
+      const mx = (pts[i][0] + pts[i + 1][0]) * 0.5
+      const my = (pts[i][1] + pts[i + 1][1]) * 0.5
+      pen.quadraticCurveTo(cx + pts[i][0] * S, cy + pts[i][1] * S, cx + mx * S, cy + my * S)
+    }
+    const last = pts[pts.length - 1]
+    pen.lineTo(cx + last[0] * S, cy + last[1] * S)
+  }
+
+  function drawVesselPolyline(pen, pts, cx, cy, S, wWall, wBlood, time, flowOffset = 0) {
+    if (pts.length < 2) return
+    pen.save()
+    pen.lineCap = 'round'
+    pen.lineJoin = 'round'
+    // 1. 어두운 바깥 경계선
+    pen.strokeStyle = rgba(INK, 0.85)
+    pen.lineWidth = wWall + 1.4
+    traceSmoothPath(pen, pts, cx, cy, S)
+    pen.stroke()
+    // 2. 주황색 endothelial cell 벽
+    pen.strokeStyle = VESSEL_WALL
+    pen.lineWidth = wWall
+    traceSmoothPath(pen, pts, cx, cy, S)
+    pen.stroke()
+    // 3. 붉은 혈액 내강
+    pen.strokeStyle = VESSEL_BLOOD
+    pen.lineWidth = wBlood
+    traceSmoothPath(pen, pts, cx, cy, S)
+    pen.stroke()
+    // 4. 내강을 따라 흐르는 혈류 표식 점
+    const lens = []
+    let total = 0
+    for (let i = 0; i < pts.length - 1; i++) {
+      const d = Math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1])
+      lens.push(d)
+      total += d
+    }
+    if (total > 3) {
+      const spacing = 10.5
+      const shift = ((time * 5.2 + flowOffset) % spacing + spacing) % spacing
+      pen.fillStyle = FLOW_DOT
+      for (let dist = shift; dist < total - 1.2; dist += spacing) {
+        let acc = dist
+        for (let i = 0; i < lens.length; i++) {
+          if (acc <= lens[i]) {
+            const u = lens[i] > 0 ? acc / lens[i] : 0
+            const gx = mix(pts[i][0], pts[i + 1][0], u)
+            const gy = mix(pts[i][1], pts[i + 1][1], u)
+            pen.beginPath()
+            pen.arc(cx + gx * S, cy + gy * S, Math.max(0.75, wBlood * 0.42), 0, Math.PI * 2)
+            pen.fill()
+            break
+          }
+          acc -= lens[i]
+        }
+      }
+    }
+    pen.restore()
+  }
+
+  // 카드 틀 + 머리글 + 대기 상태 처리
+  function drawCardFrame(pen, card, { title, subtitle, stage, active, waiting }) {
+    pen.save()
+    pen.shadowColor = 'rgba(28,52,56,0.11)'
+    pen.shadowBlur = 7
+    pen.shadowOffsetY = 2
+    pen.fillStyle = CARD_BG
+    pen.beginPath()
+    pen.roundRect(card.x, card.y, card.w, card.h, 8)
+    pen.fill()
+    pen.restore()
+
+    pen.strokeStyle = active ? BORDER_ACTIVE : BORDER_IDLE
+    pen.lineWidth = active ? 1.6 : 1.0
+    pen.beginPath()
+    pen.roundRect(card.x, card.y, card.w, card.h, 8)
+    pen.stroke()
+
+    const titleColor = waiting ? [118, 134, 136] : INK
+    const subColor = waiting ? [142, 156, 158] : MUTED
+    if (!P.N) {
+      text(pen, card.innerX, card.y + 22, title, { size: 13, weight: 600, color: titleColor })
+      text(pen, card.innerX, card.y + 38, subtitle, { size: 11, weight: 400, color: subColor })
+      pill(pen, card.innerX, card.y + 45, stage, {
+        bg: waiting ? '#EFF3F3' : active ? '#DFEEEE' : '#EEF4F4',
+        fg: waiting ? '#6E8082' : '#2D6A6A',
+        border: active ? '#8AB3B3' : null,
+        size: 11,
+        h: 18,
+      })
+    } else {
+      text(pen, card.innerX, card.y + 21, title, { size: 12.5, weight: 600, color: titleColor })
+      text(pen, card.innerX, card.y + 36, subtitle, { size: 11, weight: 400, color: subColor })
+      pill(pen, card.innerX, card.y + 42, stage, {
+        bg: waiting ? '#EFF3F3' : active ? '#DFEEEE' : '#EEF4F4',
+        fg: waiting ? '#6E8082' : '#2D6A6A',
+        border: active ? '#8AB3B3' : null,
+        size: 11,
+        h: 17,
+      })
+    }
+  }
+
+  function drawWaitingOverlay(pen, card, note) {
+    pen.fillStyle = '#F5F8F8'
+    pen.strokeStyle = '#DCE4E5'
+    pen.lineWidth = 1
+    pen.beginPath()
+    if (!P.N) {
+      pen.roundRect(card.innerX, card.secY, card.innerW, card.h - (card.secY - card.y) - 10, 6)
+    } else {
+      pen.roundRect(card.innerX, card.secY, card.innerW, card.secH, 6)
+    }
+    pen.fill()
+    pen.stroke()
+    const midY = !P.N ? card.secY + (card.h - (card.secY - card.y) - 10) / 2 : card.secY + card.secH / 2
+    text(pen, card.innerX + card.innerW / 2, midY, note, { size: 11.5, weight: 400, color: [122, 138, 140], align: 'center', baseline: 'middle' })
+  }
+
+  // 공통 1차원 단면 농도 그래프
+  function drawGraph(pen, card, {
+    spanGrid, // 반폭(격자 단위): 카드1 R, 카드2 11(절편) 또는 32(절단 전), 카드3 38
+    values, // [-spanGrid .. +spanGrid] 균일 샘플 배열
+    xMode, // 'surface' | 'slice' | 'boundary'
+    vesselPeaks = null, // [{ dx, alpha }] (카드 3 붉은 혈관 봉우리)
+    glowCenter = 0, // 카드 1 문턱 통과 노란 형광 alpha
+  }) {
+    const { graphX, graphY, graphW, plotX, plotY, plotW, plotH, plotCx } = card
+    const S = P.S
+
+    // 상단 전용 줄(곡선과 분리)
+    const headY = graphY + 11
+    text(pen, graphX, headY, '단면 산소 농도', { size: 11, weight: 600, color: INK })
+    const thrLabel = P.N ? '문턱' : '저산소 문턱'
+    pen.font = `400 11px ${P.font}`
+    const thrW = pen.measureText(thrLabel).width
+    const swX = graphX + graphW - thrW - 18
+    pen.save()
+    pen.strokeStyle = HYPOXIC_LINE
+    pen.lineWidth = 1.4
+    pen.setLineDash([4, 2.5])
+    pen.beginPath()
+    pen.moveTo(swX, headY - 3.5)
+    pen.lineTo(swX + 14, headY - 3.5)
+    pen.stroke()
+    pen.restore()
+    text(pen, graphX + graphW, headY, thrLabel, { size: 11, weight: 400, color: HYPOXIC_LINE, align: 'right' })
+
+    // 플롯 배경과 테두리
+    pen.fillStyle = '#FAFBFB'
+    pen.strokeStyle = '#CFD9DA'
+    pen.lineWidth = 0.9
+    pen.fillRect(plotX, plotY, plotW, plotH)
+    pen.strokeRect(plotX, plotY, plotW, plotH)
+
+    const plotTop = plotY + 6
+    const plotBot = plotY + plotH - 3
+    const yOf = (c) => plotTop + (1 - clamp(c)) * (plotBot - plotTop)
+    const yHyp = yOf(C_HYP)
+
+    // 세로축 최소 상대 기준 (1, 0)과 짧은 눈금
+    pen.strokeStyle = '#A8B6B8'
+    pen.lineWidth = 0.85
+    pen.beginPath()
+    pen.moveTo(plotX - 3, plotTop)
+    pen.lineTo(plotX, plotTop)
+    pen.moveTo(plotX - 3, plotBot)
+    pen.lineTo(plotX, plotBot)
+    pen.stroke()
+    text(pen, plotX - 5, plotTop + 4, '1', { size: 11, weight: 400, color: MUTED, align: 'right' })
+    text(pen, plotX - 5, plotBot + 3, '0', { size: 11, weight: 400, color: MUTED, align: 'right' })
+
+    // 저산소 문턱 가로 파선
+    pen.save()
+    pen.strokeStyle = HYPOXIC_LINE
+    pen.lineWidth = 1.2
+    pen.setLineDash([4, 3])
+    pen.beginPath()
+    pen.moveTo(plotX + 1, yHyp)
+    pen.lineTo(plotX + plotW - 1, yHyp)
+    pen.stroke()
+    pen.restore()
+
+    // 1차원 곡선 좌표 생성
+    const halfPx = spanGrid * S
+    const pts = []
+    const n = values.length
+    for (let i = 0; i < n; i++) {
+      const u = -1 + (2 * i) / (n - 1)
+      pts.push([plotCx + u * halfPx, yOf(values[i]), values[i]])
+    }
+
+    // 절편이나 작은 조직의 유효 구간 바깥 은은한 경계 눈금
+    pen.strokeStyle = 'rgba(38,56,58,0.18)'
+    pen.lineWidth = 0.9
+    pen.beginPath()
+    pen.moveTo(plotCx - halfPx, plotY + plotH)
+    pen.lineTo(plotCx - halfPx, plotY + plotH + 4)
+    pen.moveTo(plotCx + halfPx, plotY + plotH)
+    pen.lineTo(plotCx + halfPx, plotY + plotH + 4)
+    if (xMode !== 'slice') {
+      pen.moveTo(plotCx, plotY + plotH)
+      pen.lineTo(plotCx, plotY + plotH + 4)
+    }
+    pen.stroke()
+
+    // 문턱 아래 연보라 채움(C < 0.35 구간만)
+    pen.save()
+    pen.beginPath()
+    pen.rect(plotX, yHyp, plotW, plotY + plotH - yHyp)
+    pen.clip()
+    pen.fillStyle = rgba(HYPOXIC, 0.72)
+    pen.beginPath()
+    pen.moveTo(pts[0][0], yHyp)
+    for (let i = 0; i < pts.length; i++) pen.lineTo(pts[i][0], Math.max(yHyp, pts[i][1]))
+    pen.lineTo(pts[pts.length - 1][0], yHyp)
+    pen.closePath()
+    pen.fill()
+    pen.restore()
+
+    // 1차원 농도 곡선
+    pen.strokeStyle = rgba(TEAL)
+    pen.lineWidth = 2.0
+    pen.lineJoin = 'round'
+    pen.beginPath()
+    for (let i = 0; i < pts.length; i++) {
+      if (i === 0) pen.moveTo(pts[i][0], pts[i][1])
+      else pen.lineTo(pts[i][0], pts[i][1])
+    }
+    pen.stroke()
+
+    // 카드 1 문턱 통과 순간 노란 형광 고리 (7.0~8.2초)
+    if (glowCenter > 0.01) {
+      const midPt = pts[Math.floor(pts.length / 2)]
+      pen.save()
+      pen.fillStyle = rgba(GLOW, 0.32 * glowCenter)
+      pen.beginPath()
+      pen.arc(midPt[0], yHyp, 12, 0, Math.PI * 2)
+      pen.fill()
+      pen.strokeStyle = rgba(GLOW, glowCenter)
+      pen.lineWidth = 3.2
+      pen.beginPath()
+      pen.arc(midPt[0], yHyp, 7.2, 0, Math.PI * 2)
+      pen.stroke()
+      pen.strokeStyle = rgba(INK, 0.7 * glowCenter)
+      pen.lineWidth = 0.8
+      pen.beginPath()
+      pen.arc(midPt[0], yHyp, 9.0, 0, Math.PI * 2)
+      pen.stroke()
+      pen.restore()
+    }
+
+    // 카드 3 혈관 교차점 붉은 봉우리 원 표식
+    if (vesselPeaks) {
+      for (const pk of vesselPeaks) {
+        if (pk.alpha <= 0.02) continue
+        const u = (pk.dx + spanGrid) / (2 * spanGrid)
+        const idx = Math.round(clamp(u) * (pts.length - 1))
+        const px = plotCx + pk.dx * S
+        const py = pts[idx][1]
+        pen.save()
+        pen.globalAlpha *= pk.alpha
+        pen.fillStyle = VESSEL_BLOOD
+        pen.strokeStyle = '#FFFFFF'
+        pen.lineWidth = 1.2
+        pen.beginPath()
+        pen.arc(px, py, 3.3, 0, Math.PI * 2)
+        pen.fill()
+        pen.stroke()
+        pen.restore()
+      }
+    }
+
+    // 가로축 1줄 라벨
+    const labelY = plotY + plotH + 16
+    if (xMode === 'slice') {
+      // 좁은 절편 구간 양끝에 사선 지시선으로 2개 라벨 연결
+      const lx = plotCx - (P.N ? 42 : 48)
+      const rx = plotCx + (P.N ? 42 : 48)
+      pen.strokeStyle = 'rgba(38,56,58,0.58)'
+      pen.lineWidth = 0.95
+      pen.beginPath()
+      pen.moveTo(plotCx - halfPx, plotY + plotH + 2)
+      pen.lineTo(lx + 10, labelY - 10)
+      pen.moveTo(plotCx + halfPx, plotY + plotH + 2)
+      pen.lineTo(rx - 10, labelY - 10)
+      pen.stroke()
+      text(pen, lx, labelY, '위(공기)', { size: 11, color: MUTED, align: 'center' })
+      text(pen, rx, labelY, '아래(막)', { size: 11, color: MUTED, align: 'center' })
+    } else {
+      const edgeWord = xMode === 'boundary' ? '경계' : '표면'
+      const minSep = P.N ? 38 : 42
+      const edgeOff = Math.max(halfPx, minSep)
+      if (halfPx < minSep - 2) {
+        pen.strokeStyle = 'rgba(38,56,58,0.35)'
+        pen.lineWidth = 0.85
+        pen.beginPath()
+        pen.moveTo(plotCx - halfPx, plotY + plotH + 3)
+        pen.lineTo(plotCx - edgeOff + 6, labelY - 10)
+        pen.moveTo(plotCx + halfPx, plotY + plotH + 3)
+        pen.lineTo(plotCx + edgeOff - 6, labelY - 10)
+        pen.stroke()
+      }
+      text(pen, plotCx - edgeOff, labelY, edgeWord, { size: 11, color: MUTED, align: 'center' })
+      text(pen, plotCx, labelY, '중심', { size: 11, color: MUTED, align: 'center' })
+      text(pen, plotCx + edgeOff, labelY, edgeWord, { size: 11, color: MUTED, align: 'center' })
+    }
+  }
+
+  // 하단 모의 저산소 영역 막대 (0~100%)
+  function drawHypoxicBar(pen, card, pct) {
+    const { barX, barY, barW } = card
+    const rounded = Math.round(pct)
+    const valColor = rounded > 0 ? HYPOXIC_LINE : '#2D6A6A'
+    text(pen, barX, barY + 13, '모의 저산소 영역', { size: 11, weight: 600, color: INK })
+    text(pen, barX + barW, barY + 13, `${rounded}%`, { size: 11.5, weight: 600, color: valColor, align: 'right' })
+
+    const ty = barY + 21
+    const th = 10
+    pen.fillStyle = '#E8EEF0'
+    pen.beginPath()
+    pen.roundRect(barX, ty, barW, th, 5)
+    pen.fill()
+    pen.strokeStyle = '#CED9DC'
+    pen.lineWidth = 0.8
+    pen.stroke()
+
+    if (pct > 0.2) {
+      const fw = Math.max(6, (clamp(pct / 100) * barW))
+      pen.fillStyle = '#A996D2'
+      pen.beginPath()
+      pen.roundRect(barX, ty, fw, th, 5)
+      pen.fill()
+      pen.strokeStyle = HYPOXIC_LINE
+      pen.lineWidth = 0.9
+      pen.stroke()
+    }
+  }
+
+  // --- 카드 1: 혈관 없는 통째 배양 ---
+  function drawCard1(pen, time) {
+    const card = P.cards[0]
+    const S = P.S
+    const active = time < 11.5
+    const tLocal = Math.min(time, 11.5)
+    const R = tLocal <= 3.0 ? 14.0 : 14.0 + 4.0 * (tLocal - 3.0)
+    const stage = tLocal < 6.8 ? '작은 크기' : tLocal < 8.6 ? '문턱 통과' : '큰 크기'
+
+    drawCardFrame(pen, card, {
+      title: '1. 혈관 없는 통째 배양',
+      subtitle: '배양 접시, 인간 피질 오가노이드',
+      stage,
+      active,
+      waiting: false,
+    })
+
+    // 단면 배양액 상자
+    pen.save()
+    pen.fillStyle = MEDIUM
+    pen.strokeStyle = '#9FBCD2'
+    pen.lineWidth = 0.9
+    pen.beginPath()
+    pen.roundRect(card.secX, card.secY, card.secW, card.secH, 6)
+    pen.fill()
+    pen.stroke()
+    pen.clip()
+
+    const rPx = R * S
+    const { a, b, t } = sampleCard1(R)
+    const hypPct = mix(a.hypPct, b.hypPct, t)
+    const rHyp = mix(a.rHyp, b.rHyp, t)
+    const prof = new Float32Array(121)
+    for (let i = 0; i < 121; i++) prof[i] = mix(a.prof[i], b.prof[i], t)
+
+    // 바깥 표면에서 안쪽으로 스며드는 산소 확산 물결 호 (완성 정지 구간 29.5~34.0초에는 끔)
+    if (time < 29.5) {
+      const rippleAlpha = active ? 0.34 : 0.14
+      pen.lineWidth = 1.2
+      const wavePhase = (time * 0.55) % 1
+      for (let k = 0; k < 2; k++) {
+        const wp = (wavePhase + k * 0.5) % 1
+        const wr = rPx + mix(8, -1, wp)
+        const wa = Math.sin(wp * Math.PI) * rippleAlpha
+        if (wa > 0.02) {
+          pen.strokeStyle = rgba(O2_BLUE, wa)
+          for (let m = 0; m < 6; m++) {
+            const ang = (m / 6) * Math.PI * 2 + 0.25
+            pen.beginPath()
+            pen.arc(card.cx, card.cy, wr, ang - 0.19, ang + 0.19)
+            pen.stroke()
+          }
+        }
+      }
+    }
+
+    // 오가노이드 외곽 + 뉴런 띠 + 내부 조직
+    organoidPath(pen, card.cx, card.cy, rPx, true)
+    pen.fillStyle = NEURON_HEX
+    pen.fill()
+    pen.strokeStyle = rgba(INK, 0.9)
+    pen.lineWidth = 1.0
+    pen.stroke()
+
+    organoidPath(pen, card.cx, card.cy, rPx * 0.87, true)
+    pen.fillStyle = TISSUE_ORG
+    pen.fill()
+    pen.strokeStyle = rgba(INK, 0.45)
+    pen.lineWidth = 0.65
+    pen.stroke()
+
+    // 5개 Radial glia rosette
+    for (let i = 0; i < 5; i++) {
+      const ang = -Math.PI / 2 + (i * Math.PI * 2) / 5
+      const rx = card.cx + Math.cos(ang) * rPx * 0.54
+      const ry = card.cy + Math.sin(ang) * rPx * 0.54
+      drawRosette(pen, rx, ry, rPx * 0.19, rPx * 0.062)
+    }
+
+    // 2차원 반응-확산 농도장(오프스크린 버퍼에서 보간 렌더링)
+    const data = fieldImg.data
+    data.fill(0)
+    const R2 = R * R
+    const x0 = Math.max(0, Math.floor(CX - R - 1))
+    const x1 = Math.min(GRID - 1, Math.ceil(CX + R + 1))
+    const y0 = Math.max(0, Math.floor(CY - R - 1))
+    const y1 = Math.min(GRID - 1, Math.ceil(CY + R + 1))
+    const scaleA = a.R / R
+    const scaleB = b.R / R
+    for (let y = y0; y <= y1; y++) {
+      const dy = y - CY
+      for (let x = x0; x <= x1; x++) {
+        const dx = x - CX
+        if (dx * dx + dy * dy >= R2) continue
+        const cA = bilinear(a.C, CX + dx * scaleA, CY + dy * scaleA)
+        const cB = bilinear(b.C, CX + dx * scaleB, CY + dy * scaleB)
+        const c = cA + (cB - cA) * t
+        writeFieldPixel(data, (y * GRID + x) * 4, c)
+      }
+    }
+    fieldCtx.putImageData(fieldImg, 0, 0)
+    pen.save()
+    organoidPath(pen, card.cx, card.cy, rPx * 0.985, true)
+    pen.clip()
+    pen.imageSmoothingEnabled = true
+    pen.drawImage(fieldCanvas, card.cx - CX * S, card.cy - CY * S, GRID * S, GRID * S)
+    pen.restore()
+
+    // 저산소 영역(C = 0.35) 보라 파선 경계
+    if (rHyp > 1.0) {
+      pen.save()
+      pen.strokeStyle = HYPOXIC_LINE
+      pen.lineWidth = 1.2
+      pen.setLineDash([4, 3])
+      pen.beginPath()
+      pen.arc(card.cx, card.cy, rHyp * S, 0, Math.PI * 2)
+      pen.stroke()
+      pen.restore()
+    }
+
+    // 죽어 가는 세포 (C < 0.20 깊은 중심에만 순차 발현, R >= 43)
+    for (const [dx, dy] of DYING_CELLS) {
+      const cA = bilinear(a.C, CX + dx * scaleA, CY + dy * scaleA)
+      const cB = bilinear(b.C, CX + dx * scaleB, CY + dy * scaleB)
+      const c = cA + (cB - cA) * t
+      if (c < C_DEAD) {
+        const alpha = clamp((C_DEAD - c) / 0.018)
+        drawDyingCell(pen, card.cx + dx * S, card.cy + dy * S, 2.35 * S, alpha)
+      }
+    }
+
+    // 진회색 수평 단면선 (y = cy)
+    pen.save()
+    pen.strokeStyle = rgba(INK, 0.95)
+    pen.lineWidth = 1.4
+    pen.setLineDash([4.5, 3])
+    pen.beginPath()
+    pen.moveTo(card.cx - rPx - 2, card.cy)
+    pen.lineTo(card.cx + rPx + 2, card.cy)
+    pen.stroke()
+    pen.restore()
+
+    // 최소 이름표: 배양액(좌상단), 단면선(우상단 여백 + 짧은 수직 지시선)
+    text(pen, card.secX + 7, card.secY + 15, '배양액', { size: 11, weight: 600, color: [42, 74, 96] })
+    const lblX = card.secX + card.secW - 6
+    const lblY = card.secY + 15
+    text(pen, lblX, lblY, '단면선', { size: 11, weight: 600, color: INK, align: 'right' })
+    const tipX = Math.min(card.secX + card.secW - 14, card.cx + rPx + 1)
+    pen.strokeStyle = rgba(INK, 0.55)
+    pen.lineWidth = 0.85
+    pen.beginPath()
+    pen.moveTo(lblX - 15, lblY + 3)
+    pen.lineTo(tipX, card.cy - 2)
+    pen.stroke()
+
+    pen.restore()
+
+    // 7.0~8.2초 문턱 통과 노란 형광
+    const glowCenter = time > 7.0 && time < 8.2 ? Math.sin(clamp((time - 7.0) / 1.2) * Math.PI) : 0
+
+    drawGraph(pen, card, {
+      spanGrid: R,
+      values: prof,
+      xMode: 'surface',
+      glowCenter,
+    })
+    drawHypoxicBar(pen, card, hypPct)
+  }
+
+  // --- 카드 2: 300 µm ALI 절편 배양 ---
+  function drawCard2(pen, time) {
+    const card = P.cards[1]
+    const S = P.S
+    const waiting = time < 11.5
+    const active = time >= 11.5 && time < 19.5
+    const stage = waiting ? '대기' : time < 14.2 ? '중간 크기 절단' : 'ALI 배양(300 µm)'
+
+    drawCardFrame(pen, card, {
+      title: '2. 300 µm ALI 절편 배양',
+      subtitle: '배양 접시, 인간 뇌 오가노이드 절편',
+      stage,
+      active,
+      waiting,
+    })
+
+    if (waiting) {
+      drawWaitingOverlay(pen, card, '통째 배양 뒤 시작')
+      return
+    }
+
+    const r32Step = SIM.c1Steps.find((s) => s.R === 32)
+    const settle = phase(time, 13.5, 14.2) // 0: 절단 직전, 1: 막 위 안착 완료
+    const cutGlow = time > 12.2 && time < 13.5 ? Math.sin(clamp((time - 12.2) / 1.3) * Math.PI) : 0
+
+    // 과도 확산 시간 tau: 14.2~19.5초 동안 0 -> 200
+    const diffU = clamp((time - 14.2) / 5.3)
+    const tau = 200 * (0.45 * diffU + 0.55 * diffU * diffU)
+    const { a: sA, b: sB, t: sT } = sampleCard2(tau)
+
+    pen.save()
+    pen.beginPath()
+    pen.roundRect(card.secX, card.secY, card.secW, card.secH, 6)
+    pen.clip()
+
+    const memY = card.cy + (P.N ? 15 : 17) // 다공성 막 y좌표
+    const sliceHalfH = 11 * S
+    const sliceHalfW = 32 * S
+
+    // 배경: 절단 전에는 전체 배양액, 막 안착 시 위쪽 공기(#F8FAFB) + 막 아래 배양액(#BFD7EA)
+    pen.fillStyle = MEDIUM
+    pen.fillRect(card.secX, card.secY, card.secW, card.secH)
+    if (settle > 0.01) {
+      pen.fillStyle = `rgba(248,250,251,${settle})`
+      pen.fillRect(card.secX, card.secY, card.secW, memY - card.secY)
+    }
+
+    // 절편 중심 y: 절단 전 card.cy -> 막 위(memY - 1.5 - sliceHalfH)로 내려앉음
+    const sliceCy = mix(card.cy, memY - 1.5 - sliceHalfH, settle)
+    const R32Px = 32 * S
+
+    // 1. 절단 전 / 분리 중인 위아래 조각 (11.5~14.2초)
+    if (settle < 0.99) {
+      const capAlpha = 1 - phase(time, 13.5, 14.05)
+      const capShift = settle * 20
+      const drawCap = (isTop) => {
+        if (capAlpha <= 0.01) return
+        pen.save()
+        pen.globalAlpha *= capAlpha
+        pen.translate(0, isTop ? -capShift : capShift)
+        pen.beginPath()
+        if (isTop) pen.rect(card.secX, card.secY - 30, card.secW, (card.cy - sliceHalfH) - (card.secY - 30))
+        else pen.rect(card.secX, card.cy + sliceHalfH, card.secW, card.secY + card.secH - (card.cy + sliceHalfH) + 30)
+        pen.clip()
+        organoidPath(pen, card.cx, card.cy, R32Px, true)
+        pen.fillStyle = NEURON_HEX
+        pen.fill()
+        pen.strokeStyle = rgba(INK, 0.9)
+        pen.lineWidth = 1.0
+        pen.stroke()
+        organoidPath(pen, card.cx, card.cy, R32Px * 0.86, true)
+        pen.fillStyle = TISSUE_ORG
+        pen.fill()
+        if (isTop) {
+          drawRosette(pen, card.cx, card.cy - 18.2 * S, 5.4 * S, 1.8 * S)
+        } else {
+          drawRosette(pen, card.cx - 10.8 * S, card.cy + 18.2 * S, 5.4 * S, 1.8 * S)
+          drawRosette(pen, card.cx + 10.8 * S, card.cy + 18.2 * S, 5.4 * S, 1.8 * S)
+        }
+        pen.restore()
+      }
+      drawCap(true)
+      drawCap(false)
+    }
+
+    // 2. 가운데 300 µm 절편 (|y| <= 11)
+    pen.save()
+    // 절편 윤곽: 위아래는 평평한 절단면, 좌우는 R=32 원호
+    pen.beginPath()
+    pen.rect(card.cx - R32Px - 4, sliceCy - sliceHalfH, (R32Px + 4) * 2, sliceHalfH * 2)
+    pen.clip()
+
+    organoidPath(pen, card.cx, sliceCy, R32Px, settle < 0.5)
+    pen.fillStyle = NEURON_HEX
+    pen.fill()
+    pen.strokeStyle = rgba(INK, 0.9)
+    pen.lineWidth = 1.0
+    pen.stroke()
+
+    organoidPath(pen, card.cx, sliceCy, R32Px * 0.86, settle < 0.5)
+    pen.fillStyle = TISSUE_ORG
+    pen.fill()
+    pen.strokeStyle = rgba(INK, 0.45)
+    pen.lineWidth = 0.65
+    pen.stroke()
+
+    // 절편 안 2개 Radial glia rosette
+    drawRosette(pen, card.cx - 13.5 * S, sliceCy, 5.6 * S, 1.9 * S)
+    drawRosette(pen, card.cx + 13.5 * S, sliceCy, 5.6 * S, 1.9 * S)
+
+    // 2차원 산소 농도장(절단 전 R=32 또는 절편 시간 의존 계산)
+    const data = fieldImg.data
+    data.fill(0)
+    for (let y = CY - 11; y <= CY + 11; y++) {
+      const dy = y - CY
+      for (let x = CX - 32; x <= CX + 32; x++) {
+        const dx = x - CX
+        if (dx * dx + dy * dy >= 32 * 32) continue
+        const idx = y * GRID + x
+        const c = time < 14.2 ? r32Step.C[idx] : sA.C[idx] + (sB.C[idx] - sA.C[idx]) * sT
+        writeFieldPixel(data, idx * 4, c)
+      }
+    }
+    fieldCtx.putImageData(fieldImg, 0, 0)
+    pen.save()
+    organoidPath(pen, card.cx, sliceCy, R32Px * 0.985, settle < 0.5)
+    pen.clip()
+    pen.imageSmoothingEnabled = true
+    pen.drawImage(fieldCanvas, card.cx - CX * S, sliceCy - CY * S, GRID * S, GRID * S)
+    pen.restore()
+
+    pen.restore() // 절편 clip 해제
+
+    // 절편 위아래 절단선 테두리(막 위에 놓인 뒤 또렷하게 마감)
+    if (settle > 0.25) {
+      const chord = Math.sqrt(32 * 32 - 11 * 11) * S
+      pen.strokeStyle = rgba(INK, 0.9 * settle)
+      pen.lineWidth = 1.0
+      pen.beginPath()
+      pen.moveTo(card.cx - chord, sliceCy - sliceHalfH)
+      pen.lineTo(card.cx + chord, sliceCy - sliceHalfH)
+      pen.moveTo(card.cx - chord, sliceCy + sliceHalfH)
+      pen.lineTo(card.cx + chord, sliceCy + sliceHalfH)
+      pen.stroke()
+    }
+
+    // 3. 다공성 막과 transwell 배양 틀 (settle에 따라 등장)
+    const cupW = P.N ? 96 : 140
+    const cupL = card.cx - cupW / 2
+    const cupR = card.cx + cupW / 2
+    const cupTop = card.secY + 12
+    if (settle > 0.05) {
+      pen.save()
+      pen.globalAlpha *= settle
+      // 배양 컵 옆벽
+      pen.strokeStyle = rgba(INK, 0.78)
+      pen.lineWidth = 1.2
+      pen.beginPath()
+      pen.moveTo(cupL, cupTop)
+      pen.lineTo(cupL, memY + 1.5)
+      pen.moveTo(cupR, cupTop)
+      pen.lineTo(cupR, memY + 1.5)
+      pen.stroke()
+      // 다공성 막(흰 띠 + 미세 구멍 점선)
+      pen.fillStyle = '#FFFFFF'
+      pen.fillRect(cupL, memY - 1.5, cupW, 4)
+      pen.strokeStyle = rgba(INK, 0.85)
+      pen.lineWidth = 1.0
+      pen.beginPath()
+      pen.moveTo(cupL, memY - 1.5)
+      pen.lineTo(cupR, memY - 1.5)
+      pen.moveTo(cupL, memY + 2.5)
+      pen.lineTo(cupR, memY + 2.5)
+      pen.stroke()
+      pen.setLineDash([2, 3])
+      pen.lineWidth = 1.1
+      pen.beginPath()
+      pen.moveTo(cupL + 3, memY + 0.5)
+      pen.lineTo(cupR - 3, memY + 0.5)
+      pen.stroke()
+      pen.setLineDash([])
+      pen.restore()
+    }
+
+    // 4. 절단선 + 12.2~13.5초 노란 형광 강조
+    if (time >= 12.0 && time <= 13.7) {
+      const lineAlpha = phase(time, 12.0, 12.25) * (1 - phase(time, 13.45, 13.7))
+      const cutX0 = card.cx - R32Px - 10
+      const cutX1 = card.cx + R32Px + 10
+      for (const yy of [card.cy - sliceHalfH, card.cy + sliceHalfH]) {
+        if (cutGlow > 0.01) {
+          pen.strokeStyle = rgba(GLOW, 0.85 * cutGlow)
+          pen.lineWidth = 5.5
+          pen.beginPath()
+          pen.moveTo(cutX0, yy)
+          pen.lineTo(cutX1, yy)
+          pen.stroke()
+        }
+        pen.save()
+        pen.strokeStyle = rgba(INK, lineAlpha)
+        pen.lineWidth = 1.3
+        pen.setLineDash([4, 3])
+        pen.beginPath()
+        pen.moveTo(cutX0, yy)
+        pen.lineTo(cutX1, yy)
+        pen.stroke()
+        pen.restore()
+      }
+      text(pen, card.cx, card.secY + card.secH - 10, '300 µm 절편', { size: 11, weight: 600, color: INK, align: 'center', alpha: lineAlpha })
+    }
+
+    // 5. 위쪽 공기와 아래쪽 막에서 절편 안으로 스며드는 산소 확산 물결 (14.2~19.5초)
+    if (time >= 14.2 && time < 29.5) {
+      const rAlpha = active ? 0.36 : 0.14
+      const wp = (time * 0.65) % 1
+      for (let k = 0; k < 2; k++) {
+        const p = (wp + k * 0.5) % 1
+        const aWave = Math.sin(p * Math.PI) * rAlpha
+        if (aWave <= 0.02) continue
+        pen.strokeStyle = rgba(O2_BLUE, aWave)
+        pen.lineWidth = 1.2
+        const topY = sliceCy - sliceHalfH - mix(7, -3, p)
+        const botY = sliceCy + sliceHalfH + mix(7, -3, p)
+        for (const ox of [-18 * S, 18 * S]) {
+          pen.beginPath()
+          pen.moveTo(card.cx + ox - 7, topY)
+          pen.lineTo(card.cx + ox + 7, topY)
+          pen.moveTo(card.cx + ox - 7, botY)
+          pen.lineTo(card.cx + ox + 7, botY)
+          pen.stroke()
+        }
+      }
+    }
+
+    // 6. 단면선: 절단 전에는 수평 단면선, 막 위에서는 양끝 '위'/'아래' 표식이 있는 세로 단면선
+    if (settle < 0.5) {
+      const hAlpha = 1 - settle * 2
+      pen.save()
+      pen.strokeStyle = rgba(INK, 0.9 * hAlpha)
+      pen.lineWidth = 1.4
+      pen.setLineDash([4.5, 3])
+      pen.beginPath()
+      pen.moveTo(card.cx - R32Px - 2, card.cy)
+      pen.lineTo(card.cx + R32Px + 2, card.cy)
+      pen.stroke()
+      pen.restore()
+    } else {
+      const vAlpha = (settle - 0.5) * 2
+      const topEnd = sliceCy - sliceHalfH
+      const botEnd = sliceCy + sliceHalfH
+      pen.save()
+      pen.strokeStyle = rgba(INK, 0.95 * vAlpha)
+      pen.lineWidth = 1.4
+      pen.setLineDash([3.5, 2.5])
+      pen.beginPath()
+      pen.moveTo(card.cx, topEnd)
+      pen.lineTo(card.cx, botEnd)
+      pen.stroke()
+      pen.setLineDash([])
+      pen.fillStyle = rgba(INK, vAlpha)
+      for (const ey of [topEnd, botEnd]) {
+        pen.beginPath()
+        pen.arc(card.cx, ey, 2.1, 0, Math.PI * 2)
+        pen.fill()
+      }
+      // 양끝 '위'와 '아래' 표식
+      text(pen, card.cx, topEnd - 6, '위', { size: 11, weight: 600, color: INK, align: 'center', alpha: vAlpha })
+      // '아래' 표식은 막 아래 여백에 두고 짧은 지시선으로 아래 끝점 연결
+      const downY = memY + 17
+      pen.strokeStyle = rgba(INK, 0.55 * vAlpha)
+      pen.lineWidth = 0.85
+      pen.beginPath()
+      pen.moveTo(card.cx, botEnd + 2)
+      pen.lineTo(card.cx, downY - 10)
+      pen.stroke()
+      text(pen, card.cx, downY, '아래', { size: 11, weight: 600, color: INK, align: 'center', alpha: vAlpha })
+      pen.restore()
+    }
+
+    // 7. 최소 이름표: 공기(배양 틀 안 상단 좌측), 막(우측 여백 + 짧은 연결선), 배양액(하단 좌측)
+    if (settle > 0.3) {
+      const la = clamp((settle - 0.3) / 0.7)
+      text(pen, cupL + 7, card.secY + 24, '공기', { size: 11, weight: 600, color: MUTED, alpha: la })
+      const memLblX = card.secX + card.secW - 5
+      text(pen, memLblX, memY + 3.5, '막', { size: 11, weight: 600, color: INK, align: 'right', alpha: la })
+      pen.strokeStyle = rgba(INK, 0.55 * la)
+      pen.lineWidth = 0.85
+      pen.beginPath()
+      pen.moveTo(cupR + 2, memY + 0.5)
+      pen.lineTo(memLblX - 13, memY + 0.5)
+      pen.stroke()
+      text(pen, card.secX + 7, card.secY + card.secH - 8, '배양액', { size: 11, weight: 600, color: [42, 74, 96], alpha: la })
+    } else {
+      text(pen, card.secX + 7, card.secY + 15, '배양액', { size: 11, weight: 600, color: [42, 74, 96] })
+    }
+
+    // 단면 상자 테두리
+    pen.strokeStyle = '#9FBCD2'
+    pen.lineWidth = 0.9
+    pen.beginPath()
+    pen.roundRect(card.secX, card.secY, card.secW, card.secH, 6)
+    pen.stroke()
+    pen.restore()
+
+    // 아래 1차원 그래프: 절단 전 R=32 곡선 -> 절편 세로 단면 곡선(과도 확산)
+    if (time < 13.85) {
+      drawGraph(pen, card, {
+        spanGrid: 32,
+        values: r32Step.prof,
+        xMode: 'surface',
+      })
+      drawHypoxicBar(pen, card, r32Step.hypPct)
+    } else {
+      const prof = new Float32Array(23)
+      for (let i = 0; i < 23; i++) prof[i] = mix(sA.prof[i], sB.prof[i], sT)
+      drawGraph(pen, card, {
+        spanGrid: 11,
+        values: prof,
+        xMode: 'slice',
+      })
+      drawHypoxicBar(pen, card, mix(sA.hypPct, sB.hypPct, sT))
+    }
+  }
+
+  // --- 카드 3: 성체 마우스 뇌 이식 ---
+  function drawCard3(pen, time) {
+    const card = P.cards[2]
+    const S = P.S
+    const waiting = time < 19.5
+    const active = time >= 19.5 && time < 29.5
+    const stage = waiting
+      ? '대기'
+      : time < 22.0
+        ? '5 dpi(혈관 없음)'
+        : time < 25.5
+          ? '7~10 dpi(혈관 진입)'
+          : '14 dpi(숙주 혈관망)'
+
+    drawCardFrame(pen, card, {
+      title: '3. 성체 마우스 뇌 이식',
+      subtitle: '생체 내, 인간 오가노이드와 숙주 혈관',
+      stage,
+      active,
+      waiting,
+    })
+
+    if (waiting) {
+      drawWaitingOverlay(pen, card, 'ALI 절편 뒤 시작')
+      return
+    }
+
+    // 숙주 혈관 침투 진행도: 5 dpi(0.00) -> 7~10 dpi(0.35) -> 14 dpi(1.00)
+    let prog = 0
+    if (time >= 22.0 && time < 25.5) prog = 0.35 * phase(time, 22.0, 25.5)
+    else if (time >= 25.5) prog = mix(0.35, 1.0, phase(time, 25.5, 29.3))
+
+    const { a, b, t } = sampleCard3(prog)
+    const hypPct = mix(a.hypPct, b.hypPct, t)
+    const prof = new Float32Array(77)
+    for (let i = 0; i < 77; i++) prof[i] = mix(a.prof[i], b.prof[i], t)
+
+    // 단면 상자: 성체 마우스 뇌 조직(#D9D9D9)
+    pen.save()
+    pen.fillStyle = TISSUE_MOUSE
+    pen.strokeStyle = '#B4BCBE'
+    pen.lineWidth = 0.9
+    pen.beginPath()
+    pen.roundRect(card.secX, card.secY, card.secW, card.secH, 6)
+    pen.fill()
+    pen.stroke()
+    pen.clip()
+
+    const rPx = 38 * S
+    const wTrunk = P.N ? 3.8 : 4.5
+    const wTrunkLum = P.N ? 1.8 : 2.1
+    const wBranch = P.N ? 2.9 : 3.5
+    const wBranchLum = P.N ? 1.3 : 1.5
+
+    const flowTime = Math.min(time, 29.5)
+
+    // 1. 바깥 마우스 뇌 조직의 숙주 혈관 (5 dpi부터 항상 존재)
+    OUTER_VESSELS.forEach((pts, idx) => {
+      drawVesselPolyline(pen, pts, card.cx, card.cy, S, wTrunk, wTrunkLum, flowTime, idx * 2.7)
+    })
+
+    // 2. 두꺼운 3차원 인간 오가노이드 이식편(R = 38)
+    organoidPath(pen, card.cx, card.cy, rPx, false)
+    pen.fillStyle = NEURON_HEX
+    pen.fill()
+    pen.strokeStyle = rgba(INK, 0.92)
+    pen.lineWidth = 1.1
+    pen.stroke()
+
+    organoidPath(pen, card.cx, card.cy, rPx * 0.89, false)
+    pen.fillStyle = TISSUE_ORG
+    pen.fill()
+    pen.strokeStyle = rgba(INK, 0.45)
+    pen.lineWidth = 0.65
+    pen.stroke()
+
+    // 5개 Radial glia rosette
+    for (let i = 0; i < 5; i++) {
+      const ang = -Math.PI / 2 - 0.12 + (i * Math.PI * 2) / 5
+      const rx = card.cx + Math.cos(ang) * rPx * 0.54
+      const ry = card.cy + Math.sin(ang) * rPx * 0.54
+      drawRosette(pen, rx, ry, rPx * 0.18, rPx * 0.058)
+    }
+
+    // 3. 2차원 반응-확산 농도장(오프스크린 보간 렌더링 + Marching squares 등고선용 버퍼)
+    const data = fieldImg.data
+    data.fill(0)
+    fieldBuf.fill(1.0)
+    const R3Sq = 38 * 38
+    for (let y = CY - 38; y <= CY + 38; y++) {
+      const dy = y - CY
+      for (let x = CX - 38; x <= CX + 38; x++) {
+        const dx = x - CX
+        if (dx * dx + dy * dy >= R3Sq) continue
+        const idx = y * GRID + x
+        const c = a.C[idx] + (b.C[idx] - a.C[idx]) * t
+        fieldBuf[idx] = c
+        writeFieldPixel(data, idx * 4, c)
+      }
+    }
+    fieldCtx.putImageData(fieldImg, 0, 0)
+    pen.save()
+    organoidPath(pen, card.cx, card.cy, rPx * 0.99, false)
+    pen.clip()
+    pen.imageSmoothingEnabled = true
+    pen.drawImage(fieldCanvas, card.cx - CX * S, card.cy - CY * S, GRID * S, GRID * S)
+    pen.restore()
+
+    // 4. 비대칭 저산소 경계(C = 0.35) 보라 파선 등고선
+    if (hypPct > 0.3) {
+      const loops = extractContourLoops(fieldBuf, CX - 36, CX + 36, CY - 36, CY + 36, C_HYP)
+      pen.save()
+      pen.strokeStyle = HYPOXIC_LINE
+      pen.lineWidth = 1.2
+      pen.setLineDash([4, 3])
+      for (const loop of loops) {
+        pen.beginPath()
+        for (let i = 0; i < loop.length; i++) {
+          const px = card.cx + (loop[i][0] - CX) * S
+          const py = card.cy + (loop[i][1] - CY) * S
+          if (i === 0) pen.moveTo(px, py)
+          else pen.lineTo(px, py)
+        }
+        pen.stroke()
+      }
+      pen.restore()
+    }
+
+    // 5. 이식편 내부로 뻗어 들어오는 마우스 숙주 혈관망
+    if (prog > 0.005) {
+      INNER_VESSELS.forEach((v, idx) => {
+        if (prog <= v.start) return
+        const f = Math.min(1, (prog - v.start) / (v.end - v.start))
+        const pts = partialPolyline(v.pts, f)
+        drawVesselPolyline(
+          pen,
+          pts,
+          card.cx,
+          card.cy,
+          S,
+          v.trunk ? wTrunk : wBranch,
+          v.trunk ? wTrunkLum : wBranchLum,
+          flowTime,
+          idx * 3.1
+        )
+      })
+    }
+
+    // 6. 22.2~23.6초 경계 진입 지점 노란 형광 고리 (어두운 테두리로 #FDB863 혈관 벽과 구별)
+    if (time > 22.2 && time < 23.6) {
+      const gAlpha = Math.sin(clamp((time - 22.2) / 1.4) * Math.PI)
+      for (const [ex, ey] of ENTRY_PTS) {
+        const px = card.cx + ex * S
+        const py = card.cy + ey * S
+        pen.save()
+        pen.strokeStyle = rgba(INK, 0.9 * gAlpha)
+        pen.lineWidth = 5.4
+        pen.beginPath()
+        pen.arc(px, py, 7.0, 0, Math.PI * 2)
+        pen.stroke()
+        pen.strokeStyle = rgba(GLOW, gAlpha)
+        pen.lineWidth = 3.2
+        pen.beginPath()
+        pen.arc(px, py, 7.0, 0, Math.PI * 2)
+        pen.stroke()
+        pen.restore()
+      }
+    }
+
+    // 7. 진회색 수평 단면선 (y = cy)
+    pen.save()
+    pen.strokeStyle = rgba(INK, 0.95)
+    pen.lineWidth = 1.4
+    pen.setLineDash([4.5, 3])
+    pen.beginPath()
+    pen.moveTo(card.cx - rPx - 2, card.cy)
+    pen.lineTo(card.cx + rPx + 2, card.cy)
+    pen.stroke()
+    pen.restore()
+
+    // 8. 최소 이름표: 마우스 뇌(좌상단), 숙주 혈관(우하단 + 짧은 지시선)
+    text(pen, card.secX + 7, card.secY + 15, '마우스 뇌', { size: 11, weight: 600, color: INK })
+    const vLblX = card.secX + card.secW - 6
+    const vLblY = card.secY + card.secH - 7
+    text(pen, vLblX, vLblY, '숙주 혈관', { size: 11, weight: 600, color: '#7D1924', align: 'right' })
+    pen.strokeStyle = 'rgba(125,25,36,0.75)'
+    pen.lineWidth = 0.85
+    pen.beginPath()
+    pen.moveTo(vLblX - 24, vLblY - 11)
+    pen.lineTo(card.cx + 42 * S, card.cy + 18 * S)
+    pen.stroke()
+
+    pen.restore()
+
+    // 단면선 위 3개 혈관 교차점 붉은 봉우리 표식 (혈관이 y=0에 도달하면서 나타남)
+    const vesselPeaks = [
+      { dx: -18, alpha: phase(prog, 0.68, 0.80) },
+      { dx: 0, alpha: phase(prog, 0.78, 0.90) },
+      { dx: 18, alpha: phase(prog, 0.68, 0.80) },
+    ]
+
+    drawGraph(pen, card, {
+      spanGrid: 38,
+      values: prof,
+      xMode: 'boundary',
+      vesselPeaks,
+    })
+    drawHypoxicBar(pen, card, hypPct)
+  }
+
+  // --- 하단 공통 범례 (완성 정지 화면에 실제로 보이는 6개 항목만) ---
+  function drawLegend(pen) {
+    const N = P.N
+    const lx = N ? 10 : 12
+    const ly = N ? 780 : 464
+    const lw = N ? 330 : 698
+    const lh = N ? 66 : 44
+
+    pen.fillStyle = '#F7FAFA'
+    pen.strokeStyle = BORDER_IDLE
+    pen.lineWidth = 0.9
+    pen.beginPath()
+    pen.roundRect(lx, ly, lw, lh, 7)
+    pen.fill()
+    pen.stroke()
+
+    const items = [
+      { id: 'rg', label: 'Radial glia rosette' },
+      { id: 'neuron', label: '뉴런 띠' },
+      { id: 'hyp', label: '모의 저산소 영역(문턱 미만)' },
+      { id: 'dying', label: '죽어 가는 세포' },
+      { id: 'vessel', label: '마우스 숙주 혈관(혈류)' },
+      { id: 'sec', label: '단면선(그래프 위치)' },
+    ]
+
+    const drawIcon = (id, ix, iy) => {
+      if (id === 'rg') {
+        drawRosette(pen, ix + 6, iy, 5.8, 2.0)
+      } else if (id === 'neuron') {
+        pen.fillStyle = NEURON_HEX
+        pen.strokeStyle = rgba(INK, 0.85)
+        pen.lineWidth = 0.75
+        pen.beginPath()
+        pen.roundRect(ix, iy - 4, 13, 8, 3)
+        pen.fill()
+        pen.stroke()
+      } else if (id === 'hyp') {
+        pen.fillStyle = rgba(HYPOXIC, 0.82)
+        pen.strokeStyle = HYPOXIC_LINE
+        pen.lineWidth = 1.1
+        pen.save()
+        pen.setLineDash([3, 2])
+        pen.fillRect(ix, iy - 4.5, 13, 9)
+        pen.strokeRect(ix, iy - 4.5, 13, 9)
+        pen.restore()
+      } else if (id === 'dying') {
+        drawDyingCell(pen, ix + 6, iy, 5.4, 1)
+      } else if (id === 'vessel') {
+        pen.save()
+        pen.lineCap = 'round'
+        pen.strokeStyle = rgba(INK, 0.85)
+        pen.lineWidth = 6.2
+        pen.beginPath()
+        pen.moveTo(ix + 1, iy)
+        pen.lineTo(ix + 12, iy)
+        pen.stroke()
+        pen.strokeStyle = VESSEL_WALL
+        pen.lineWidth = 4.6
+        pen.stroke()
+        pen.strokeStyle = VESSEL_BLOOD
+        pen.lineWidth = 2.1
+        pen.stroke()
+        pen.fillStyle = FLOW_DOT
+        pen.beginPath()
+        pen.arc(ix + 6.5, iy, 1.0, 0, Math.PI * 2)
+        pen.fill()
+        pen.restore()
+      } else if (id === 'sec') {
+        pen.save()
+        pen.strokeStyle = rgba(INK)
+        pen.lineWidth = 1.6
+        pen.setLineDash([4, 2.5])
+        pen.beginPath()
+        pen.moveTo(ix, iy)
+        pen.lineTo(ix + 14, iy)
+        pen.stroke()
+        pen.restore()
+      }
+    }
+
+    if (!N) {
+      const colX = [lx + 14, lx + 230, lx + 462]
+      const rowY = [ly + 14.5, ly + 31.5]
+      items.forEach((item, idx) => {
+        const c = idx % 3
+        const r = Math.floor(idx / 3)
+        const x = colX[c]
+        const y = rowY[r]
+        drawIcon(item.id, x, y)
+        text(pen, x + 19, y + 0.5, item.label, { size: 11, weight: 400, color: INK, baseline: 'middle' })
+      })
+    } else {
+      const colX = [lx + 10, lx + 190]
+      const rowY = [ly + 14, ly + 33, ly + 52]
+      // 좁은 배치에서 왼쪽 열에 긴 라벨(모의 저산소 영역(문턱 미만), 마우스 숙주 혈관(혈류)) 배치
+      const narrowOrder = [
+        [items[0], items[1]],
+        [items[2], items[3]],
+        [items[4], items[5]],
+      ]
+      narrowOrder.forEach((pair, r) => {
+        pair.forEach((item, c) => {
+          const x = colX[c]
+          const y = rowY[r]
+          drawIcon(item.id, x, y)
+          text(pen, x + 18, y + 0.5, item.label, { size: 11, weight: 400, color: INK, baseline: 'middle' })
+        })
+      })
+    }
+  }
+
+  function paint(pen, time) {
+    const { N, W, H } = P
+    pen.globalAlpha = 1
+    pen.fillStyle = BG
+    pen.fillRect(0, 0, W, H)
+
+    // 상단 고정 표시줄
+    if (!N) {
+      text(pen, 12, 25, '인간 뇌 오가노이드 산소 확산 모형(배양 접시 대 성체 마우스 뇌 이식)', { size: 13.5, weight: 600, color: INK })
+      pill(pen, W - 12, 11, '모의 데이터', { bg: '#FFFFFF', fg: '#26383A', border: '#9AB0B2', size: 11.5, align: 'right', h: 20, padX: 9 })
+    } else {
+      text(pen, 10, 22, '인간 뇌 오가노이드 산소 확산 모형', { size: 12.5, weight: 600, color: INK })
+      pill(pen, W - 10, 9, '모의 데이터', { bg: '#FFFFFF', fg: '#26383A', border: '#9AB0B2', size: 11, align: 'right', h: 19, padX: 8 })
+      text(pen, 10, 39, '배양 접시 대 성체 마우스 뇌 이식', { size: 11, weight: 400, color: MUTED })
+    }
+
+    drawCard1(pen, time)
+    drawCard2(pen, time)
+    drawCard3(pen, time)
+    drawLegend(pen)
+  }
+
+  conceptAnimation({
+    seconds: END,
+    size: ({ narrow }) => (narrow ? [350, 854] : [722, 516]),
+    setup,
+    paint,
+    caption(time) {
+      if (time < 3.0) {
+        return '혈관이 없는 인간 피질 오가노이드가 배양 접시에서 작게 자란 상태다. 표면에서 중심까지의 거리가 짧아 산소가 안쪽까지 닿아 중심 농도가 저산소 문턱보다 높게 유지된다.'
+      }
+      if (time < 8.2) {
+        return '오가노이드가 자라며 표면에서 중심까지의 거리가 길어진다. 바깥 세포가 산소를 먼저 소비해 반지름이 확산 도달 한계를 넘으면 중심의 산소 농도가 저산소 문턱 아래로 떨어진다.'
+      }
+      if (time < 11.5) {
+        return '반지름이 더 커져도 표면에서 산소가 닿는 바깥 두께는 거의 늘지 않는다. 중심의 저산소 영역이 넓어지며 산소가 크게 부족한 안쪽에서 죽는 세포가 늘어난다.'
+      }
+      if (time < 14.2) {
+        return '안쪽 세포가 죽기 전인 중간 크기 오가노이드를 300 µm 두께로 얇게 자른다. 절편을 다공성 막 위에 올려 위쪽 공기와 아래쪽 배양액의 경계(ALI)에 둔다.'
+      }
+      if (time < 19.5) {
+        return '얇은 절편에서는 표면에서 가장 깊은 세포까지의 거리가 짧아진다. 혈관 없이도 공기와 배양액에서 확산한 산소가 안쪽까지 빠르게 닿아 중심 농도가 저산소 문턱 위로 크게 올라간다.'
+      }
+      if (time < 22.0) {
+        return '두꺼운 3차원 오가노이드를 성체 면역 결핍 마우스 뇌에 이식한 뒤 5일(5 dpi) 상태다. 아직 마우스 숙주 혈관이 이식편 안에 들어오지 않아 경계 확산만으로는 중심의 산소가 문턱 아래로 떨어진다.'
+      }
+      if (time < 25.5) {
+        return '이식 7~10일(7~10 dpi)이 지나면 주변 마우스 뇌의 혈관이 이식편 안으로 자라 들어오기 시작한다. 혈관이 닿은 바깥쪽부터 산소 농도가 올라 저산소 영역이 안쪽으로 줄어든다.'
+      }
+      if (time < 29.5) {
+        return '이식 14일(14 dpi)에는 혈액이 흐르는 마우스 숙주 혈관이 이식편 안쪽까지 널리 퍼진다. 내부 혈관이 새로운 산소 공급원이 되어 두꺼운 3차원 조직에서도 중심 산소 농도가 문턱 위로 회복된다.'
+      }
+      return '혈관 없는 통째 배양에서는 커질수록 산소 부족 중심이 넓어진다. 얇은 ALI 절편은 확산 거리를 줄이고 마우스 뇌 이식은 혈액이 흐르는 숙주 혈관을 안에 들여 같은 산소 한계를 넘는다.'
+    },
+    alt: () => '같은 2차원 산소 확산과 세포 소비 모형으로 세 조건을 비교한 그림이다. 혈관이 없는 통째 인간 피질 오가노이드는 커질수록 중심 산소 농도가 저산소 문턱 아래로 떨어져 모의 저산소 영역이 38%까지 늘고 죽어 가는 세포가 생긴다. 300 µm ALI 절편 배양은 확산 거리를 줄여 혈관 없이도 단면 전체 산소 농도를 문턱 위로 높인다. 성체 마우스 뇌에 이식한 두꺼운 인간 오가노이드는 5 dpi에 중심 산소가 낮지만 7~10 dpi에서 14 dpi로 가며 마우스 숙주 혈관이 안쪽으로 뻗어 들어와 세 혈관 봉우리가 단면 전체 농도를 문턱 위로 회복시킨다.',
+  })
+})()
+</script>
+</body>
+</html>
