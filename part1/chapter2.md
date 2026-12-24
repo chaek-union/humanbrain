@@ -5,7 +5,7 @@
 
 # 16개 영역, 발달에서 노화까지
 
-연구진은 사후 인간 뇌 조직(postmortem human brain tissue)에서 16개의 서로 다른 뇌 영역을 채취했다(그림 2-1a). 신피질(neocortex)에서는 11개 영역을 채취했다. 배외측 전전두 피질(dorsolateral prefrontal cortex, DFC), 복외측 전전두 피질(ventrolateral prefrontal cortex, VFC), 안와 전전두 피질(orbital prefrontal cortex, OFC), 내측 전전두 피질(medial prefrontal cortex, MFC), 일차 운동 피질(primary motor cortex, M1C), 일차 체감각 피질(primary somatosensory cortex, S1C), 하두정 피질의 뒤쪽(posterior inferior parietal cortex, IPC), 일차 청각 피질(primary auditory cortex, A1C), 상측두 피질(superior temporal cortex, STC), 하측두 피질(inferior temporal cortex, ITC), 그리고 일차 시각 피질(primary visual cortex, V1C)이 포함되었다. 신피질 외에 해마(hippocampus, HIP), 편도체(amygdala, AMY), 선조체(striatum, STR), 시상의 배내측핵(mediodorsal nucleus of thalamus, MD), 소뇌 피질(cerebellar cortex, CBC)까지 총 16개 영역이었다. 영역을 이렇게 많이 포함하면 뇌의 각 부위가 어떤 유전자 프로그램을 따로 쓰고 어떤 프로그램을 함께 쓰는지 비교할 수 있다. 공여자는 57명이고 나이는 수정 후 5.7주부터 82세까지다. 연구진은 이 기간을 15개의 발달 시기(developmental periods)로 나누었다(그림 2-1c). 태아기는 초기 태아기(early fetal, 수정 후 8~13주), 초중기 태아기(early mid-fetal, 13~19주), 후중기 태아기(late mid-fetal, 19~24주), 후기 태아기(late fetal, 24~38주)로 세분하고 출생 후는 영아기, 소아기, 청소년기를 거쳐 후기 성인기까지 포괄했다. 시기 1과 2(수정 후 10주 이전)에는 발달 초기에만 있는 구조와 아직 덜 자란 영역(대뇌벽, 신경절융기, rhombic lip(마름입술) 등)을 채취했고 시기 3부터 16개 영역을 채취했다. 성별과 인종이 다양한 공여자들이 시기마다 여러 명씩 있어 생물학적 반복(biological replicates)이 된다. 이런 설계를 횡단 연구(cross-sectional study)라고 하며 서로 다른 나이의 여러 개인을 비교해 발달에 따른 변화를 추론한다. 마치 10대, 20대, 30대 사람들을 한꺼번에 모아 비교함으로써 사람이 나이 들면서 어떻게 변하는지를 추론하는 것과 같다. 15개의 발달 시기는 다음과 같이 정의되었다.
+연구진은 사후 인간 뇌 조직(postmortem human brain tissue)에서 16개의 서로 다른 뇌 영역을 채취했다(그림 2-1a). 신피질(neocortex)에서는 11개 영역을 채취했다. 배외측 전전두 피질(dorsolateral prefrontal cortex, DFC), 복외측 전전두 피질(ventrolateral prefrontal cortex, VFC), 안와 전전두 피질(orbital prefrontal cortex, OFC), 내측 전전두 피질(medial prefrontal cortex, MFC), 일차 운동 피질(primary motor cortex, M1C), 일차 체감각 피질(primary somatosensory cortex, S1C), 하두정 피질의 뒤쪽(posterior inferior parietal cortex, IPC), 일차 청각 피질(primary auditory cortex, A1C), 상측두 피질(superior temporal cortex, STC), 하측두 피질(inferior temporal cortex, ITC), 그리고 일차 시각 피질(primary visual cortex, V1C)이 포함되었다. 신피질 외에 해마(hippocampus, HIP), 편도체(amygdala, AMY), 선조체(striatum, STR), 시상의 배내측핵(mediodorsal nucleus of thalamus, MD), 소뇌 피질(cerebellar cortex, CBC)까지 총 16개 영역이었다. 영역을 이렇게 많이 포함하면 뇌의 각 부위가 어떤 유전자 프로그램을 따로 쓰고 어떤 프로그램을 함께 쓰는지 비교할 수 있다. 공여자는 57명이고 나이는 수정 후 5.7주부터 82세까지다. 연구진은 이 기간을 15개의 발달 시기(developmental periods)로 나누었다(그림 2-1c). 태아기는 초기 태아기(early fetal, 수정 후 8~13주), 초중기 태아기(early mid-fetal, 13~19주), 후중기 태아기(late mid-fetal, 19~24주), 후기 태아기(late fetal, 24~38주)로 세분하고 출생 후는 영아기, 소아기, 청소년기를 거쳐 후기 성인기까지 포괄했다. 시기 1과 2(수정 후 10주 이전)에는 발달 초기에만 있는 구조와 아직 덜 자란 영역(대뇌벽, 신경절융기, rhombic lip(마름입술) 등)을 채취했고 시기 3부터 16개 영역을 채취했다. 성별과 인종이 다양한 공여자들이 시기마다 여러 명씩 있어 생물학적 반복(biological replicates)이 된다. 이런 설계를 횡단 연구(cross-sectional study)라고 하며 서로 다른 나이의 여러 개인을 비교해 발달에 따른 변화를 추론한다. 마치 10대, 20대, 30대 사람들을 한꺼번에 모아 비교함으로써 사람이 나이 들면서 어떻게 변하는지를 추론하는 것과 같다.
 
 | 약어 | 한국어 명칭 | 영어 명칭 | 뇌 구분 |
 |---|---|---|---|
@@ -27,6 +27,8 @@
 | CBC | 소뇌 피질 | Cerebellar cortex | 소뇌 (cerebellum) |
 
 뇌 영역 이름의 IPC는 앞에서 나온 intermediate progenitor cell(IPC)과 약어만 같다.
+
+15개의 발달 시기는 다음과 같이 정의되었다.
 
 | 시기 | 구분 | 연령 범위 |
 |---|---|---|
@@ -94,7 +96,7 @@ eQTL은 전장 유전체 연관 분석(genome-wide association study, GWAS)의 �
 
 ![그림 2-3. eQTL의 개념과 예](../assets/figures/chapter2_figure3_v2.png)
 
-**그림 2-3. eQTL의 개념과 예.** (a) 가상의 예. SNP의 allele이 G인 염색체는 유전자 X의 mRNA를 3개, A인 염색체는 1개 만든다고 하면 유전형이 GG, AG, AA인 사람의 mRNA는 각각 6개, 4개, 2개다. (b) 실제 예. rs10785190의 유전형에 따른 신피질의 *GLIPR1L2* 엑손 1과 2의 발현량을 qPCR로 측정한 결과다. 상자는 사분위수 범위, 가운데 선은 중앙값, 수염은 5번째와 95번째 백분위수다. 세로축은 나이에 따른 평균적인 발현 곡선과의 차이라서 음수가 될 수 있다. 괄호 안은 유전형별 표본 수, P는 t 검정의 값, NS는 유의한 차이가 없다는 뜻이다. 값은 원 논문 그림에서 읽었다. (c) 가상의 예. 같은 구간에서 GWAS와 두 유전자의 eQTL을 분석한 결과다. 점 하나가 SNP 하나이고 높이 있을수록 연관이 강하다. 검은 마름모는 세 분석에서 같은 SNP이며 맨 아래는 두 유전자의 위치다. GWAS와 유전자 X의 봉우리가 겹치므로 유전자 X가 후보가 되지만 인과관계의 증명은 아니다. (b는 Kang et al. 2011의 Figure 6을 바탕으로 다시 그림)
+**그림 2-3. eQTL의 개념과 예.** (a) 가상의 예. SNP의 allele이 G인 염색체는 유전자 X의 mRNA를 3개, A인 염색체는 1개 만든다고 하면 유전형이 GG, AG, AA인 사람의 mRNA는 각각 6개, 4개, 2개다. (b) 실제 예. rs10785190의 유전형에 따른 신피질의 *GLIPR1L2* 엑손 1과 2의 발현량을 qPCR로 측정한 결과다. 상자는 사분위수 범위, 가운데 선은 중앙값, 수염은 5번째와 95번째 백분위수다. 세로축은 나이에 따른 평균적인 발현 곡선과의 차이라서 음수가 될 수 있다. 괄호 안은 유전형별 표본 수, P는 t 검정의 값, NS는 유의한 차이가 없다는 뜻이다. 값은 원 논문 그림에서 읽었다. (c) 가상의 예. 같은 구간에서 GWAS와 두 유전자의 eQTL을 분석한 결과다. eQTL은 10 kb보다 넓은 범위의 SNP를 모두 검사했다고 가정했다. 점 하나가 SNP 하나이고 높이 있을수록 연관이 강하다. 검은 마름모는 세 분석에서 같은 SNP이며 맨 아래는 두 유전자의 위치다. GWAS와 유전자 X의 봉우리가 겹치므로 유전자 X가 후보가 되지만 인과관계의 증명은 아니다. (b는 Kang et al. 2011의 Figure 6을 바탕으로 다시 그림)
 
 
 # 이 연구의 유산
