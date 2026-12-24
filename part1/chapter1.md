@@ -33,6 +33,14 @@ Bulk 시퀀싱은 서울의 인구 구성을 알고 싶어서 강남구와 종�
 
 표의 시기는 각 기술을 처음 보고하거나 대규모로 적용한 연구를 기준으로 했다(Schena et al. 1995; Mortazavi et al. 2008; Tang et al. 2009; Macosko et al. 2015; Lake et al. 2016; Chen et al. 2015; Ståhl et al. 2016).
 
+<iframe src="../assets/animations/same-tissue-three-readouts.html" title="같은 조직을 bulk RNA-seq, single-cell RNA-seq, spatial transcriptomics로 읽는 과정" loading="lazy" style="display:block;width:100%;height:611px;margin:1.5em 0 1em;border:0">
+
+![같은 조직을 세 기술이 읽을 때 남는 정보와 잃는 정보](../assets/animations/same-tissue-three-readouts.png)
+
+</iframe>
+
+위 애니메이션은 그림 1-2의 세포 수를 두 배로 늘린 가상의 예다. 세포 구성과 배치가 같은 조직 조각 셋을 세 기술로 하나씩 읽는다. Gene A와 Gene B는 RNA의 합이 같아 bulk RNA-seq의 값도 같다. 조직을 갈 때 RNA가 섞이므로 어느 세포에서 나온 RNA인지는 알 수 없다. Single-cell RNA-seq는 Gene B의 RNA가 microglia에서만 나온다는 것을 보여 주지만 세포를 흩을 때 위치를 잃는다. Spatial transcriptomics는 그 세포가 조직의 어디에 있는지도 기록한다. 여기서는 세 기술이 RNA를 빠짐없이 읽고 spatial transcriptomics가 세포 하나하나를 구분하는 이상적인 경우를 그렸다. 실제 실험에서는 RNA의 일부만 읽히고 spatial transcriptomics는 한 번에 재는 유전자 수나 해상도에 제한이 있다.
+
 
 # Postmortem tissue에 의존하는 뇌 연구
 
