@@ -1,0 +1,1357 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>인간 오가노이드 세포를 임신 1분기 태아 뇌 아틀라스에 투영하는 과정</title>
+</head>
+<body>
+<noscript><img src="organoid-atlas-projection.png" alt="인간 오가노이드 세 프로토콜의 세포 45개를 임신 1분기 인간 태아 뇌 아틀라스의 latent space에 투영하고 최근접 이웃 3개와 이은 결과" style="width:100%"></noscript>
+<script src="player.js"></script>
+<script>
+/*
+ * 27장. 오가노이드 세포를 임신 1분기 인간 태아 뇌 아틀라스의 같은 latent space에 하나씩 투영하고
+ * 가장 가까운 태아 세포 3개와 잇는 과정을 세 프로토콜에 걸쳐 누적한다.
+ *
+ * 태아 세포 55개와 오가노이드 세포 45개(프로토콜당 15개)의 8개 조합 유전자 발현 행렬을 고정 난수 씨앗으로
+ * 만들고, 태아 참조 아틀라스에 고정된 2x8 선형 투영 행렬 W로 모든 좌표를 계산한다.
+ * 각 오가노이드 세포의 2차원 최근접 태아 세포 3개(k = 3), 누적 대응 횟수, 영역별 대응 수,
+ * 마지막 요약의 유전자별 최댓값은 모두 아래 코드에서 직접 계산한다. 값은 모두 모의 데이터다.
+ */
+(() => {
+  const { clamp, mix, phase, seeded } = motion
+  const TAU = Math.PI * 2
+
+  /* ---- 색 팔레트 ---- */
+  const BG = '#e9eeee'
+  const INK = [38, 56, 58]
+  const MUTED = [92, 108, 110]
+  const MARK = [255, 205, 72]
+  const MARK_EDGE = [196, 146, 18]
+  const TEAL = [45, 106, 106]
+  const NAVY = [60, 84, 136]
+  const PURPLE = [150, 112, 168]
+  const MANY = [200, 85, 27]      // match:many (#C8551B)
+  const MANY_EDGE = [110, 41, 8]
+  const FEW = [247, 197, 159]     // match:few (#F7C59F)
+  const FEW_EDGE = [126, 70, 34]
+  const EMPTY_EDGE = [122, 138, 140]
+  const ORGANOID_FILL = '#E3E0D6' // tissue:organoid
+
+  const PROTO = [
+    { id: 0, name: 'Guided 피질', short: '피질', shape: 'diamond', color: TEAL, lobed: false },
+    { id: 1, name: 'Guided midbrain', short: 'midbrain', shape: 'triangle', color: NAVY, lobed: false },
+    { id: 2, name: 'Unguided', short: 'unguided', shape: 'square', color: PURPLE, lobed: true },
+  ]
+
+  const REGIONS = [
+    { key: 'dt', name: 'Dorsal telencephalon', lines: ['Dorsal', 'telencephalon'], neuro: true, total: 10 },
+    { key: 'mb', name: 'Midbrain', lines: ['Midbrain'], neuro: true, total: 10 },
+    { key: 'th', name: 'Thalamus', lines: ['Thalamus'], neuro: true, total: 10 },
+    { key: 'cb', name: '소뇌', lines: ['소뇌'], neuro: true, total: 10 },
+    { key: 'vasc', name: 'Vascular endothelial cell', lines: ['Vascular', 'endothelial cell'], neuro: false, total: 5 },
+    { key: 'imm', name: 'Immune cell', lines: ['Immune cell'], neuro: false, total: 5 },
+    { key: 'ery', name: 'Erythrocyte', lines: ['Erythrocyte'], neuro: false, total: 5 },
+  ]
+
+  const rgba = ([r, g, b], a = 1) => `rgba(${r},${g},${b},${a})`
+  const geneColor = (gi) => (gi < 4 ? TEAL : gi === 4 ? MANY : EMPTY_EDGE)
+
+  /* ---- 8개 조합 유전자 모델 + 2x8 선형 투영 + 3-NN 계산 ---- */
+  // g0: neuroectoderm 공통, g1: 앞쪽 기울기, g2: diencephalon/midbrain, g3: 뒤쪽 기울기,
+  // g4: 덜 대표되는 subtype 특이화, g5: vascular endothelial, g6: immune, g7: erythrocyte
+  const BASE = {
+    dt_acc: [0.89, 0.92, 0.10, 0.04, 0.12, 0.03, 0.03, 0.03],
+    dt_sub: [0.89, 0.92, 0.10, 0.04, 0.88, 0.03, 0.03, 0.03],
+    th_acc: [0.89, 0.48, 0.82, 0.15, 0.12, 0.03, 0.03, 0.03],
+    th_sub: [0.89, 0.48, 0.82, 0.15, 0.88, 0.03, 0.03, 0.03],
+    mb_acc: [0.89, 0.12, 0.82, 0.55, 0.12, 0.03, 0.03, 0.03],
+    mb_sub: [0.89, 0.12, 0.82, 0.55, 0.88, 0.03, 0.03, 0.03],
+    cb_acc: [0.89, 0.04, 0.10, 0.92, 0.12, 0.03, 0.03, 0.03],
+    cb_sub: [0.89, 0.04, 0.10, 0.92, 0.88, 0.03, 0.03, 0.03],
+    vasc:   [0.04, 0.03, 0.03, 0.03, 0.03, 0.92, 0.03, 0.03],
+    imm:    [0.04, 0.03, 0.03, 0.03, 0.03, 0.03, 0.92, 0.03],
+    ery:    [0.04, 0.03, 0.03, 0.03, 0.03, 0.03, 0.03, 0.92],
+  }
+
+  // 태아 참조 아틀라스에 고정된 2x8 선형 투영 행렬 W
+  const W_MAT = [
+    [0.00, -1.00, -0.04, 1.08, 0.00, -0.78, 0.00, 0.78],
+    [0.55,  0.00,  0.00, 0.00, 0.88, -0.52, -0.52, -0.52],
+  ]
+  const project2D = (g) => [
+    W_MAT[0].reduce((s, w, i) => s + w * g[i], 0),
+    W_MAT[1].reduce((s, w, i) => s + w * g[i], 0),
+  ]
+
+  const DATA = (() => {
+    const r = seeded(5)
+    const fetalSpec = [
+      ['dt', false, 'dt_acc', 8],
+      ['dt', true,  'dt_sub', 2],
+      ['th', false, 'th_acc', 4],
+      ['th', true,  'th_sub', 6],
+      ['mb', false, 'mb_acc', 4],
+      ['mb', true,  'mb_sub', 6],
+      ['cb', false, 'cb_acc', 4],
+      ['cb', true,  'cb_sub', 6],
+      ['vasc', false, 'vasc', 5],
+      ['imm',  false, 'imm',  5],
+      ['ery',  false, 'ery',  5],
+    ]
+    const fetal = []
+    for (const [region, isSub, key, count] of fetalSpec) {
+      const base = BASE[key]
+      const isNon = key === 'vasc' || key === 'imm' || key === 'ery'
+      for (let i = 0; i < count; i++) {
+        let best = null
+        for (let tries = 0; tries < 80; tries++) {
+          const g = base.map((v, gi) => {
+            let lo, hi
+            if (!isNon) {
+              if (gi === 0) { lo = v - 0.09; hi = v + 0.08 }
+              else if (gi === 1 || gi === 3) { lo = v - 0.085; hi = v + 0.085 }
+              else if (gi === 2) { lo = v - 0.08; hi = v + 0.08 }
+              else if (gi === 4) { lo = isSub ? 0.80 : 0.06; hi = isSub ? 0.97 : 0.21 }
+              else { lo = 0.01; hi = 0.05 }
+            } else {
+              if (gi === 0) { lo = 0.01; hi = 0.07 }
+              else if (gi === 1 || gi === 3) { lo = 0.00; hi = 0.12 }
+              else if (gi === 2 || gi === 4) { lo = 0.01; hi = 0.07 }
+              else if (v > 0.5) { lo = 0.80; hi = 0.98 }
+              else { lo = 0.01; hi = 0.07 }
+            }
+            return clamp(lo + r() * (hi - lo))
+          })
+          const [x, y] = project2D(g)
+          const dMin = fetal.reduce((m, f) => Math.min(m, Math.hypot((f.x - x) * 0.92, (f.y - y) * 1.15)), 99)
+          if (!best || dMin > best.dMin) best = { g, x, y, dMin }
+          if (dMin >= 0.09) break
+        }
+        fetal.push({ id: fetal.length, region, isSub, key, g: best.g, x: best.x, y: best.y })
+      }
+    }
+
+    // 세 프로토콜 각 15개: Guided 피질 15(dt), Guided midbrain 15(mb 13 + cb 2), Unguided 15(dt 4, th 4, mb 4, cb 3)
+    const orgPlan = [
+      ...Array(15).fill([0, 'dt_acc']),
+      ...Array(10).fill([1, 'mb_acc']),
+      [1, 'cb_acc'],
+      ...Array(2).fill([1, 'mb_acc']),
+      [1, 'cb_acc'],
+      [1, 'mb_acc'],
+      [2, 'dt_acc'], [2, 'th_acc'], [2, 'mb_acc'], [2, 'cb_acc'],
+      [2, 'th_acc'], [2, 'dt_acc'], [2, 'cb_acc'], [2, 'mb_acc'],
+      [2, 'dt_acc'], [2, 'th_acc'], [2, 'mb_acc'], [2, 'cb_acc'],
+      [2, 'th_acc'], [2, 'dt_acc'], [2, 'mb_acc'],
+    ]
+    const org = orgPlan.map(([proto, key], idx) => {
+      const base = BASE[key]
+      const g = base.map((v, gi) => {
+        if (gi === 0) return clamp(v + (r() * 2 - 1) * 0.08)
+        if (gi === 1 || gi === 3) return clamp(v + (r() * 2 - 1) * 0.09)
+        if (gi === 2) return clamp(v + (r() * 2 - 1) * 0.08)
+        if (gi === 4) return clamp(0.06 + r() * 0.14)
+        return clamp(0.01 + r() * 0.04)
+      })
+      const [x, y] = project2D(g)
+      return { id: idx, proto, key, g, x, y }
+    })
+
+    // 대표 세포(Guided 피질 1번, Guided midbrain 1번)는 같은 프로토콜 안의 세포 중
+    // 3개 최근접 이웃 선이 겹치지 않고 가장 또렷하게 벌어지는 세포를 맨 앞에 둔다(전체 집합과 계산값 불변).
+    ;[org[0], org[6]] = [org[6], org[0]]
+    ;[org[15], org[16]] = [org[16], org[15]]
+
+    // 2차원 유클리드 거리 기준 3-NN 계산
+    for (const o of org) {
+      o.nn = fetal
+        .map((f, i) => [Math.hypot(o.x - f.x, o.y - f.y), i])
+        .sort((a, b) => a[0] - b[0])
+        .slice(0, 3)
+        .map(([, i]) => i)
+    }
+
+    // 전체 45개 투영 후 누적 대응 횟수 및 유전자별 최댓값 계산
+    const finalHits = new Array(fetal.length).fill(0)
+    for (const o of org) for (const fi of o.nn) finalHits[fi]++
+
+    const orgMax = Array.from({ length: 8 }, (_, gi) => Math.max(...org.map((o) => o.g[gi])))
+    const unmatchedFetal = fetal.filter((_, i) => finalHits[i] === 0)
+    const unmatchedMax = Array.from({ length: 8 }, (_, gi) => Math.max(...unmatchedFetal.map((f) => f.g[gi])))
+
+    // 영역별 중심 x (이름표 위치 계산용)
+    const regCenterX = {}
+    for (const reg of REGIONS) {
+      const pts = fetal.filter((f) => f.region === reg.key)
+      regCenterX[reg.key] = pts.reduce((s, p) => s + p.x, 0) / pts.length
+    }
+
+    // 구간 경계 y (점선 띠와 외 기원 경계선 위치 계산용)
+    const subMinY = Math.min(...fetal.filter((f) => f.isSub).map((f) => f.y))
+    const accMaxY = Math.max(...fetal.filter((f) => !f.isSub && f.region !== 'vasc' && f.region !== 'imm' && f.region !== 'ery').map((f) => f.y))
+    const accMinY = Math.min(...fetal.filter((f) => !f.isSub && f.region !== 'vasc' && f.region !== 'imm' && f.region !== 'ery').map((f) => f.y))
+    const nonMaxY = Math.max(...fetal.filter((f) => f.region === 'vasc' || f.region === 'imm' || f.region === 'ery').map((f) => f.y))
+    const nonMinY = Math.min(...fetal.filter((f) => f.region === 'vasc' || f.region === 'imm' || f.region === 'ery').map((f) => f.y))
+    const subMaxY = Math.max(...fetal.filter((f) => f.isSub).map((f) => f.y))
+    const allX = [...fetal.map((f) => f.x), ...org.map((o) => o.x)]
+    const xMin = Math.min(...allX)
+    const xMax = Math.max(...allX)
+
+    // 도입부 대표 태아 세포 2개 (Dorsal telencephalon accessible 1개, Immune cell 1개)
+    const introDT = fetal.findIndex((f) => f.key === 'dt_acc')
+    const introImm = fetal.findIndex((f) => f.key === 'imm')
+
+    return {
+      fetal, org, finalHits, orgMax, unmatchedMax, regCenterX,
+      subMinY, subMaxY, accMaxY, accMinY, nonMaxY, nonMinY, xMin, xMax,
+      introDT, introImm,
+    }
+  })()
+
+  /* ---- 시각표 (총 34초) ---- */
+  const T = {
+    introEnd: 3.5,
+    p0Start: 3.5,
+    p0Batch: 9.5,
+    p0End: 13.5,
+    p1Start: 13.5,
+    p1Batch: 17.5,
+    p1End: 21.5,
+    p2Start: 21.5,
+    p2End: 28.5,
+    end: 34.0,
+  }
+
+  // 각 오가노이드 세포의 [출발, 도착, 이웃노랑종료] 시각
+  // 모든 세포가 비행을 끝까지 마치고 착지 뒤 3-NN 노란 선을 표시한 뒤 28.5초 전에 종료한다.
+  const SCHEDULE = DATA.org.map((_, i) => {
+    if (i === 0) return { launch: 4.5, land: 6.1, glowEnd: 8.9, rep: true }
+    if (i < 15) {
+      const k = i - 1 // 0..13
+      const launch = 9.55 + k * 0.24
+      return { launch, land: launch + 0.20, glowEnd: launch + 0.52, rep: false }
+    }
+    if (i === 15) return { launch: 14.1, land: 15.3, glowEnd: 17.1, rep: true }
+    if (i < 30) {
+      const k = i - 16 // 0..13
+      const launch = 17.55 + k * 0.24
+      return { launch, land: launch + 0.20, glowEnd: launch + 0.52, rep: false }
+    }
+    const k = i - 30 // 0..14
+    const launch = 21.65 + k * 0.41
+    return { launch, land: launch + 0.24, glowEnd: Math.min(28.30, launch + 0.68), rep: false }
+  })
+
+  /* ---- 배치 계산 ---- */
+  let P
+  function setup({ narrow, font }) {
+    if (!narrow) {
+      // 넓은 배치: 722 x 540 (3열: 왼쪽 166, 가운데 324, 오른쪽 192)
+      P = {
+        W: 722, H: 540, narrow: false, font,
+        protoCard: { x: 10, y: 38, w: 166, h: 198 },
+        geneCard:  { x: 10, y: 246, w: 166, h: 284 },
+        mapCard:   { x: 186, y: 38, w: 324, h: 492 },
+        barCard:   { x: 520, y: 38, w: 192, h: 492 },
+        plot: { x0: 210, x1: 498, y0: 84, y1: 432, padX: 22, topY: 146, botY: 380, rFetal: 4.15, rOrg: 5.8 },
+      }
+    } else {
+      // 좁은 배치: 350 x 986 (4단 세로 배치, 카드 폭 334, latent space 세로 여유 확보)
+      P = {
+        W: 350, H: 986, narrow: true, font,
+        protoCard: { x: 8, y: 48, w: 334, h: 86 },
+        geneCard:  { x: 8, y: 142, w: 334, h: 168 },
+        mapCard:   { x: 8, y: 318, w: 334, h: 418 },
+        barCard:   { x: 8, y: 744, w: 334, h: 234 },
+        plot: { x0: 30, x1: 330, y0: 358, y1: 664, padX: 18, topY: 422, botY: 620, rFetal: 3.30, rOrg: 4.6 },
+      }
+    }
+  }
+
+  /* ---- 그리기 보조 함수 ---- */
+  function roundRectPath(pen, x, y, w, h, r) {
+    pen.beginPath()
+    pen.moveTo(x + r, y)
+    pen.arcTo(x + w, y, x + w, y + h, r)
+    pen.arcTo(x + w, y + h, x, y + h, r)
+    pen.arcTo(x, y + h, x, y, r)
+    pen.arcTo(x, y, x + w, y, r)
+    pen.closePath()
+  }
+
+  function card(pen, { x, y, w, h }) {
+    pen.save()
+    pen.shadowColor = 'rgba(38,56,58,0.10)'
+    pen.shadowBlur = 8
+    pen.shadowOffsetY = 2
+    pen.fillStyle = '#FFFFFF'
+    roundRectPath(pen, x, y, w, h, 8)
+    pen.fill()
+    pen.restore()
+    pen.save()
+    pen.strokeStyle = 'rgba(38,56,58,0.13)'
+    pen.lineWidth = 1
+    roundRectPath(pen, x, y, w, h, 8)
+    pen.stroke()
+    pen.restore()
+  }
+
+  function label(pen, x, y, str, { size = 12, weight = 600, align = 'left', color = INK, alpha = 1 } = {}) {
+    if (alpha <= 0) return
+    pen.save()
+    pen.font = `${weight} ${size}px ${P.font}`
+    pen.textAlign = align
+    pen.textBaseline = 'alphabetic'
+    pen.fillStyle = rgba(color, alpha)
+    pen.fillText(str, x, y)
+    pen.restore()
+  }
+
+  /** 오가노이드 아이콘: 그림 27-2a 스타일 (Guided 매끈한 둥근 모양, Unguided 볼록한 여러 엽) */
+  function drawOrganoid(pen, cx, cy, r, lobed, active = false) {
+    pen.save()
+    pen.translate(cx, cy)
+    pen.beginPath()
+    if (!lobed) {
+      const steps = 40
+      for (let i = 0; i <= steps; i++) {
+        const a = (i / steps) * TAU
+        const rr = r * (1 + 0.06 * Math.cos(2 * a - 0.5) + 0.04 * Math.sin(3 * a + 0.4))
+        const px = Math.cos(a) * rr
+        const py = Math.sin(a) * rr * 0.92
+        if (i === 0) pen.moveTo(px, py)
+        else pen.lineTo(px, py)
+      }
+    } else {
+      const steps = 64
+      for (let i = 0; i <= steps; i++) {
+        const a = (i / steps) * TAU
+        const rr = r * (0.94 + 0.16 * Math.abs(Math.sin(3.5 * a + 0.25)))
+        const px = Math.cos(a) * rr
+        const py = Math.sin(a) * rr * 0.94
+        if (i === 0) pen.moveTo(px, py)
+        else pen.lineTo(px, py)
+      }
+    }
+    pen.closePath()
+    pen.fillStyle = ORGANOID_FILL
+    pen.fill()
+    pen.strokeStyle = rgba(INK, active ? 0.95 : 0.78)
+    pen.lineWidth = active ? 1.4 : 1.1
+    pen.stroke()
+    // 내부 부드러운 명암 주름 한 줄
+    pen.strokeStyle = rgba(INK, 0.18)
+    pen.lineWidth = 0.8
+    pen.beginPath()
+    pen.arc(-r * 0.15, -r * 0.08, r * 0.42, 0.3, 2.2)
+    pen.stroke()
+    pen.restore()
+  }
+
+  /** 프로토콜 기호: ◇(마름모), △(세모), □(네모) */
+  function drawMarker(pen, shape, x, y, r, color, { fillAlpha = 0.12, strokeAlpha = 0.72, lineWidth = 1.2 } = {}) {
+    pen.save()
+    pen.translate(x, y)
+    pen.beginPath()
+    if (shape === 'diamond') {
+      pen.moveTo(0, -r)
+      pen.lineTo(r * 0.92, 0)
+      pen.lineTo(0, r)
+      pen.lineTo(-r * 0.92, 0)
+    } else if (shape === 'triangle') {
+      pen.moveTo(0, -r * 1.05)
+      pen.lineTo(r * 0.98, r * 0.78)
+      pen.lineTo(-r * 0.98, r * 0.78)
+    } else {
+      const s = r * 0.82
+      pen.rect(-s, -s, s * 2, s * 2)
+    }
+    pen.closePath()
+    if (fillAlpha > 0) {
+      pen.fillStyle = rgba(color, fillAlpha)
+      pen.fill()
+    }
+    if (strokeAlpha > 0) {
+      pen.strokeStyle = rgba(color, strokeAlpha)
+      pen.lineWidth = lineWidth
+      pen.lineJoin = 'round'
+      pen.stroke()
+    }
+    pen.restore()
+  }
+
+  /** 태아 세포 원: 0회 흰 점선 원, 1~2회 연한 주황 실선 원, 3회+ 진한 주황 실선 원 */
+  function drawFetalCell(pen, x, y, r, hits) {
+    pen.save()
+    pen.beginPath()
+    pen.arc(x, y, r, 0, TAU)
+    if (hits <= 0) {
+      pen.fillStyle = '#FFFFFF'
+      pen.fill()
+      pen.setLineDash([2.4, 2.0])
+      pen.strokeStyle = rgba(EMPTY_EDGE, 0.95)
+      pen.lineWidth = 1.25
+      pen.stroke()
+    } else if (hits <= 2) {
+      pen.fillStyle = rgba(FEW, 1)
+      pen.fill()
+      pen.strokeStyle = rgba(FEW_EDGE, 0.95)
+      pen.lineWidth = 1.2
+      pen.stroke()
+    } else {
+      pen.fillStyle = rgba(MANY, 1)
+      pen.fill()
+      pen.strokeStyle = rgba(MANY_EDGE, 0.95)
+      pen.lineWidth = 1.2
+      pen.stroke()
+    }
+    pen.restore()
+  }
+
+  /** latent space (x, y) -> 캔버스 픽셀 좌표 */
+  function toScreen(lx, ly) {
+    const { x0, x1, padX, topY, botY } = P.plot
+    const sx = mix(x0 + padX, x1 - padX, (lx - DATA.xMin) / (DATA.xMax - DATA.xMin))
+    const sy = mix(botY, topY, (ly - DATA.nonMinY) / (DATA.subMaxY - DATA.nonMinY))
+    return [sx, sy]
+  }
+
+  /** 프로토콜 카드 내 오가노이드 아이콘 중심 좌표 */
+  function protoAnchor(protoId) {
+    const c = P.protoCard
+    if (!P.narrow) {
+      return [c.x + 28, c.y + 56 + protoId * 52]
+    }
+    const bw = 102
+    const gap = 6
+    const bx = c.x + 8 + protoId * (bw + gap)
+    return [bx + bw / 2, c.y + 58]
+  }
+
+  /* ---- 현재 시각의 상태 계산 (순수 time 함수) ---- */
+  function computeState(time) {
+    const hits = new Array(DATA.fetal.length).fill(0)
+    const protoCount = [0, 0, 0]
+    let totalLanded = 0
+    const activeOrgs = []
+    const activeIds = new Set()
+
+    for (let i = 0; i < DATA.org.length; i++) {
+      const s = SCHEDULE[i]
+      if (time >= s.land) {
+        totalLanded++
+        protoCount[DATA.org[i].proto]++
+        for (const fi of DATA.org[i].nn) hits[fi]++
+      }
+      if (time >= s.launch && time < s.glowEnd && time < T.p2End) {
+        const glowFade = s.rep ? 0.35 : 0.16
+        const item = {
+          idx: i,
+          rep: s.rep,
+          flight: phase(time, s.launch, s.land),
+          glow: time < s.land ? 1 : 1 - phase(time, s.glowEnd - glowFade, s.glowEnd),
+          connected: time >= s.land ? phase(time, s.land, Math.min(s.glowEnd - 0.05, s.land + (s.rep ? 0.55 : 0.08))) : 0,
+        }
+        activeOrgs.push(item)
+        activeIds.add(i)
+      }
+    }
+
+    // 대표 세포가 출발 직전(예열 단계)에도 왼쪽 아래 막대와 노란 강조를 보여 줌
+    let preLaunch = null
+    if (time >= T.p0Start && time < SCHEDULE[0].launch) {
+      preLaunch = { idx: 0, alpha: phase(time, T.p0Start, T.p0Start + 0.45) }
+    } else if (time >= T.p1Start && time < SCHEDULE[15].launch) {
+      preLaunch = { idx: 15, alpha: phase(time, T.p1Start, T.p1Start + 0.35) }
+    }
+
+    // 영역별 대응 수 집계
+    const regStats = {}
+    for (const reg of REGIONS) regStats[reg.key] = { total: reg.total, matched: 0, many: 0, few: 0 }
+    for (let i = 0; i < DATA.fetal.length; i++) {
+      const st = regStats[DATA.fetal[i].region]
+      if (hits[i] >= 3) { st.matched++; st.many++ }
+      else if (hits[i] >= 1) { st.matched++; st.few++ }
+    }
+
+    // 현재 활성 프로토콜
+    let activeProto = -1
+    if (time >= T.p0Start && time < T.p0End) activeProto = 0
+    else if (time >= T.p1Start && time < T.p1End) activeProto = 1
+    else if (time >= T.p2Start && time < T.p2End) activeProto = 2
+
+    return { hits, protoCount, totalLanded, activeOrgs, activeIds, preLaunch, regStats, activeProto }
+  }
+
+  /* ---- 패널 1: 오가노이드 프로토콜 카드 ---- */
+  function drawProtoCard(pen, time, st) {
+    const c = P.protoCard
+    card(pen, c)
+    const done = time >= T.p2End
+
+    if (!P.narrow) {
+      label(pen, c.x + 12, c.y + 21, '오가노이드 프로토콜', { size: 12, weight: 700 })
+      PROTO.forEach((p, idx) => {
+        const ry = c.y + 32 + idx * 52
+        const isActive = st.activeProto === idx
+        const isDone = st.protoCount[idx] === 15
+        // 행 배경
+        pen.save()
+        roundRectPath(pen, c.x + 8, ry, c.w - 16, 46, 6)
+        if (isActive) {
+          pen.fillStyle = rgba(p.color, 0.10)
+          pen.fill()
+          pen.strokeStyle = rgba(p.color, 0.72)
+          pen.lineWidth = 1.3
+          pen.stroke()
+        } else if (isDone) {
+          pen.fillStyle = rgba(p.color, 0.05)
+          pen.fill()
+          pen.strokeStyle = rgba(p.color, 0.28)
+          pen.lineWidth = 1
+          pen.stroke()
+        } else {
+          pen.fillStyle = 'rgba(233,238,238,0.45)'
+          pen.fill()
+          pen.strokeStyle = 'rgba(38,56,58,0.08)'
+          pen.lineWidth = 1
+          pen.stroke()
+        }
+        pen.restore()
+
+        const [ax, ay] = protoAnchor(idx)
+        // 예열 중 대표 세포가 나오는 노란 강조 (마지막 정지 화면에는 0)
+        if (!done && st.preLaunch && DATA.org[st.preLaunch.idx].proto === idx) {
+          pen.save()
+          pen.fillStyle = rgba(MARK, 0.42 * st.preLaunch.alpha)
+          pen.beginPath()
+          pen.arc(ax, ay, 17, 0, TAU)
+          pen.fill()
+          pen.restore()
+        }
+        drawOrganoid(pen, ax, ay, 12.5, p.lobed, isActive || isDone)
+
+        // 프로토콜 이름 + 기호 + 세포 수
+        const tx = c.x + 48
+        label(pen, tx, ry + 19, p.name, {
+          size: idx === 1 ? 11.2 : 11.8,
+          weight: isActive || isDone ? 700 : 600,
+          color: isActive || isDone ? INK : MUTED,
+        })
+        drawMarker(pen, p.shape, tx + 6, ry + 34, 5.2, p.color, {
+          fillAlpha: isActive || isDone ? 0.25 : 0.08,
+          strokeAlpha: isActive || isDone ? 0.95 : 0.45,
+          lineWidth: 1.4,
+        })
+        const cntText = isActive
+          ? `${st.protoCount[idx]}/15`
+          : isDone ? '15개 완료' : '15개'
+        label(pen, tx + 16, ry + 38, cntText, {
+          size: 11,
+          weight: isActive ? 700 : 400,
+          color: isActive ? p.color : MUTED,
+        })
+      })
+    } else {
+      // 좁은 배치: 가로 3칸
+      label(pen, c.x + 10, c.y + 18, '오가노이드 프로토콜', { size: 11.5, weight: 700 })
+      const bw = 102
+      const gap = 6
+      PROTO.forEach((p, idx) => {
+        const bx = c.x + 8 + idx * (bw + gap)
+        const by = c.y + 25
+        const bh = 53
+        const isActive = st.activeProto === idx
+        const isDone = st.protoCount[idx] === 15
+        pen.save()
+        roundRectPath(pen, bx, by, bw, bh, 6)
+        if (isActive) {
+          pen.fillStyle = rgba(p.color, 0.10)
+          pen.fill()
+          pen.strokeStyle = rgba(p.color, 0.72)
+          pen.lineWidth = 1.3
+          pen.stroke()
+        } else if (isDone) {
+          pen.fillStyle = rgba(p.color, 0.05)
+          pen.fill()
+          pen.strokeStyle = rgba(p.color, 0.28)
+          pen.lineWidth = 1
+          pen.stroke()
+        } else {
+          pen.fillStyle = 'rgba(233,238,238,0.45)'
+          pen.fill()
+          pen.strokeStyle = 'rgba(38,56,58,0.08)'
+          pen.lineWidth = 1
+          pen.stroke()
+        }
+        pen.restore()
+
+        label(pen, bx + bw / 2, by + 17, p.name, {
+          size: 11,
+          weight: isActive || isDone ? 700 : 600,
+          align: 'center',
+          color: isActive || isDone ? INK : MUTED,
+        })
+
+        // 아래 줄: 작은 오가노이드 + 기호 + 15개
+        const cy = by + 37
+        if (!done && st.preLaunch && DATA.org[st.preLaunch.idx].proto === idx) {
+          pen.save()
+          pen.fillStyle = rgba(MARK, 0.45 * st.preLaunch.alpha)
+          pen.beginPath()
+          pen.arc(bx + 20, cy, 11, 0, TAU)
+          pen.fill()
+          pen.restore()
+        }
+        drawOrganoid(pen, bx + 20, cy, 8.2, p.lobed, isActive || isDone)
+        drawMarker(pen, p.shape, bx + 40, cy, 4.8, p.color, {
+          fillAlpha: isActive || isDone ? 0.25 : 0.08,
+          strokeAlpha: isActive || isDone ? 0.95 : 0.45,
+          lineWidth: 1.3,
+        })
+        const cntText = isActive || isDone ? `${st.protoCount[idx]}/15` : '15개'
+        label(pen, bx + 49, cy + 4, cntText, {
+          size: 11,
+          weight: isActive || isDone ? 700 : 400,
+          color: isActive ? p.color : MUTED,
+        })
+      })
+    }
+  }
+
+  /* ---- 패널 2: 8개 유전자 발현 비교 카드 ---- */
+  function resolveGeneRows(time, st) {
+    // 0~3.5초: 태아 세포 2개 (Dorsal telencephalon 대 Immune cell)
+    if (time < T.introEnd) {
+      const show = phase(time, 0.35, 0.95)
+      return {
+        mode: 'intro',
+        alpha: show,
+        highlightTop: 0,
+        summaryShade: 0,
+        top: { title: 'Dorsal telencephalon', badge: 'fetal', values: DATA.fetal[DATA.introDT].g, alpha: show },
+        bot: { title: 'Immune cell', badge: 'fetal', values: DATA.fetal[DATA.introImm].g, alpha: phase(time, 0.85, 1.45) },
+      }
+    }
+    // 28.5~34초: 전체 최댓값 요약 (노란 강조 없음)
+    if (time >= T.p2End) {
+      const a = phase(time, T.p2End, T.p2End + 0.55)
+      return {
+        mode: 'summary',
+        alpha: 1,
+        highlightTop: 0,
+        summaryShade: a,
+        top: { title: '오가노이드 45개 최댓값', badge: 'none', values: DATA.orgMax, alpha: 1 },
+        bot: { title: '빈자리 태아 세포 최댓값', badge: 'none', values: DATA.unmatchedMax, alpha: 1 },
+      }
+    }
+    // 3.5~28.5초: 현재(또는 직전) 투영 세포와 가장 가까운 태아 세포 1개
+    // 대표 세포(0, 15번)는 예열·비행 중 아래 줄을 비웠다가 착지 시 드러내고,
+    // 배치 구간에서는 가장 최근 착지한 세포 쌍을 유지해 아래 줄이 빈 채로 깜빡이지 않게 한다.
+    let idx = 0
+    let connected = 0
+    let hi = 0
+    const repActive = st.activeOrgs.find((a) => a.rep)
+    if (st.preLaunch) {
+      idx = st.preLaunch.idx
+      connected = 0
+      hi = st.preLaunch.alpha
+    } else if (repActive) {
+      idx = repActive.idx
+      connected = repActive.connected
+      hi = repActive.glow
+    } else {
+      const landedActive = [...st.activeOrgs].reverse().find((a) => a.flight >= 1)
+      if (landedActive) {
+        idx = landedActive.idx
+        connected = Math.max(0.85, landedActive.connected)
+        hi = Math.max(...st.activeOrgs.map((a) => a.glow))
+      } else {
+        // 직전에 착지한 세포(단, Unguided 첫 세포 착지 전 짧은 비행 동안은 첫 Unguided 세포 표시)
+        let lastLanded = -1
+        for (let i = DATA.org.length - 1; i >= 0; i--) {
+          if (time >= SCHEDULE[i].land) { lastLanded = i; break }
+        }
+        if (st.activeOrgs.length > 0 && lastLanded < 30 && time >= T.p2Start) {
+          idx = st.activeOrgs[0].idx
+          connected = 0
+          hi = st.activeOrgs[0].glow
+        } else if (lastLanded >= 0) {
+          idx = lastLanded
+          connected = 1
+          hi = st.activeOrgs.length > 0 ? Math.max(...st.activeOrgs.map((a) => a.glow)) : 0
+        }
+      }
+    }
+    const o = DATA.org[idx]
+    const p = PROTO[o.proto]
+    const f = DATA.fetal[o.nn[0]]
+    return {
+      mode: 'pair',
+      alpha: 1,
+      highlightTop: hi,
+      summaryShade: 0,
+      top: { title: `${p.name} 세포`, badge: p.shape, badgeColor: p.color, values: o.g, alpha: 1 },
+      bot: { title: '가장 가까운 태아 세포', badge: 'matched', values: f.g, alpha: connected },
+    }
+  }
+
+  function drawBarRow(pen, x, y, w, h, row, highlightAlpha) {
+    // 행 제목
+    let tx = x
+    if (row.badge === 'fetal') {
+      drawFetalCell(pen, x + 5, y + 7, 4.2, 0)
+      tx = x + 13
+    } else if (row.badge === 'matched') {
+      drawFetalCell(pen, x + 5, y + 7, 4.2, 1)
+      tx = x + 13
+    } else if (row.badge === 'diamond' || row.badge === 'triangle' || row.badge === 'square') {
+      drawMarker(pen, row.badge, x + 5, y + 7, 4.8, row.badgeColor, { fillAlpha: 0.25, strokeAlpha: 0.95, lineWidth: 1.3 })
+      tx = x + 14
+    }
+    label(pen, tx, y + 11, row.title, {
+      size: 11,
+      weight: 600,
+      color: row.alpha > 0.1 ? INK : MUTED,
+      alpha: Math.max(0.35, row.alpha),
+    })
+
+    // 막대 영역
+    const bx0 = x
+    const byTop = y + 18
+    const barMaxH = h - 34
+    const byBase = byTop + barMaxH
+
+    // 활성 오가노이드 세포일 때만 노란 형광 틀
+    if (highlightAlpha > 0.01) {
+      pen.save()
+      roundRectPath(pen, bx0 - 4, byTop - 3, w + 8, barMaxH + 20, 5)
+      pen.fillStyle = rgba(MARK, 0.16 * highlightAlpha)
+      pen.fill()
+      pen.strokeStyle = rgba(MARK, 0.92 * highlightAlpha)
+      pen.lineWidth = 1.6
+      pen.stroke()
+      pen.restore()
+    }
+
+    // 8개 막대 위치 계산 (4|5, 5|6 사이 살짝 넓힘)
+    const groupGap = P.narrow ? 12 : 7
+    const normalGap = P.narrow ? 7 : 3.5
+    const bw = (w - normalGap * 5 - groupGap * 2) / 8
+
+    // 기준선
+    pen.save()
+    pen.strokeStyle = rgba(INK, 0.25)
+    pen.lineWidth = 1
+    pen.beginPath()
+    pen.moveTo(bx0, byBase + 0.5)
+    pen.lineTo(bx0 + w, byBase + 0.5)
+    pen.stroke()
+    // 상단 옅은 가이드선
+    pen.strokeStyle = rgba(INK, 0.08)
+    pen.setLineDash([2, 2])
+    pen.beginPath()
+    pen.moveTo(bx0, byTop + 0.5)
+    pen.lineTo(bx0 + w, byTop + 0.5)
+    pen.stroke()
+    pen.restore()
+
+    let cx = bx0
+    for (let gi = 0; gi < 8; gi++) {
+      const val = row.values[gi] * row.alpha
+      const bh = Math.max(val > 0.01 ? 1.5 : 0, val * barMaxH)
+      if (bh > 0) {
+        pen.save()
+        pen.fillStyle = rgba(geneColor(gi), 0.88 * row.alpha)
+        pen.fillRect(cx, byBase - bh, bw, bh)
+        pen.restore()
+      }
+      label(pen, cx + bw / 2, byBase + 13, String(gi + 1), {
+        size: 11,
+        weight: 400,
+        align: 'center',
+        color: MUTED,
+      })
+      cx += bw + (gi === 3 || gi === 4 ? groupGap : normalGap)
+    }
+  }
+
+  function drawGeneCard(pen, time, st) {
+    const c = P.geneCard
+    card(pen, c)
+    const rows = resolveGeneRows(time, st)
+
+    if (!P.narrow) {
+      label(pen, c.x + 12, c.y + 21, '유전자 발현 (모의)', { size: 12, weight: 700 })
+      const innerX = c.x + 12
+      const innerW = c.w - 24
+
+      // 마지막 요약에서 유전자 5~8 대비 음영 (중립 회색, 노란색 아님)
+      if (rows.summaryShade > 0) {
+        const groupGap = 7, normalGap = 3.5
+        const bw = (innerW - normalGap * 5 - groupGap * 2) / 8
+        const x5 = innerX + 4 * bw + 3 * normalGap + groupGap - 3.5
+        const x8End = innerX + innerW + 3.5
+        pen.save()
+        roundRectPath(pen, x5, c.y + 48, x8End - x5, 192, 4)
+        pen.fillStyle = `rgba(122,138,140,${0.09 * rows.summaryShade})`
+        pen.fill()
+        pen.restore()
+      }
+
+      drawBarRow(pen, innerX, c.y + 32, innerW, 96, rows.top, rows.highlightTop)
+
+      // 두 줄 사이 옅은 구분선
+      pen.save()
+      pen.strokeStyle = 'rgba(38,56,58,0.10)'
+      pen.lineWidth = 1
+      pen.beginPath()
+      pen.moveTo(innerX, c.y + 134)
+      pen.lineTo(innerX + innerW, c.y + 134)
+      pen.stroke()
+      pen.restore()
+
+      drawBarRow(pen, innerX, c.y + 142, innerW, 96, rows.bot, 0)
+
+      // 그룹 표지 (2줄 깔끔히 배치)
+      const ly1 = c.y + 256
+      const ly2 = c.y + 273
+      pen.fillStyle = rgba(TEAL)
+      pen.fillRect(innerX, ly1 - 8, 8, 8)
+      label(pen, innerX + 12, ly1, '1~4 영역', { size: 11, weight: 600, color: TEAL })
+
+      pen.fillStyle = rgba(MANY)
+      pen.fillRect(innerX + 74, ly1 - 8, 8, 8)
+      label(pen, innerX + 86, ly1, '5 subtype', { size: 11, weight: 600, color: MANY })
+
+      pen.fillStyle = rgba(EMPTY_EDGE)
+      pen.fillRect(innerX, ly2 - 8, 8, 8)
+      label(pen, innerX + 12, ly2, '6~8 외 기원', { size: 11, weight: 600, color: MUTED })
+    } else {
+      label(pen, c.x + 10, c.y + 18, '유전자 발현 (모의)', { size: 11.5, weight: 700 })
+      const innerX = c.x + 12
+      const innerW = c.w - 24
+
+      if (rows.summaryShade > 0) {
+        const groupGap = 12, normalGap = 7
+        const bw = (innerW - normalGap * 5 - groupGap * 2) / 8
+        const x5 = innerX + 4 * bw + 3 * normalGap + groupGap - 5
+        const x8End = innerX + innerW + 5
+        pen.save()
+        roundRectPath(pen, x5, c.y + 40, x8End - x5, 104, 4)
+        pen.fillStyle = `rgba(122,138,140,${0.09 * rows.summaryShade})`
+        pen.fill()
+        pen.restore()
+      }
+
+      drawBarRow(pen, innerX, c.y + 24, innerW, 56, rows.top, rows.highlightTop)
+      drawBarRow(pen, innerX, c.y + 86, innerW, 56, rows.bot, 0)
+
+      // 하단 1줄 그룹 표지
+      const ly = c.y + 158
+      pen.fillStyle = rgba(TEAL)
+      pen.fillRect(innerX, ly - 8, 8, 8)
+      label(pen, innerX + 12, ly, '1~4 영역', { size: 11, weight: 600, color: TEAL })
+
+      pen.fillStyle = rgba(MANY)
+      pen.fillRect(innerX + 94, ly - 8, 8, 8)
+      label(pen, innerX + 106, ly, '5 subtype', { size: 11, weight: 600, color: MANY })
+
+      pen.fillStyle = rgba(EMPTY_EDGE)
+      pen.fillRect(innerX + 198, ly - 8, 8, 8)
+      label(pen, innerX + 210, ly, '6~8 외 기원', { size: 11, weight: 600, color: MUTED })
+    }
+  }
+
+  /* ---- 패널 3: 태아 뇌 latent space + 고정 범례 ---- */
+  function drawMapCard(pen, time, st) {
+    const c = P.mapCard
+    const pl = P.plot
+    card(pen, c)
+    const done = time >= T.p2End
+
+    if (!P.narrow) {
+      label(pen, c.x + 12, c.y + 21, '임신 1분기 태아 뇌 latent space', { size: 12.2, weight: 700 })
+      label(pen, c.x + 12, c.y + 37, '원 하나가 태아 세포 하나', { size: 11, weight: 400, color: MUTED })
+    } else {
+      label(pen, c.x + 10, c.y + 18, '임신 1분기 태아 뇌 latent space', { size: 11.5, weight: 700 })
+      label(pen, c.x + 10, c.y + 33, '원 하나가 태아 세포 하나', { size: 11, weight: 400, color: MUTED })
+    }
+
+    // 축선 (눈금 숫자 없음)
+    pen.save()
+    pen.strokeStyle = rgba(INK, 0.38)
+    pen.lineWidth = 1.1
+    pen.beginPath()
+    pen.moveTo(pl.x0, pl.y0)
+    pen.lineTo(pl.x0, pl.y1)
+    pen.lineTo(pl.x1, pl.y1)
+    pen.stroke()
+    pen.restore()
+
+    // 축 이름
+    label(pen, (pl.x0 + pl.x1) / 2, pl.y1 + 15, 'Latent space 축 1', {
+      size: 11, weight: 400, align: 'center', color: MUTED,
+    })
+    pen.save()
+    pen.translate(pl.x0 - 11, (pl.y0 + pl.y1) / 2)
+    pen.rotate(-Math.PI / 2)
+    label(pen, 0, 0, '축 2', { size: 11, weight: 400, align: 'center', color: MUTED })
+    pen.restore()
+
+    // 구역 계산 (덜 대표되는 subtype 점선 띠는 아래쪽 accessible에 가깝게 두어 위쪽 원과 충분한 여백 확보)
+    const [, subBandY] = toScreen(0, mix(DATA.accMaxY, DATA.subMinY, 0.34))
+    const [, nonDivY] = toScreen(0, (DATA.accMinY + DATA.nonMaxY) / 2)
+    const [, subTopPx] = toScreen(0, DATA.subMaxY)
+    const [, nonBotPx] = toScreen(0, DATA.nonMinY)
+
+    // Neuroectoderm 기원 구역 이름표
+    label(pen, pl.x0 + 6, pl.y0 + 13, 'Neuroectoderm 기원', { size: 11, weight: 700, color: TEAL })
+
+    // 4개 뇌 영역 이름표 (상단 세포 위쪽에 깔끔하게 배치)
+    const topLabelY = subTopPx - (P.narrow ? 14 : 18)
+    const dtX = toScreen(DATA.regCenterX.dt, 0)[0]
+    const thX = toScreen(DATA.regCenterX.th, 0)[0]
+    const mbX = toScreen(DATA.regCenterX.mb, 0)[0]
+    const cbX = toScreen(DATA.regCenterX.cb, 0)[0]
+
+    // Dorsal / telencephalon 2줄 (좌측 여백 넘치지 않게 x 하한 보정)
+    const dtLx = Math.max(pl.x0 + 40, dtX + 2)
+    label(pen, dtLx, topLabelY - 12, 'Dorsal', { size: 11, weight: 600, align: 'center', color: INK })
+    label(pen, dtLx, topLabelY + 1, 'telencephalon', { size: 11, weight: 600, align: 'center', color: INK })
+    label(pen, thX, topLabelY - 12, 'Thalamus', { size: 11, weight: 600, align: 'center', color: INK })
+    label(pen, mbX, topLabelY - 12, 'Midbrain', { size: 11, weight: 600, align: 'center', color: INK })
+    label(pen, cbX, topLabelY - 12, '소뇌', { size: 11, weight: 600, align: 'center', color: INK })
+
+    // 덜 대표되는 subtype 가로 점선 띠
+    pen.save()
+    pen.strokeStyle = rgba(MANY, 0.35)
+    pen.lineWidth = 1
+    pen.setLineDash([4, 3])
+    pen.beginPath()
+    pen.moveTo(pl.x0 + 4, subBandY)
+    pen.lineTo(pl.x1 - 4, subBandY)
+    pen.stroke()
+    pen.restore()
+    label(pen, pl.x1 - 4, subBandY - 5, '덜 대표되는 subtype (유전자 5 높음)', {
+      size: 11, weight: 400, align: 'right', color: FEW_EDGE,
+    })
+
+    // Neuroectoderm 외 기원 경계선과 이름표
+    pen.save()
+    pen.strokeStyle = 'rgba(38,56,58,0.18)'
+    pen.lineWidth = 1
+    pen.beginPath()
+    pen.moveTo(pl.x0 + 4, nonDivY)
+    pen.lineTo(pl.x1 - 4, nonDivY)
+    pen.stroke()
+    pen.restore()
+    label(pen, pl.x0 + 6, nonDivY + 15, 'Neuroectoderm 외 기원', { size: 11, weight: 700, color: MUTED })
+
+    // 아래쪽 3개 외 기원 세포 이름표
+    const vascX = Math.max(pl.x0 + 48, toScreen(DATA.regCenterX.vasc, 0)[0])
+    const immX = toScreen(DATA.regCenterX.imm, 0)[0]
+    const eryX = Math.min(pl.x1 - 36, toScreen(DATA.regCenterX.ery, 0)[0])
+    const botLabelY = nonBotPx + (P.narrow ? 15 : 17)
+    label(pen, vascX, botLabelY, 'Vascular', { size: 11, weight: 600, align: 'center', color: MUTED })
+    label(pen, vascX, botLabelY + 13, 'endothelial cell', { size: 11, weight: 600, align: 'center', color: MUTED })
+    label(pen, immX, botLabelY, 'Immune cell', { size: 11, weight: 600, align: 'center', color: MUTED })
+    label(pen, eryX, botLabelY, 'Erythrocyte', { size: 11, weight: 600, align: 'center', color: MUTED })
+
+    // 1층 (뒤쪽): 투영 완료된 오가노이드 기호 (얇은 윤곽선, 태아 세포를 가리지 않음)
+    for (let i = 0; i < DATA.org.length; i++) {
+      if (time < SCHEDULE[i].land) continue
+      if (st.activeIds.has(i)) continue
+      const o = DATA.org[i]
+      const [ox, oy] = toScreen(o.x, o.y)
+      const p = PROTO[o.proto]
+      drawMarker(pen, p.shape, ox, oy, pl.rOrg, p.color, {
+        fillAlpha: 0.12,
+        strokeAlpha: 0.68,
+        lineWidth: 1.2,
+      })
+    }
+
+    // 도입부 (0.4~3.2초): 태아 세포 2개(Dorsal telencephalon, Immune cell) 옅은 강조 링 (노란색 아님)
+    if (time < T.introEnd) {
+      const a1 = phase(time, 0.35, 0.85) * (1 - phase(time, 3.0, 3.45))
+      const a2 = phase(time, 0.85, 1.35) * (1 - phase(time, 3.0, 3.45))
+      if (a1 > 0) {
+        const [fx, fy] = toScreen(DATA.fetal[DATA.introDT].x, DATA.fetal[DATA.introDT].y)
+        pen.save()
+        pen.strokeStyle = rgba(TEAL, 0.85 * a1)
+        pen.fillStyle = rgba(TEAL, 0.14 * a1)
+        pen.lineWidth = 1.8
+        pen.beginPath()
+        pen.arc(fx, fy, pl.rFetal + 5.5, 0, TAU)
+        pen.fill()
+        pen.stroke()
+        pen.restore()
+      }
+      if (a2 > 0) {
+        const [fx, fy] = toScreen(DATA.fetal[DATA.introImm].x, DATA.fetal[DATA.introImm].y)
+        pen.save()
+        pen.strokeStyle = rgba(EMPTY_EDGE, 0.9 * a2)
+        pen.fillStyle = rgba(EMPTY_EDGE, 0.16 * a2)
+        pen.lineWidth = 1.8
+        pen.beginPath()
+        pen.arc(fx, fy, pl.rFetal + 5.5, 0, TAU)
+        pen.fill()
+        pen.stroke()
+        pen.restore()
+      }
+    }
+
+    // 2층 (중간): 태아 뇌 아틀라스 세포 55개
+    for (let i = 0; i < DATA.fetal.length; i++) {
+      const f = DATA.fetal[i]
+      const [fx, fy] = toScreen(f.x, f.y)
+      drawFetalCell(pen, fx, fy, pl.rFetal, st.hits[i])
+    }
+
+    // 3층 (맨 앞, 활성 순간에만): 착지한 모든 활성 세포의 3-NN 노란 선 + 기호
+    // 마지막 정지 구간(time >= 28.5)에는 노란 형광을 절대 그리지 않는다.
+    if (!done && st.activeOrgs.length > 0) {
+      for (const act of st.activeOrgs) {
+        if (act.flight < 1 || act.glow <= 0.01) continue
+        const { idx, glow, connected } = act
+        const o = DATA.org[idx]
+        const p = PROTO[o.proto]
+        const [tx, ty] = toScreen(o.x, o.y)
+
+        // 도착한 오가노이드 세포 뒤의 옅은 노란 후광
+        pen.save()
+        pen.fillStyle = rgba(MARK, 0.28 * glow)
+        pen.beginPath()
+        pen.arc(tx, ty, pl.rOrg + 2.6, 0, TAU)
+        pen.fill()
+        pen.restore()
+
+        // 도착 뒤 최근접 태아 세포 3개와 노란 선으로 연결
+        if (connected > 0.01) {
+          for (const fi of o.nn) {
+            const f = DATA.fetal[fi]
+            const [fx, fy] = toScreen(f.x, f.y)
+            const ex = mix(tx, fx, connected)
+            const ey = mix(ty, fy, connected)
+            pen.save()
+            pen.strokeStyle = rgba(MARK_EDGE, 0.72 * glow)
+            pen.lineWidth = 3.2
+            pen.lineCap = 'round'
+            pen.beginPath()
+            pen.moveTo(tx, ty)
+            pen.lineTo(ex, ey)
+            pen.stroke()
+
+            pen.strokeStyle = rgba(MARK, 0.98 * glow)
+            pen.lineWidth = 2.0
+            pen.beginPath()
+            pen.moveTo(tx, ty)
+            pen.lineTo(ex, ey)
+            pen.stroke()
+
+            if (connected > 0.8) {
+              pen.strokeStyle = rgba(MARK, 0.92 * glow)
+              pen.lineWidth = 1.9
+              pen.beginPath()
+              pen.arc(fx, fy, pl.rFetal + 2.2, 0, TAU)
+              pen.stroke()
+            }
+            pen.restore()
+          }
+        }
+
+        // 막 도착한 오가노이드 세포 기호
+        pen.save()
+        pen.strokeStyle = rgba(MARK, 0.98 * glow)
+        pen.lineWidth = 1.7
+        pen.beginPath()
+        pen.arc(tx, ty, pl.rOrg + 2.6, 0, TAU)
+        pen.stroke()
+        pen.restore()
+        drawMarker(pen, p.shape, tx, ty, pl.rOrg + 0.4, p.color, {
+          fillAlpha: 0.78,
+          strokeAlpha: 1,
+          lineWidth: 1.5,
+        })
+      }
+    }
+
+    // 하단 고정 범례 (2줄)
+    const legTop = pl.y1 + 24
+    pen.save()
+    pen.strokeStyle = 'rgba(38,56,58,0.12)'
+    pen.lineWidth = 1
+    pen.beginPath()
+    pen.moveTo(c.x + 12, legTop)
+    pen.lineTo(c.x + c.w - 12, legTop)
+    pen.stroke()
+    pen.restore()
+
+    const lx = c.x + 12
+    const y1 = legTop + 19
+    const y2 = legTop + 40
+    // 1줄: 태아 세포 상태
+    label(pen, lx, y1, '태아 세포:', { size: 11, weight: 700, color: INK })
+    drawFetalCell(pen, lx + 64, y1 - 4, 4.2, 0)
+    label(pen, lx + 73, y1, '0회(빈자리)', { size: 11, weight: 400, color: INK })
+    drawFetalCell(pen, lx + 153, y1 - 4, 4.2, 1)
+    label(pen, lx + 162, y1, '1~2회', { size: 11, weight: 400, color: INK })
+    drawFetalCell(pen, lx + 210, y1 - 4, 4.2, 3)
+    label(pen, lx + 219, y1, '3회+', { size: 11, weight: 400, color: INK })
+
+    // 2줄: 오가노이드 프로토콜 기호
+    label(pen, lx, y2, '오가노이드:', { size: 11, weight: 700, color: INK })
+    drawMarker(pen, 'diamond', lx + 72, y2 - 4, 4.6, TEAL, { fillAlpha: 0.2, strokeAlpha: 0.9, lineWidth: 1.3 })
+    label(pen, lx + 81, y2, '피질', { size: 11, weight: 400, color: INK })
+    drawMarker(pen, 'triangle', lx + 120, y2 - 4, 4.6, NAVY, { fillAlpha: 0.2, strokeAlpha: 0.9, lineWidth: 1.3 })
+    label(pen, lx + 129, y2, 'midbrain', { size: 11, weight: 400, color: INK })
+    drawMarker(pen, 'square', lx + 193, y2 - 4, 4.6, PURPLE, { fillAlpha: 0.2, strokeAlpha: 0.9, lineWidth: 1.3 })
+    label(pen, lx + 202, y2, 'unguided', { size: 11, weight: 400, color: INK })
+  }
+
+  /* ---- 비행 중인 오가노이드 세포 (카드 경계 넘어 최상단 렌더링) ---- */
+  function drawFlyingCell(pen, time, st) {
+    if (time >= T.p2End || st.activeOrgs.length === 0) return
+    for (const act of st.activeOrgs) {
+      if (act.flight >= 1) continue
+      const { idx, flight } = act
+      const o = DATA.org[idx]
+      const p = PROTO[o.proto]
+      const [sx, sy] = protoAnchor(o.proto)
+      const [tx, ty] = toScreen(o.x, o.y)
+      const mx = (sx + tx) / 2
+      const my = Math.min(sy, ty) - (P.narrow ? 18 : 26)
+      const u = 1 - flight
+      const px = u * u * sx + 2 * u * flight * mx + flight * flight * tx
+      const py = u * u * sy + 2 * u * flight * my + flight * flight * ty
+
+      pen.save()
+      pen.strokeStyle = rgba(MARK_EDGE, 0.35)
+      pen.lineWidth = 1.4
+      pen.setLineDash([3, 3])
+      pen.beginPath()
+      pen.moveTo(sx, sy)
+      pen.quadraticCurveTo(mx, my, px, py)
+      pen.stroke()
+      pen.setLineDash([])
+
+      pen.fillStyle = rgba(MARK, 0.5)
+      pen.beginPath()
+      pen.arc(px, py, P.plot.rOrg + 4.2, 0, TAU)
+      pen.fill()
+      pen.strokeStyle = rgba(MARK, 0.98)
+      pen.lineWidth = 1.9
+      pen.stroke()
+      pen.restore()
+
+      drawMarker(pen, p.shape, px, py, P.plot.rOrg + 0.6, p.color, {
+        fillAlpha: 0.82,
+        strokeAlpha: 1,
+        lineWidth: 1.5,
+      })
+    }
+  }
+
+  /* ---- 패널 4: 오른쪽 누적 대응 막대 7개 ---- */
+  function drawBarCard(pen, time, st) {
+    const c = P.barCard
+    card(pen, c)
+
+    if (!P.narrow) {
+      label(pen, c.x + 12, c.y + 21, '대응된 태아 세포', { size: 12.2, weight: 700 })
+      label(pen, c.x + 12, c.y + 37, '3개 프로토콜 누적 (총 45개)', { size: 11, weight: 400, color: MUTED })
+
+      const bx = c.x + 12
+      const bw = 128
+      const numX = c.x + c.w - 12
+
+      label(pen, bx, c.y + 58, 'Neuroectoderm 기원', { size: 11, weight: 700, color: TEAL })
+
+      REGIONS.forEach((reg, idx) => {
+        const yBase = idx < 4
+          ? c.y + 68 + idx * 52
+          : c.y + 310 + (idx - 4) * 52
+        if (idx === 4) {
+          pen.save()
+          pen.strokeStyle = 'rgba(38,56,58,0.12)'
+          pen.lineWidth = 1
+          pen.beginPath()
+          pen.moveTo(bx, c.y + 278)
+          pen.lineTo(numX, c.y + 278)
+          pen.stroke()
+          pen.restore()
+          label(pen, bx, c.y + 297, 'Neuroectoderm 외 기원', { size: 11, weight: 700, color: MUTED })
+        }
+
+        const rSt = st.regStats[reg.key]
+        label(pen, bx, yBase + 13, reg.name, {
+          size: reg.key === 'vasc' ? 11.2 : 11.6,
+          weight: 600,
+          color: rSt.matched > 0 ? INK : MUTED,
+        })
+
+        // 100% 빈 점선 바탕 막대 (0회 빈자리 표현)
+        const by = yBase + 21
+        const bh = 15
+        pen.save()
+        pen.fillStyle = '#FFFFFF'
+        pen.fillRect(bx, by, bw, bh)
+        pen.setLineDash([2.5, 2])
+        pen.strokeStyle = rgba(EMPTY_EDGE, 0.85)
+        pen.lineWidth = 1.1
+        pen.strokeRect(bx + 0.5, by + 0.5, bw - 1, bh - 1)
+        pen.restore()
+
+        // 진한 주황(3회+) + 연한 주황(1~2회) 채움
+        const wMany = (rSt.many / rSt.total) * bw
+        const wFew = (rSt.few / rSt.total) * bw
+        if (wMany > 0) {
+          pen.fillStyle = rgba(MANY)
+          pen.fillRect(bx, by, wMany, bh)
+        }
+        if (wFew > 0) {
+          pen.fillStyle = rgba(FEW)
+          pen.fillRect(bx + wMany, by, wFew, bh)
+        }
+        if (wMany + wFew > 0) {
+          pen.save()
+          pen.strokeStyle = rgba(MANY_EDGE, 0.75)
+          pen.lineWidth = 1.1
+          pen.strokeRect(bx + 0.5, by + 0.5, wMany + wFew - 1, bh - 1)
+          pen.restore()
+        }
+
+        // 오른쪽 대응 수 (예: 8/10, 0/5)
+        label(pen, numX, by + 12, `${rSt.matched}/${rSt.total}`, {
+          size: 12,
+          weight: 700,
+          align: 'right',
+          color: rSt.matched > 0 ? INK : MUTED,
+        })
+      })
+
+      // 하단 누적 투영 수
+      label(pen, bx, c.y + c.h - 14, `투영된 오가노이드 세포: ${st.totalLanded}/45`, {
+        size: 11, weight: 400, color: MUTED,
+      })
+    } else {
+      label(pen, c.x + 10, c.y + 18, '대응된 태아 세포', { size: 11.5, weight: 700 })
+      label(pen, c.x + c.w - 10, c.y + 18, `누적 ${st.totalLanded}/45개`, {
+        size: 11, weight: 400, align: 'right', color: MUTED,
+      })
+
+      const lx = c.x + 10
+      const bx = c.x + 170
+      const bw = 114
+      const numX = c.x + c.w - 10
+
+      REGIONS.forEach((reg, idx) => {
+        const yRow = idx < 4
+          ? c.y + 38 + idx * 27
+          : c.y + 156 + (idx - 4) * 26
+        if (idx === 4) {
+          pen.save()
+          pen.strokeStyle = 'rgba(38,56,58,0.12)'
+          pen.lineWidth = 1
+          pen.beginPath()
+          pen.moveTo(lx, c.y + 141)
+          pen.lineTo(numX, c.y + 141)
+          pen.stroke()
+          pen.restore()
+        }
+
+        const rSt = st.regStats[reg.key]
+        label(pen, lx, yRow + 11, reg.name, {
+          size: 11,
+          weight: 600,
+          color: rSt.matched > 0 ? INK : MUTED,
+        })
+
+        const by = yRow + 1
+        const bh = 13
+        pen.save()
+        pen.fillStyle = '#FFFFFF'
+        pen.fillRect(bx, by, bw, bh)
+        pen.setLineDash([2.5, 2])
+        pen.strokeStyle = rgba(EMPTY_EDGE, 0.85)
+        pen.lineWidth = 1.05
+        pen.strokeRect(bx + 0.5, by + 0.5, bw - 1, bh - 1)
+        pen.restore()
+
+        const wMany = (rSt.many / rSt.total) * bw
+        const wFew = (rSt.few / rSt.total) * bw
+        if (wMany > 0) {
+          pen.fillStyle = rgba(MANY)
+          pen.fillRect(bx, by, wMany, bh)
+        }
+        if (wFew > 0) {
+          pen.fillStyle = rgba(FEW)
+          pen.fillRect(bx + wMany, by, wFew, bh)
+        }
+        if (wMany + wFew > 0) {
+          pen.save()
+          pen.strokeStyle = rgba(MANY_EDGE, 0.75)
+          pen.lineWidth = 1.05
+          pen.strokeRect(bx + 0.5, by + 0.5, wMany + wFew - 1, bh - 1)
+          pen.restore()
+        }
+
+        label(pen, numX, yRow + 11, `${rSt.matched}/${rSt.total}`, {
+          size: 11.5,
+          weight: 700,
+          align: 'right',
+          color: rSt.matched > 0 ? INK : MUTED,
+        })
+      })
+    }
+  }
+
+  /* ---- 메인 그리기 ---- */
+  function paint(pen, time) {
+    const { W, H, narrow } = P
+    pen.globalAlpha = 1
+    pen.setLineDash([])
+    pen.fillStyle = BG
+    pen.fillRect(0, 0, W, H)
+
+    // 상단 고정 제목과 모의 데이터 표기
+    if (!narrow) {
+      label(pen, 12, 24, '인간 오가노이드 (배양) → 인간 태아 뇌 아틀라스 (임신 1분기)', { size: 12.5, weight: 700 })
+      label(pen, W - 12, 24, '모의 데이터', { size: 12, weight: 400, align: 'right', color: MUTED })
+    } else {
+      label(pen, 10, 21, '인간 오가노이드 (배양)', { size: 12, weight: 700 })
+      label(pen, W - 10, 21, '모의 데이터', { size: 11, weight: 400, align: 'right', color: MUTED })
+      label(pen, 10, 38, '→ 인간 태아 뇌 아틀라스 (임신 1분기)', { size: 11.5, weight: 600, color: TEAL })
+    }
+
+    const st = computeState(time)
+    drawProtoCard(pen, time, st)
+    drawGeneCard(pen, time, st)
+    drawMapCard(pen, time, st)
+    drawBarCard(pen, time, st)
+    drawFlyingCell(pen, time, st)
+  }
+
+  /* ---- 재생기 연결 ---- */
+  conceptAnimation({
+    seconds: T.end,
+    size: ({ narrow }) => (narrow ? [350, 986] : [722, 540]),
+    setup,
+    paint,
+    caption(time) {
+      if (time < T.introEnd) return '임신 1분기 인간 태아 뇌 아틀라스의 세포 55개를 유전자 8개의 발현 양상에 따라 latent space에 놓았다. 발현 양상이 비슷한 태아 세포끼리 가까이 모이고 다른 기원의 세포는 멀리 떨어진다.'
+      if (time < T.p0Batch) return 'Guided 피질 오가노이드의 세포 하나를 여러 유전자의 발현 양상에 따라 같은 latent space에 투영한다. 가장 가까운 태아 세포 3개와 이어져 대응 횟수가 기록된다.'
+      if (time < T.p0End) return 'Guided 피질 오가노이드의 세포 15개를 모두 투영하면 dorsal telencephalon 태아 세포 대부분이 대응되지만 일부 subtype은 빈자리로 남는다. 한 가지 프로토콜만 투영하면 다른 영역도 모두 비어 있다.'
+      if (time < T.p1Batch) return 'Guided midbrain 오가노이드의 세포를 투영하면 발현 양상이 맞는 midbrain 자리에 놓인다. 가장 가까운 태아 세포 3개와 이어져 대응이 기록된다.'
+      if (time < T.p1End) return 'Guided midbrain 오가노이드의 세포 15개를 모두 투영하면 midbrain 한쪽과 이웃한 소뇌 일부가 채워진다. 목표 영역의 guided 프로토콜을 투영해도 영역 안의 다른 subtype은 빈자리로 남는다.'
+      if (time < T.p2End) return 'Unguided 오가노이드의 세포는 여러 뇌 영역에 흩어져 전용 guided 프로토콜을 넣지 않은 thalamus와 소뇌의 일부도 채운다. 그러나 유전자 5~8이 낮아 각 영역의 미대응 subtype과 neuroectoderm 외 세포는 채워지지 않는다.'
+      return '세 프로토콜의 세포 45개를 모두 투영해도 각 뇌 영역 안의 일부 subtype은 빈자리로 남는다. Neuroectoderm에서 오지 않는 vascular endothelial cell과 immune cell과 erythrocyte는 어느 프로토콜에서도 대응이 0이다.'
+    },
+    alt: () => '배양한 인간 오가노이드 세 프로토콜(Guided 피질, Guided midbrain, Unguided)의 세포 45개를 임신 1분기 인간 태아 뇌 아틀라스 세포 55개의 latent space에 투영하고 최근접 이웃 3개와 잇는다. Dorsal telencephalon은 8/10, midbrain과 thalamus와 소뇌는 각 4/10이 채워지지만 영역 내 덜 대표되는 subtype과 neuroectoderm 외 기원 세포(vascular endothelial cell, immune cell, erythrocyte 각 0/5)는 빈자리로 남는다. 모의 데이터.',
+  })
+})()
+</script>
+</body>
+</html>
