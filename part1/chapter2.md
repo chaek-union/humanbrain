@@ -50,7 +50,7 @@
 
 PCW = 수정 후 주수 (post-conceptional weeks).
 
-![그림 2-1. Kang et al. 2011의 표본 설계](../assets/figures/chapter2_figure1_v2.png)
+![그림 2-1. Kang et al. 2011의 표본 설계](../assets/figures/chapter2_figure1_v3.png)
 
 **그림 2-1. Kang et al. 2011의 표본 설계.** (a) 채취한 16개 뇌 영역. 신피질 11개 영역은 주황색, 나머지 5개 영역은 갈색이다. V1C는 외측면과 내측면에 모두 표시했다. 점선은 뇌 표면이나 단면에서 직접 보이지 않는 영역의 대략적인 위치다. 약어는 위의 표에 풀어 두었다. (b) 측정 과정. 조직 표본 1,340개의 RNA는 exon array로, 공여자 57명의 DNA는 SNP chip으로 분석했다(M은 100만). (c) 15개 발달 시기. 칸의 너비와 뇌의 크기는 실제 기간이나 실제 크기에 비례하지 않는다. mo는 개월이다. (Kang et al. 2011의 Table 1과 Table 2를 바탕으로 그림)
 
