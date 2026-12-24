@@ -9,7 +9,7 @@ Kang et al. 2011 연구([Chapter 2](chapter2.md))는 인간 뇌의 전사체를 
 
 각 표본에서 LMD로 분리한 해부학적 영역은 약 300개에 달했다. 연구진은 영역마다 RNA를 추출하고 증폭한 뒤 마이크로어레이로 분석했다. 피질뿐 아니라 해마, 편도체, 시상, 소뇌, 뇌간의 여러 하위 구조들도 포함되었다. 유전자 발현 측정에는 약 6만 개의 탐침을 올린 맞춤 제작 칩인 custom 64K Agilent 마이크로어레이를 사용했다. 발달 중인 신피질에서는 RefSeq에 주석이 달린 유전자의 약 95%가 발현되는 것으로 검출되었다. 같은 칩으로 분석한 성인 뇌에서는 84%였다. 다만 두 자료는 표본을 얻은 영역과 연구가 다르다. 연구진은 MRI(자기공명영상, magnetic resonance imaging)와 DWI(확산 강조 영상, diffusion weighted imaging) 자료도 함께 공개했다. 나이가 비슷한 다른 태아 뇌 3개를 고해상도로 촬영한 것으로 전사체 자료와 함께 뇌의 구조를 확인할 수 있는 해부학 참고 자료다.
 
-![그림 3-1. 태아 뇌에서 층별 RNA를 얻는 과정](../assets/figures/chapter3_figure1.png)
+![그림 3-1. 태아 뇌에서 층별 RNA를 얻는 과정](../assets/figures/chapter3_figure1_v2.png)
 
 **그림 3-1. 태아 뇌에서 층별 RNA를 얻는 과정.** 왼쪽 반구의 절편을 PEN 막 슬라이드에 올리고 원하는 층만 레이저로 잘라 RNA를 추출한 뒤 마이크로어레이로 분석했다. 15주와 21주 표본의 오른쪽 반구 절편은 ISH에 사용해 층별로 많이 발현되는 유전자의 위치를 조직에서 확인했다. 뇌 절편의 분홍색은 피질판 쪽, 청록색은 뇌실을 둘러싼 발아 층 쪽이다. 수정 후 주 수(post-conceptual weeks)는 pcw로 적었다. (Miller et al. 2014의 Figure 1을 바탕으로 다시 그림)
 
@@ -18,9 +18,9 @@ Kang et al. 2011 연구([Chapter 2](chapter2.md))는 인간 뇌의 전사체를 
 
 연구진은 발달 중인 피질을 아홉 개의 층으로 나누어 잘랐고 층마다 뚜렷한 발현 특징을 확인했다. 성인의 대뇌 피질은 여섯 개의 층으로 구성되어 있지만 발달 중인 태아 피질에는 이 여섯 층이 아직 완성되지 않은 상태에서 뉴런을 만들고 이주시키는 여러 개의 임시적인 구획(transient zones)이 존재한다. 연구진이 나눈 아홉 개 층은 뇌실 쪽부터 VZ, 안쪽 뇌실하대(inner subventricular zone, SZi), 바깥쪽 뇌실하대(outer subventricular zone, SZo), 중간대(intermediate zone, IZ), 판밑층(subplate, SP), 안쪽 피질판(inner cortical plate, CPi), 바깥쪽 피질판(outer cortical plate, CPo), 변연대(marginal zone, MZ), 그리고 뇌를 덮는 연막(pia) 바로 아래의 연막하 과립층(subpial granular zone, SG)이었다(그림 3-2). SVZ를 SZi와 SZo 두 층으로 나눈 것이다. 이 중 성인 피질의 층으로 이어지는 것은 1층이 되는 MZ와 2~6층이 되는 CP이고 VZ, SVZ, SP 같은 층들은 발달이 끝나면 층으로 남지 않는다. 건물을 짓는 동안에만 세워 두는 비계와 비슷하다. 층 사이의 차이는 표본 전체를 비교했을 때에도 드러났다. 비지도 분석(unsupervised analysis)이란 컴퓨터에게 "이것은 VZ, 저것은 SVZ"라고 미리 알려주지 않고 데이터의 유사도만으로 표본을 나누거나 배열하도록 하는 방식이다. 비지도 분석의 하나인 다차원 척도법(multidimensional scaling)으로 모든 유전자의 발현값을 써서 표본들을 2차원에 배열하자 전구세포가 분열하는 발아 층(germinal zones)인 VZ, SZi, SZo의 표본과 분열을 마친 세포가 많은 층의 표본이 첫 번째 축을 따라 갈라졌다. 층의 이름표를 써서 층 사이의 차이가 가장 큰 유전자 100개를 고른 뒤 군집화(clustering)하자 16주와 21주 모두에서 표본들이 자신이 속한 층에 따라 묶였다.
 
-![그림 3-2. 임신 중기 태아 피질의 아홉 층과 층별 마커 유전자](../assets/figures/chapter3_figure2.png)
+![그림 3-2. 임신 중기 태아 피질의 아홉 층과 층별 마커 유전자](../assets/figures/chapter3_figure2_v2.png)
 
-**그림 3-2. 임신 중기 태아 피질의 아홉 층과 층별 마커 유전자.** 왼쪽은 각 층에 많은 세포이고 오른쪽의 점은 21주 표본의 ISH에서 신호가 보인 위치를 단순하게 나타낸 것이다. 점은 층 전체의 신호를 뜻하며 특정 세포의 위치가 아니다. 원본 ISH에서는 SZo와 SZi를 나누어 표시하지 않았으므로 *EOMES*와 *PAX6*의 점도 두 층에 고르게 그렸다. 이 층들은 태아기의 구획이며 성인 피질의 1~6층과 다르다. Radial glia의 돌기는 신경발생 초기의 모양으로 그렸다(그림 3-3 설명 참조). 층의 두께는 실제 비율이 아니고 논문에서 절제하지 않은 섬유층 두 개는 뺐다. (Miller et al. 2014의 Figure 2를 바탕으로 다시 그림)
+**그림 3-2. 임신 중기 태아 피질의 아홉 층과 층별 마커 유전자.** 가운데 기둥에는 각 층에 많은 세포를 그렸고 오른쪽의 점은 21주 표본의 ISH에서 신호가 보인 위치를 단순하게 나타낸 것이다. 점은 층 전체의 신호를 뜻하며 특정 세포의 위치가 아니다. 원본 ISH에서는 SZo와 SZi를 나누어 표시하지 않았으므로 *EOMES*와 *PAX6*의 점도 두 층에 고르게 그렸다. 이 층들은 태아기의 구획이며 성인 피질의 1~6층과 다르다. 수정 후 21주(임신 주 수로 약 23주)의 피질이므로 VZ의 radial glia는 돌기가 SZo에서 끝나는 truncated radial glia(tRG)로 그렸다([Chapter 9](../part3/chapter9.md); Nowakowski et al. 2016). 층의 두께는 실제 비율이 아니고 논문에서 절제하지 않은 섬유층 두 개는 뺐다. (Miller et al. 2014의 Figure 2를 바탕으로 다시 그림)
 
 연구진은 21주 표본 두 개에서 공통으로 특정 층에 많이 발현되는 유전자(layer-enriched genes)를 약 2,000개 찾았다. 층마다 그 층에 특이적인 유전자가 있었지만 SZi의 발현 양상은 이웃한 SZo, VZ와 겹치는 경향이 있었다. 연구진은 이 유전자들 중 일부를 골라 ISH로도 같은 층에서 발현되는지 확인했다. MZ와 SG에서는 [*CALB2*](https://www.genecards.org/cgi-bin/carddisp.pl?gene=CALB2)(단백질 이름은 calretinin)가 높이 발현되었는데 *CALB2*는 피질 바깥쪽 경계에 위치하는 Cajal-Retzius cell(카잘-레치우스 세포)의 마커다. 이 세포들은 리엘린(reelin)이라는 단백질을 분비하여 뉴런이 층을 이루는 과정에 관여하고 피질 층화가 완성된 후에는 대부분 사라진다. *LMO4*는 CPo와 CPi에서, *FOXP1*은 CPi에서 신호가 나타났다. VZ에서는 [*GFAP*](https://www.genecards.org/cgi-bin/carddisp.pl?gene=GFAP)(glial fibrillary acidic protein)가 발현되었는데 연구진은 이 신호가 radial glia(방사 글리아)를 표시하는 것으로 보았다. 신경발생 초기의 radial glia는 한쪽 끝이 뇌실 표면에, 다른 쪽 끝이 피질 표면에 붙어 있는 긴 세포다. 뉴런을 만드는 전구세포이면서 새로 태어난 뉴런들이 뇌의 깊은 곳에서 피질 바깥쪽으로 이동할 때 사다리처럼 이동 경로가 된다. 발아 층에서는 neural progenitor cell(신경 전구세포, NPC)에서 발현되는 *PAX6*와 [*EOMES*](https://www.genecards.org/cgi-bin/carddisp.pl?gene=EOMES)(단백질 이름은 TBR2)가 높게 나타났다. *PAX6*는 주로 radial glia에서, *EOMES*는 주로 intermediate progenitor cell(중간 전구세포, IPC)에서 발현된다고 알려져 있다(Englund et al. 2005). 이 마커들은 이전부터 알려져 있었지만 이 연구에서는 신피질의 약 25개 영역마다 아홉 층을 따로 잘라 발현을 한꺼번에 비교했다.
 
@@ -31,9 +31,9 @@ Kang et al. 2011 연구([Chapter 2](chapter2.md))는 인간 뇌의 전사체를 
 
 SVZ의 바깥쪽과 안쪽을 비교한 결과는 예상과 달랐다. 인간의 바깥쪽 SVZ, 곧 SZo는 outer radial glia(바깥쪽 방사 글리아, oRG)라는 전구세포가 많이 존재하는 구역이다. 이 oRG는 피질 표면 쪽으로 뻗은 돌기는 있지만 뇌실 표면에는 닿지 않는다는 점에서 VZ의 radial glia와 다르다. 이 세포들은 2010년 인간의 바깥쪽 SVZ에서 보고되었고 피질의 확장에 기여했을 것으로 제안되었다(Fietz et al. 2010; Hansen et al. 2010). 마우스에는 뚜렷한 바깥쪽 SVZ가 없고 oRG도 드물다(그림 3-3; Wang et al. 2011; Pollen et al. 2015). 그런데 Miller et al. 연구에서 SZo와 SZi의 전사체 차이는 작았다. 15주와 16주 표본에서 두 구획 사이에 뚜렷한 차이를 보인 SVZ 유전자는 SZi에 많은 39개와 SZo에 많은 8개뿐이었다. 한 가지 가능한 설명은 oRG와 다른 SVZ 전구세포가 비슷한 유전자 발현 프로그램을 공유하고 소수의 유전자에서만 다르다는 것이다. 혹은 LMD로 분리한 조각 하나에 여러 종류의 세포가 섞여 있어 세포 사이의 차이가 가려졌을 가능성도 배제할 수 없다. 2015년에는 VZ와 SVZ의 세포를 단일 세포 RNA-seq으로 하나씩 분석하자 oRG가 다른 전구세포와 어떤 유전자에서 다른지가 더 구체적으로 드러났다. 이 분석에서 *HOPX*, *TNC*, *PTPRZ1*, *FAM107A*처럼 oRG에서 많이 발현되는 유전자들이 확인되었다(Pollen et al. 2015).
 
-![그림 3-3. 마우스와 인간의 태아 피질에서 전구세포가 있는 층](../assets/figures/chapter3_figure3.png)
+![그림 3-3. 마우스와 인간의 태아 피질에서 전구세포가 있는 층](../assets/figures/chapter3_figure3_v2.png)
 
-**그림 3-3. 마우스와 인간의 태아 피질에서 전구세포가 있는 층.** 인간 피질에는 두꺼운 바깥쪽 SVZ가 있고 그 안에 oRG가 많다. 마우스에는 뚜렷한 바깥쪽 SVZ가 없고 oRG도 드물어 그리지 않았다. 기둥 옆의 띠는 *PAX6*가 주로 발현되는 층이다. 뇌실에 닿는 ventricular radial glia(vRG)는 신경발생 초기의 모양으로 그렸다. 인간에서는 임신 주 수(gestational week)로 17주 무렵부터 이 세포의 돌기가 연막까지 이어지지 않고 바깥쪽 SVZ에서 끝난다(Nowakowski et al. 2016). 두 뇌의 크기, 층의 두께와 세포 수는 실제 비율이 아니다. (Hansen et al. 2010의 Figure 5e와 Miller et al. 2014를 바탕으로 다시 그림)
+**그림 3-3. 마우스와 인간의 태아 피질에서 전구세포가 있는 층.** 인간 피질에는 두꺼운 바깥쪽 SVZ가 있고 그 안에 oRG가 많다. 마우스에는 뚜렷한 바깥쪽 SVZ가 없고 oRG도 드물어 그리지 않았다. 기둥 옆의 띠는 *PAX6*(마우스 *Pax6*)가 주로 발현되는 층이다. 뇌실에 닿는 ventricular radial glia(vRG)는 신경발생 초기의 모양으로 그렸다. 인간에서는 임신 주 수(gestational week)로 17주 무렵부터 이 세포의 돌기가 연막까지 이어지지 않고 바깥쪽 SVZ에서 끝난다(Nowakowski et al. 2016). 두 뇌의 크기, 층의 두께와 세포 수는 실제 비율이 아니다. (Hansen et al. 2010의 Figure 5e와 Miller et al. 2014를 바탕으로 다시 그림)
 
 
 # 전두-측두 전사 구배
