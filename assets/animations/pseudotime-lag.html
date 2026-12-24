@@ -1,0 +1,641 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>한 번씩 측정한 핵에서 pseudotime으로 시간차를 찾는 과정</title>
+</head>
+<body>
+<noscript><img src="pseudotime-lag.png" alt="Pseudotime으로 놓은 핵 24개에서 열린 regulatory region이 먼저 늘고 RNA가 뒤따른다" style="width:100%"></noscript>
+<script src="player.js"></script>
+<script>
+/*
+ * 8장. 핵은 한 번 측정하면 없어진다. 그런데도 regulatory region이 RNA보다 먼저 열린다는 것을 어떻게 아는가.
+ *
+ * 핵 하나를 측정해 열린 regulatory region의 수와 RNA의 수를 표의 한 칸에 적는다. 단계가 서로 다른 핵 24개를 한 번씩
+ * 측정해 측정한 순서대로 놓으면 규칙이 없다. 다른 유전자 여섯 개의 RNA 값으로 칸의 순서를 다시 정하면(pseudotime)
+ * 열린 곳이 먼저 늘고 RNA가 뒤따른다. 순서를 정할 때 열린 곳과 RNA의 값은 쓰지 않는다. 값은 모두 모의 데이터이고,
+ * 순서, 이웃 평균, 절반에 이른 자리는 아래에서 계산한다.
+ */
+(() => {
+  const { clamp, mix, phase, seeded } = motion
+  const INK = [38, 56, 58]
+  const MARK = [255, 205, 72]
+  const DNA = [159, 179, 200]
+  const HISTONE = [207, 207, 207]
+  const OPEN = [0, 160, 135]
+  const RNA = [60, 84, 136]
+  const CAP = [220, 230, 245]
+  const NEURON = [230, 75, 53]
+  const ZONE = [214, 238, 233]
+  const rgba = ([r, g, b], a = 1) => `rgba(${r},${g},${b},${a})`
+  const TAU = Math.PI * 2
+
+  /* ---- 모의 데이터 ---- */
+
+  const N = 24
+  const SITES = 5
+  const rise = (x, mid, k) => 1 / (1 + Math.exp(-(x - mid) * k))
+  const OTHER = [[0.18, -1], [0.36, -1], [0.56, -1], [0.42, 1], [0.64, 1], [0.84, 1]] // 다른 유전자: 바뀌는 때, 줄거나 느는 방향
+  const nuclei = (() => {
+    const r = seeded(163)
+    return Array.from({ length: N }, (_, i) => {
+      const stage = (i + 0.5) / N
+      const site = Array.from({ length: SITES }, (_, k) => r() < 0.03 + 0.94 * rise(stage, 0.36 + 0.03 * (k - 2), 13))
+      let rna = 0
+      for (let k = 0; k < 5; k++) rna += r() < 0.02 + 0.93 * rise(stage, 0.58, 13)
+      const other = OTHER.map(([mid, sign]) => clamp(rise(stage, mid, sign * 11) + (r() - 0.5) * 0.14))
+      return { site, open: site.filter(Boolean).length, rna, other }
+    })
+  })()
+  // Pseudotime: 다른 유전자 여섯 개의 값만으로 정한 순서
+  const score = (d) => d.other[3] + d.other[4] + d.other[5] - d.other[0] - d.other[1] - d.other[2]
+  const byTime = nuclei.map((_, i) => i).sort((a, b) => score(nuclei[a]) - score(nuclei[b]))
+  byTime.forEach((n, i) => (nuclei[n].late = i))
+  const line = (key) =>
+    byTime.map((_, i) => {
+      const near = byTime.slice(Math.max(0, i - 2), i + 3)
+      return near.reduce((s, n) => s + nuclei[n][key], 0) / near.length
+    })
+  /** 최댓값의 절반에 처음 이른 자리(칸의 번호, 소수) */
+  const half = (v) => {
+    const m = Math.max(...v) / 2
+    const i = v.findIndex((e) => e >= m)
+    return { at: i - 1 + (m - v[i - 1]) / (v[i] - v[i - 1]), value: m }
+  }
+  const openLine = line('open')
+  const rnaLine = line('rna')
+  const openHalf = half(openLine)
+  const rnaHalf = half(rnaLine)
+  // 처음 보는 핵: 두 절반 사이에 있고 열린 곳 셋, RNA 하나
+  const FIRST = byTime.find((n, i) => i > openHalf.at && i < rnaHalf.at && nuclei[n].open === 3 && nuclei[n].rna === 1)
+  // 측정한 순서: 처음 보는 핵 다음은 무작위
+  const measured = (() => {
+    const r = seeded(29)
+    return [FIRST, ...nuclei.map((_, i) => [r(), i]).filter(([, i]) => i !== FIRST).sort((a, b) => a[0] - b[0]).map(([, i]) => i)]
+  })()
+  measured.forEach((n, i) => (nuclei[n].early = i))
+
+  /* ---- 시각(초) ---- */
+
+  const T = { adapt: 6.2, lyse: 8.1, copy: 8.9, fall: 10.2, pool: 12.2, count: 13, fill: 17, strip: 17.6, sort: 21.6, sorted: 25.6, line: 26.6, dots: 29, zone: 30.6, back: 31.4, end: 35 }
+  /** 핵의 값이 칸에 닿는 때 */
+  const landed = (n) => {
+    const i = nuclei[n].early
+    if (i === 0) return T.fall + 1.3
+    if (i <= 2) return T.count + 0.85 * i
+    return mix(T.count + 2, T.fill, (i - 2) / (N - 3))
+  }
+
+  /* ---- 배치 ---- */
+
+  let P
+  function setup({ narrow, font }) {
+    P = narrow
+      ? { W: 350, H: 520, cx: 175, cy: 132, start: 240, rx: 166, ry: 100, pitch: 43, nuc: 16, gene: 28, x: 19, w: 13, unit: 12, open: 324, rna: 408, strip: 432, row: 6, axis: 487, pool: [6, 56, 48, 58, 18], again: { x: 175, y: 126, s: 0.62 }, cells: [30, 320, 166] }
+      : { W: 722, H: 480, cx: 361, cy: 142, start: 236, rx: 300, ry: 106, pitch: 80, nuc: 26, gene: 58, x: 134, w: 24, unit: 11.5, open: 322, rna: 388, strip: 398, row: 6.5, axis: 456, pool: [12, 54, 56, 86, 24], again: { x: 420, y: 122, s: 0.6 }, cells: [150, 694, 176] }
+    P.narrow = narrow
+    P.font = font
+  }
+
+  /* ---- 그리는 도구 ---- */
+
+  function text(pen, x, y, str, alpha = 1, { size = 12, weight = 600, align = 'left', color = INK } = {}) {
+    if (alpha <= 0) return
+    pen.font = `${weight} ${size}px ${P.font}`
+    pen.textAlign = align
+    pen.fillStyle = rgba(color, alpha)
+    pen.fillText(str, x, y)
+  }
+  /** 히스톤 원통에 DNA가 두 번 감긴 nucleosome. (x, y)는 바닥의 가운데 */
+  function nucleosome(pen, x, y, w, alpha = 1) {
+    if (alpha <= 0) return
+    const h = w * 0.92
+    const e = w * 0.13
+    pen.save()
+    pen.globalAlpha *= alpha
+    pen.lineWidth = Math.max(0.5, w * 0.035)
+    pen.strokeStyle = rgba(INK)
+    pen.fillStyle = rgba(HISTONE)
+    pen.beginPath()
+    pen.ellipse(x, y - e, w / 2, e, 0, 0, Math.PI)
+    pen.lineTo(x - w / 2, y - h + e)
+    pen.ellipse(x, y - h + e, w / 2, e, 0, Math.PI, TAU)
+    pen.closePath()
+    pen.fill()
+    pen.stroke()
+    pen.beginPath()
+    pen.ellipse(x, y - h + e, w / 2, e, 0, 0, Math.PI)
+    pen.stroke()
+    for (const k of [0.3, 0.55]) {
+      pen.beginPath()
+      pen.ellipse(x, y - h * k, w * 0.57, e, 0, -0.12, Math.PI + 0.12)
+      pen.strokeStyle = rgba(INK)
+      pen.lineWidth = w * 0.15
+      pen.stroke()
+      pen.strokeStyle = rgba(DNA)
+      pen.lineWidth = w * 0.1
+      pen.stroke()
+    }
+    pen.restore()
+  }
+  /** RNA 한 가닥. 왼쪽 끝이 5′ cap이다. copy는 cDNA가 만들어진 정도 */
+  function strand(pen, x, y, s, alpha, copy = 0) {
+    if (alpha <= 0) return
+    pen.save()
+    pen.globalAlpha *= alpha
+    pen.translate(x, y)
+    pen.scale(s, s)
+    pen.lineCap = 'round'
+    const wave = (from, to, dy) => {
+      pen.beginPath()
+      for (let i = from; i <= to; i++) pen.lineTo(i - 22, dy + 4 * Math.sin(i * 0.34))
+      pen.stroke()
+    }
+    pen.strokeStyle = rgba(RNA)
+    pen.lineWidth = 4
+    wave(0, 44, 0)
+    if (copy > 0) {
+      // cDNA는 RNA의 3′ 끝에서 5′ 끝 쪽으로 만들어진다.
+      pen.strokeStyle = rgba(DNA)
+      wave(Math.round(44 * (1 - copy)), 44, 7)
+    }
+    pen.fillStyle = rgba(CAP)
+    pen.strokeStyle = rgba(INK)
+    pen.lineWidth = 1
+    pen.beginPath()
+    pen.arc(-23, 0, 4.2, 0, TAU)
+    pen.fill()
+    pen.stroke()
+    pen.restore()
+  }
+
+  /** 핵 하나. 가운데 (cx, cy), 배율 s. melt는 핵막이 풀린 정도, adapt는 adapter가 붙은 정도 */
+  function nucleus(pen, cx, cy, s, d, { melt = 0, adapt = 0, copy = 0, taken = 0, alpha = 1, labels = 0 } = {}) {
+    if (alpha <= 0) return
+    const { rx, ry, pitch, nuc, gene } = P
+    pen.save()
+    pen.globalAlpha *= alpha
+    pen.translate(cx, cy)
+    pen.scale(s, s)
+    pen.save()
+    pen.globalAlpha *= 1 - melt
+    pen.fillStyle = '#fbfaf8'
+    pen.strokeStyle = rgba(INK, 0.85)
+    pen.lineWidth = 1.6 / Math.sqrt(s)
+    if (melt) pen.setLineDash([16 * (1 - 0.7 * melt), 20 * melt])
+    pen.beginPath()
+    pen.ellipse(0, 0, rx * (1 + 0.05 * melt), ry * (1 + 0.05 * melt), 0, 0, TAU)
+    pen.fill()
+    pen.stroke()
+    pen.restore()
+
+    const x0 = siteX(0) - pitch / 2
+    const y = ry * 0.3
+    const thick = nuc * 0.2
+    pen.save()
+    pen.globalAlpha *= 1 - taken
+    pen.fillStyle = rgba(DNA)
+    pen.strokeStyle = rgba(INK)
+    pen.lineWidth = 0.8
+    const right = x0 + SITES * pitch + nuc * 0.75 + gene
+    pen.beginPath()
+    pen.rect(x0 - nuc * 0.85, y - nuc * 0.36, right - x0 + nuc * 1.3, thick)
+    pen.fill()
+    pen.stroke()
+    pen.fillRect(right - gene, y - nuc * 0.62, gene, nuc * 0.62)
+    pen.strokeRect(right - gene, y - nuc * 0.62, gene, nuc * 0.62)
+    pen.restore()
+    d.site.forEach((open, k) => {
+      const x = siteX(k)
+      if (!open) return
+      const w = pitch - nuc * 1.35
+      const go = taken
+      pen.save()
+      pen.globalAlpha *= 1 - go
+      pen.fillStyle = rgba(OPEN)
+      pen.strokeStyle = rgba(INK)
+      pen.lineWidth = 0.8
+      pen.fillRect(x - w / 2, y - nuc * 0.42, w, thick * 1.6)
+      pen.strokeRect(x - w / 2, y - nuc * 0.42, w, thick * 1.6)
+      if (adapt > 0)
+        for (const side of [-1, 1]) {
+          // adapter: 열린 DNA의 두 끝에 붙는 짧은 DNA
+          const drop = (1 - adapt) * nuc * 1.9
+          pen.save()
+          pen.translate(x + side * w * 0.42, y - nuc * 0.42 - drop)
+          pen.rotate(side * 0.38)
+          pen.globalAlpha *= clamp(adapt * 2)
+          pen.fillStyle = rgba(OPEN)
+          pen.fillRect(-nuc * 0.09, -nuc * 0.66, nuc * 0.18, nuc * 0.66)
+          pen.strokeRect(-nuc * 0.09, -nuc * 0.66, nuc * 0.18, nuc * 0.66)
+          pen.restore()
+        }
+      pen.restore()
+    })
+    pen.save()
+    pen.globalAlpha *= 1 - taken
+    for (let k = 0; k <= SITES; k++) nucleosome(pen, x0 + k * pitch, y, nuc)
+    d.site.forEach((open, k) => open || nucleosome(pen, siteX(k), y, nuc))
+    pen.restore()
+    for (let k = 0; k < d.rna; k++) {
+      const [x, ry2] = rnaAt(k)
+      strand(pen, x, ry2, P.narrow ? 0.8 : 1, 1 - taken, copy)
+    }
+    if (labels > 0) {
+      const f = P.narrow ? 11.5 : 12.5
+      // 다섯 regulatory region의 자리를 하나씩 받친다.
+      pen.strokeStyle = rgba(INK, 0.75 * labels)
+      pen.lineWidth = 1.2
+      for (let k = 0; k < SITES; k++) {
+        const half = (pitch - nuc * 1.35) / 2
+        pen.beginPath()
+        pen.moveTo(siteX(k) - half, y + 6)
+        pen.lineTo(siteX(k) - half, y + 10)
+        pen.lineTo(siteX(k) + half, y + 10)
+        pen.lineTo(siteX(k) + half, y + 6)
+        pen.stroke()
+      }
+      text(pen, (siteX(0) + siteX(4)) / 2, y + (P.narrow ? 26 : 28), 'Regulatory region 다섯 곳', labels, { size: f, align: 'center' })
+      text(pen, right - gene / 2, y + (P.narrow ? 17 : 21), '유전자', labels, { size: f, align: 'center' })
+      const [x, ry2] = rnaAt(0)
+      text(pen, x + (P.narrow ? 26 : 32), ry2 + 5, 'RNA', labels, { size: f, color: RNA })
+      const lift = nuc * (P.narrow ? 1.45 : 1.3)
+      const o = d.site.indexOf(true)
+      const c = d.site.indexOf(false)
+      const la = labels * (1 - clamp(adapt * 3))
+      text(pen, siteX(o), y - lift, '열림', la, { size: f, align: 'center', color: [0, 112, 95] })
+      text(pen, siteX(c), y - lift, '닫힘', la, { size: f, align: 'center' })
+    }
+    pen.restore()
+  }
+  /** 핵 안의 좌표에서 k번째 regulatory region의 가운데 */
+  const siteX = (k) => -(SITES * P.pitch + P.nuc * 0.75 + P.gene) / 2 + (k + 0.5) * P.pitch + P.nuc * 0.1
+  const rnaAt = (k) => (P.narrow ? [[70, -48], [10, -62], [-50, -44], [26, -30], [-66, -62]] : [[170, -44], [96, -62], [10, -44], [60, -22], [-90, -58]])[k]
+
+  /** 기다리는 작은 핵. 다섯 regulatory region과 RNA만 줄여 그린다 */
+  function small(pen, x, y, r, d, alpha, taken) {
+    if (alpha <= 0) return
+    pen.save()
+    pen.globalAlpha *= alpha
+    pen.translate(x, y)
+    pen.save()
+    pen.globalAlpha *= 1 - taken
+    pen.fillStyle = '#fbfaf8'
+    pen.strokeStyle = rgba(INK, 0.8)
+    pen.lineWidth = 1.2
+    pen.beginPath()
+    pen.arc(0, 0, r, 0, TAU)
+    pen.fill()
+    pen.stroke()
+    const w = (r * 1.5) / SITES
+    d.site.forEach((open, k) => {
+      const sx = (k - 2) * w
+      pen.fillStyle = rgba(open ? OPEN : HISTONE)
+      pen.strokeStyle = rgba(INK, 0.8)
+      pen.lineWidth = 0.6
+      pen.beginPath()
+      if (open) pen.rect(sx - w / 2, r * 0.3, w, r * 0.16)
+      else pen.rect(sx - w * 0.42, r * 0.08, w * 0.84, r * 0.42)
+      pen.fill()
+      pen.stroke()
+    })
+    for (let k = 0; k < d.rna; k++) strand(pen, (k % 2 ? 0.34 : -0.3) * r, (-0.62 + 0.2 * k) * r, r / 62, 1)
+    pen.restore()
+    pen.restore()
+  }
+
+  /** 분화의 두 끝에 놓는 세포. 그림 8-3의 모양을 줄였다 */
+  function radialGlia(pen, x, y, alpha) {
+    if (alpha <= 0) return
+    pen.save()
+    pen.globalAlpha *= alpha
+    pen.translate(x, y)
+    pen.strokeStyle = pen.fillStyle = rgba(OPEN)
+    pen.lineCap = 'round'
+    pen.lineWidth = 3.4
+    pen.beginPath()
+    pen.moveTo(0, 30)
+    pen.lineTo(0, -30)
+    pen.moveTo(-7, 31)
+    pen.lineTo(7, 31)
+    pen.moveTo(-8, -42)
+    pen.quadraticCurveTo(-5, -33, 0, -30)
+    pen.quadraticCurveTo(5, -33, 8, -42)
+    pen.stroke()
+    pen.beginPath()
+    pen.ellipse(0, 8, 8, 15, 0, 0, TAU)
+    pen.fill()
+    pen.fillStyle = '#c4e7e0'
+    pen.beginPath()
+    pen.ellipse(0, 8, 3.6, 6, 0, 0, TAU)
+    pen.fill()
+    pen.restore()
+  }
+  function excitatoryNeuron(pen, x, y, alpha) {
+    if (alpha <= 0) return
+    pen.save()
+    pen.globalAlpha *= alpha
+    pen.translate(x, y)
+    pen.strokeStyle = pen.fillStyle = rgba(NEURON)
+    pen.lineCap = pen.lineJoin = 'round'
+    const path = (w, ...lines) => {
+      pen.lineWidth = w
+      pen.beginPath()
+      for (const pts of lines) pts.forEach(([a, b], i) => (i ? pen.lineTo(a, b) : pen.moveTo(a, b)))
+      pen.stroke()
+    }
+    path(3, [[0, 6], [0, -22]])
+    path(1.6, [[0, -20], [-5, -31], [-11, -37]], [[-5, -31], [-4, -42]], [[0, -20], [5, -31], [12, -36]], [[5, -31], [4, -43]], [[0, -12], [-10, -20]], [[0, -10], [10, -18]])
+    path(1.8, [[-5, 11], [-15, 15], [-20, 13]], [[-15, 15], [-19, 21]], [[5, 11], [15, 15], [20, 13]], [[15, 15], [19, 21]])
+    path(1.8, [[0, 12], [0, 31], [-6, 36]], [[0, 31], [6, 36]])
+    pen.beginPath()
+    pen.moveTo(0, -5)
+    pen.lineTo(9, 13)
+    pen.quadraticCurveTo(0, 17, -9, 13)
+    pen.closePath()
+    pen.fill()
+    pen.fillStyle = '#f8cfc8'
+    pen.beginPath()
+    pen.arc(0, 8, 3, 0, TAU)
+    pen.fill()
+    pen.restore()
+  }
+
+  /* ---- 표 ---- */
+
+  const moved = (n, time) => {
+    const wait = (0.9 * nuclei[n].late) / N
+    return phase(time, T.sort + wait, T.sort + wait + 2.9)
+  }
+  const colX = (n, time) => P.x + P.w * mix(nuclei[n].early, nuclei[n].late, moved(n, time))
+
+  function table(pen, time) {
+    const { x, w, unit, open, rna, strip, row, narrow } = P
+    const on = phase(time, T.fall - 0.8, T.fall)
+    if (on <= 0) return
+    const wide = N * w
+    const seen = phase(time, T.strip, T.strip + 0.8)
+    pen.save()
+    pen.globalAlpha = on
+    pen.fillStyle = '#fff'
+    for (const base of [open, rna]) pen.fillRect(x, base - 5 * unit - 3, wide, 5 * unit + 3)
+
+    const zone = phase(time, T.zone, T.zone + 0.8)
+    if (zone > 0) {
+      const a = x + (openHalf.at + 0.5) * w
+      const b = x + (rnaHalf.at + 0.5) * w
+      pen.fillStyle = rgba(ZONE, zone)
+      pen.fillRect(a, open - 5 * unit - 3, b - a, 5 * unit + 3)
+      pen.fillRect(a, rna - 5 * unit - 3, b - a, 5 * unit + 3)
+    }
+    pen.strokeStyle = rgba(INK, 0.55)
+    pen.lineWidth = 1
+    for (const base of [open, rna]) {
+      pen.beginPath()
+      pen.moveTo(x, base + 0.5)
+      pen.lineTo(x + wide, base + 0.5)
+      pen.stroke()
+    }
+    pen.restore()
+
+    for (const n of [...measured.slice(1), FIRST]) {
+      const d = nuclei[n]
+      const here = phase(time, landed(n) - 0.05, landed(n) + 0.15)
+      if (here <= 0) continue
+      const left = colX(n, time)
+      pen.save()
+      pen.globalAlpha = here
+      for (let k = 0; k < d.open; k++) {
+        pen.fillStyle = rgba(OPEN)
+        pen.fillRect(left + 1.2, open - (k + 1) * unit + 1, w - 2.4, unit - 1.6)
+      }
+      for (let k = 0; k < d.rna; k++) {
+        pen.fillStyle = rgba(RNA)
+        pen.beginPath()
+        pen.arc(left + w / 2, rna - (k + 0.5) * unit, unit * 0.4, 0, TAU)
+        pen.fill()
+      }
+      if (seen > 0)
+        d.other.forEach((v, g) => {
+          const pop = phase(time, T.strip + 0.1 * g, T.strip + 0.6 + 0.1 * g)
+          pen.fillStyle = `rgba(255,255,255,${pop})`
+          pen.fillRect(left + 0.6, strip + g * row, w - 1.2, row - 0.6)
+          pen.fillStyle = rgba(RNA, pop * (0.06 + 0.8 * v))
+          pen.fillRect(left + 0.6, strip + g * row, w - 1.2, row - 0.6)
+        })
+      pen.restore()
+    }
+    // 처음 본 핵의 칸
+    const mark = phase(time, T.fall + 1.3, T.fall + 1.8)
+    if (mark > 0) {
+      const left = colX(FIRST, time)
+      pen.strokeStyle = rgba(MARK, mark)
+      pen.lineWidth = 3
+      const top = open - 5 * unit - 4
+      pen.strokeRect(left - 0.5, top, w + 1, mix(rna + 3, strip + 6 * row + 2, seen) - top)
+    }
+
+    // 이웃한 핵 다섯 개의 평균과 절반에 처음 이른 자리
+    const run = phase(time, T.line, T.dots)
+    if (run > 0)
+      for (const [v, h, base, color] of [[openLine, openHalf, open, [0, 105, 90]], [rnaLine, rnaHalf, rna, [30, 48, 92]]]) {
+        const X = (i) => x + (i + 0.5) * w
+        const Y = (e) => base - e * unit
+        pen.save()
+        pen.beginPath()
+        pen.rect(x, 0, wide * run, P.H)
+        pen.clip()
+        pen.strokeStyle = rgba(color)
+        pen.lineWidth = 1.7
+        pen.lineJoin = 'round'
+        pen.beginPath()
+        v.forEach((e, i) => pen.lineTo(X(i), Y(e)))
+        pen.stroke()
+        pen.restore()
+        const dot = phase(time, T.dots, T.dots + 0.4)
+        if (dot > 0) {
+          pen.fillStyle = rgba(color, dot)
+          pen.strokeStyle = `rgba(255,255,255,${dot})`
+          pen.lineWidth = 1.6
+          pen.beginPath()
+          pen.arc(X(h.at), Y(h.value), narrow ? 4.6 : 5.4, 0, TAU)
+          pen.fill()
+          pen.stroke()
+        }
+      }
+
+    // 줄 이름
+    const dark = [0, 112, 95]
+    if (narrow) {
+      text(pen, x, open - 5 * unit - 9, '열린 regulatory region', on, { size: 11.5, color: dark })
+      text(pen, x, rna - 5 * unit - 8, 'RNA', on, { size: 11.5, color: RNA })
+      text(pen, x, strip - 6, '다른 유전자의 RNA', seen, { size: 11.5, color: RNA })
+      text(pen, x + wide, strip - 6, '진할수록 많음', seen, { size: 11, weight: 400, align: 'right' })
+      text(pen, x + wide, open - 5 * unit - 9, '세로줄 하나가 핵 하나', on, { size: 11, weight: 400, align: 'right' })
+    } else {
+      const o = { size: 12, align: 'right' }
+      text(pen, x - 10, open - 32, '열린', on, { ...o, color: dark })
+      text(pen, x - 10, open - 17, 'regulatory region', on, { ...o, color: dark })
+      text(pen, x - 10, rna - 24, 'RNA', on, { ...o, color: RNA })
+      text(pen, x - 10, strip + 11, '다른 유전자의', seen, { ...o, color: RNA })
+      text(pen, x - 10, strip + 26, 'RNA', seen, { ...o, color: RNA })
+      text(pen, x - 10, strip + 41, '진할수록 많음', seen, { ...o, size: 11, weight: 400 })
+    }
+
+    // 가로축
+    const after = phase(time, T.sort + 0.4, T.sort + 1.4)
+    const ay = mix(rna + 18, P.axis, seen)
+    const arrow = (alpha) => {
+      if (alpha <= 0) return
+      pen.strokeStyle = pen.fillStyle = rgba(INK, alpha)
+      pen.lineWidth = 1.3
+      pen.beginPath()
+      pen.moveTo(x, ay - 7)
+      pen.lineTo(x + wide - 6, ay - 7)
+      pen.stroke()
+      pen.beginPath()
+      pen.moveTo(x + wide, ay - 7)
+      pen.lineTo(x + wide - 8, ay - 11)
+      pen.lineTo(x + wide - 8, ay - 3)
+      pen.fill()
+    }
+    const axis = phase(time, T.count, T.count + 0.6)
+    arrow(axis)
+    const mid = x + wide / 2
+    text(pen, mid, ay + 10, '측정한 순서', axis * (1 - after), { size: 12.5, align: 'center' })
+    text(pen, mid, ay + 10, 'Pseudotime', after, { size: 12.5, align: 'center' })
+    if (!narrow) text(pen, x, ay + 10, '세로줄 하나가 핵 하나', on, { size: 11.5, weight: 400 })
+  }
+
+  /* ---- 장면 ---- */
+
+  function paint(pen, time, view) {
+    const { W, H, narrow, cx, open, rna, unit, w } = P
+    const cy = mix(P.start, P.cy, phase(time, T.fall - 1.5, T.fall - 0.3)) // 표가 나타날 때 위로 올라간다
+    pen.globalAlpha = 1
+    pen.setLineDash([])
+    pen.fillStyle = '#e9eeee'
+    pen.fillRect(0, 0, W, H)
+    const head = { size: narrow ? 12 : 13, weight: 700 }
+    text(pen, narrow ? 12 : 18, narrow ? 22 : 25, '인간 태아 대뇌 피질', 1, head)
+    text(pen, W - (narrow ? 12 : 18), narrow ? 22 : 25, '모의 데이터', 1, { ...head, weight: 400, align: 'right' })
+
+    const first = nuclei[FIRST]
+    const taken = phase(time, T.fall, T.fall + 0.5)
+    const gone = phase(time, T.fall + 0.3, T.fall + 1)
+    if (gone < 1)
+      nucleus(pen, cx, cy, 1, first, {
+        adapt: phase(time, T.adapt, T.adapt + 1.4),
+        melt: phase(time, T.lyse, T.lyse + 1),
+        copy: phase(time, T.copy, T.copy + 1),
+        taken,
+        alpha: phase(time, 0, 0.5) * (1 - gone),
+        labels: phase(time, 0.4, 1) * (1 - phase(time, T.lyse, T.lyse + 0.6)),
+      })
+    if (time < T.pool) {
+      text(pen, cx, cy - P.ry * 0.25, 'Adapter', phase(time, T.adapt + 0.4, T.adapt + 0.9) * (1 - phase(time, T.lyse - 0.2, T.lyse + 0.2)), { size: 12.5, align: 'center', color: [0, 112, 95] })
+      const [x, y] = rnaAt(0)
+      text(pen, cx + x + (narrow ? 24 : 32), cy + y + 18, 'cDNA', phase(time, T.copy + 0.5, T.copy + 1) * (1 - taken), { size: 12, color: [84, 108, 136] })
+    }
+
+    // 기다리는 핵 23개
+    const [cols, gx, gy, py, r] = P.pool
+    const wait = phase(time, T.pool, T.pool + 0.7)
+    if (wait > 0 && time < T.fill + 0.6) {
+      const across = cols
+      measured.slice(1).forEach((n, i) => {
+        const c = i % across
+        const row = Math.floor(i / across)
+        const dx = gx
+        const px = (W - dx * (across - 1)) / 2 + dx * c
+        const yy = py + gy * row
+        small(pen, px, yy, r, nuclei[n], wait, phase(time, landed(n) - 0.75, landed(n) - 0.35))
+      })
+    }
+
+    table(pen, time)
+
+    // 핵에서 표로 내려가는 값
+    for (const n of measured) {
+      const end = landed(n)
+      const from = n === FIRST ? T.fall : end - 0.6
+      const go = phase(time, from, end)
+      if (go <= 0 || go >= 1) continue
+      const d = nuclei[n]
+      const left = P.x + P.w * d.early
+      let at
+      if (n === FIRST) at = { open: d.site.flatMap((o, k) => (o ? [[cx + siteX(k), cy + P.ry * 0.25]] : [])), rna: Array.from({ length: d.rna }, (_, k) => [cx + rnaAt(k)[0], cy + rnaAt(k)[1]]), size: P.pitch - P.nuc * 1.35 }
+      else {
+        const i = d.early - 1
+        const dx = gx
+        const px = (W - dx * (cols - 1)) / 2 + dx * (i % cols)
+        const yy = py + gy * Math.floor(i / cols)
+        at = { open: Array.from({ length: d.open }, () => [px, yy + r * 0.35]), rna: Array.from({ length: d.rna }, () => [px, yy - r * 0.3]), size: r * 0.5 }
+      }
+      at.open.forEach(([a, b], k) => {
+        const width = mix(at.size, w - 2.4, go)
+        pen.fillStyle = rgba(OPEN)
+        pen.fillRect(mix(a, left + w / 2, go) - width / 2, mix(b, open - (k + 0.5) * unit, go) - 4, width, mix(7, unit - 1.6, go))
+      })
+      at.rna.forEach(([a, b], k) => {
+        const px = mix(a, left + w / 2, go)
+        const yy = mix(b, rna - (k + 0.5) * unit, go)
+        if (n === FIRST && go < 0.85) strand(pen, px, yy, mix(narrow ? 0.8 : 1, 0.25, go), 1, 1)
+        else {
+          pen.fillStyle = rgba(RNA)
+          pen.beginPath()
+          pen.arc(px, yy, unit * 0.4, 0, TAU)
+          pen.fill()
+        }
+      })
+    }
+
+    // 분화의 두 끝
+    const [xl, xr, yc] = P.cells
+    const l = phase(time, T.sort + 0.4, T.sort + 1.2)
+    const rr = phase(time, T.sort + 1.6, T.sort + 2.4)
+    radialGlia(pen, xl, yc, l)
+    excitatoryNeuron(pen, xr, yc, rr)
+    const cs = { size: narrow ? 11.5 : 12.5 }
+    text(pen, narrow ? 10 : xl - 26, yc + (narrow ? 50 : 54), 'Radial glia', l, cs)
+    text(pen, W - (narrow ? 8 : 14), yc + (narrow ? 50 : 54), 'Excitatory neuron', rr, { ...cs, align: 'right' })
+
+    // 처음 본 핵을 기록된 값으로 다시 그린다.
+    const again = phase(time, T.back, T.back + 0.9)
+    if (again > 0) {
+      const A = P.again
+      const x = colX(FIRST, time) + w / 2
+      pen.strokeStyle = rgba(INK, 0.6 * again)
+      pen.lineWidth = 1.1
+      pen.setLineDash([3, 3])
+      pen.beginPath()
+      pen.moveTo(x, open - 5 * unit - 6)
+      pen.lineTo(x, mix(open - 5 * unit - 6, A.y + P.ry * A.s, again))
+      pen.stroke()
+      pen.setLineDash([])
+      nucleus(pen, narrow ? A.x : clamp((x - 200) / 400) * 400 + 200, A.y, A.s, first, { alpha: again })
+      text(pen, narrow ? A.x : clamp((x - 200) / 400) * 400 + 200, A.y - P.ry * A.s - 10, '기록된 값으로 그린 핵', again, { size: 12, align: 'center' })
+    }
+  }
+
+  conceptAnimation({
+    seconds: T.end,
+    size: ({ narrow }) => (narrow ? [350, 520] : [722, 480]),
+    setup,
+    paint,
+    caption(time) {
+      if (time < T.adapt - 0.2) return '인간 태아 대뇌 피질의 핵 하나를 가정했다. 한 유전자의 regulatory region 다섯 곳 가운데 세 곳이 열려 있고 RNA는 한 분자 있다.'
+      if (time < T.pool + 0.2) return '열린 곳과 RNA를 함께 측정한다. 측정한 핵은 없어지므로 그 뒤의 변화는 볼 수 없다.'
+      if (time < T.strip - 0.1) return '단계가 서로 다른 핵 24개를 한 번씩 측정하고 그 순서대로 놓았다. 두 값이 언제 오르는지는 보이지 않는다.'
+      if (time < T.sort - 0.1) return '모든 핵에서 다른 유전자 여섯 개의 RNA도 함께 측정했다. Radial glia를 출발점으로 삼아 이 값이 비슷한 핵끼리 차례로 놓는다.'
+      if (time < T.line - 0.1) return '이 순서가 pseudotime이다. 핵마다 측정한 값은 그대로 두고 자리만 바꿨다.'
+      if (time < T.zone - 0.1) return '선은 이웃한 핵들의 평균이고 점은 최댓값의 절반에 처음 이른 자리다. 열린 곳이 RNA보다 먼저 늘어난다.'
+      return '처음 본 핵은 열린 곳이 많고 RNA는 아직 적은 구간에 놓인다. 옅은 청록색은 두 점 사이의 pseudotime 차이이며 실제로 걸린 시간은 알 수 없다.'
+    },
+    alt: () => '핵 24개를 한 번씩 측정해 열린 regulatory region의 수와 RNA의 수를 적는다. 측정한 순서로는 규칙이 없지만 다른 유전자 여섯 개의 RNA로 정한 pseudotime 순서로 놓으면 열린 regulatory region이 먼저 늘고 RNA가 뒤따른다. 모의 데이터.',
+  })
+})()
+</script>
+</body>
+</html>

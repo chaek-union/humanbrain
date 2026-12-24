@@ -38,6 +38,14 @@ Epigenome과 transcriptome 사이에는 두 방향의 인과관계가 가능하�
 
 **그림 8-3. Excitatory neuron 분화에서 transcription factor 활성, chromatin accessibility, 발현이 오르는 순서.** (a) Radial glia(방사 글리아)에서 excitatory neuron으로 가는 동안 *CUX2* 자리에서 일어나는 일. 세 상태는 순서만 나타내며 위의 세포와 일대일로 맞지는 않는다. 회색 원통은 nucleosome이고 청록색 막대는 열린 regulatory region이다. Pol II는 RNA polymerase II이고 RNA 바깥쪽 끝의 옅은 파란 원은 5′ cap이다. 여러 regulatory region 가운데 하나만 그렸고 NEUROD1이 붙으면서 nucleosome이 비켜나는 모습은 추정이다. (b) Excitatory neuron lineage 가운데 이른 태아기에 해당하는 단계(원 논문의 km2 단계)의 처음부터 끝까지 pseudotime에 따른 NEUROD1 motif(모티프) 활성, *CUX2* regulatory region들의 accessibility 합, *CUX2* RNA. 점은 각 곡선이 자기 최댓값의 절반에 처음 이른 때이고 옅은 청록색은 accessibility가 RNA보다 앞선 간격이다. 값은 원 그림에서 읽은 근사치다. 세로축은 원 논문이 최솟값과 최댓값으로 정규화한 값이며 *CUX2*의 두 곡선은 여기 그린 구간에서 1에 이르지 않는다. 원 그림에 있는 *NEUROD1* RNA 곡선은 오르는 구간에서 motif 활성과 거의 겹쳐 뺐다. (c) Neural progenitor cell(신경 전구세포, NPC)에서 CRISPR interference(CRISPR 간섭, CRISPRi)로 *NEUROD1*을 억제한 세포와 대조 guide RNA(gRNA)를 넣은 세포(Control)를 2주 동안 분화시킨 뒤 *CUX2* RNA가 검출된 핵의 비율. 그려 넣은 핵 25개는 비율만 보이며 n은 실제로 분석한 세포의 수다. (Zhu et al. 2023의 Figure 3과 Figure 4를 바탕으로 다시 그림)
 
+<iframe src="../assets/animations/pseudotime-lag.html" title="한 번씩 측정한 핵 24개를 pseudotime 순서로 놓아 regulatory region이 열리는 때와 RNA가 늘어나는 때의 차이를 찾는 과정" loading="lazy" style="display:block;width:100%;height:579px;margin:1.5em 0 1em;border:0">
+
+![한 번씩 측정한 핵 24개를 pseudotime 순서로 놓으면 열린 regulatory region이 먼저 늘고 RNA가 뒤따른다](../assets/animations/pseudotime-lag.png)
+
+</iframe>
+
+위 장면은 regulatory region의 열림이 RNA보다 앞선다는 것을 알아내는 과정을 보여준다. 핵은 한 번 측정하면 없어지므로 핵 하나에서는 앞뒤를 볼 수 없다. 서로 다른 단계에 있던 핵 여러 개를 한 번씩 측정하고 여러 유전자의 RNA로 pseudotime 순서를 정하면 regulatory region이 열리는 때와 RNA가 늘어나는 때의 차이가 나타난다. 세로줄 하나가 핵 하나이며 초록 네모는 열린 regulatory region의 수, 파란 점은 RNA의 수다. 선은 이웃한 핵들의 평균이고 선 위의 큰 점은 최댓값의 절반에 처음 이른 자리다. 옅은 청록색은 두 큰 점 사이의 간격이고 노란 테두리는 위에 그린 핵의 자리다. 장면에서는 다른 유전자 여섯 개만으로 순서를 정했다. 값은 모의 데이터이며 regulatory region이 먼저 열리는 유전자의 예다. 실제 자료에서는 앞에서 본 것처럼 유전자 55개 가운데 46개에서 regulatory region의 accessibility가 발현보다 앞섰다.
+
 Pseudotime으로는 순서만 알 수 있으므로 원인은 따로 시험해야 한다. NEUROD1의 활성도 이 transcription factor가 결합하는 서열이 얼마나 열려 있는지에서 추정한 값이다. 그래서 배양한 NPC에서 *NEUROD1*을 억제하는 실험을 더했다. 2주 동안 분화시킨 뒤 비교하자 대조 gRNA를 넣은 세포에서는 *CUX2* RNA가 검출된 핵이 44%였다. *NEUROD1*을 억제한 세포에서는 0%였다. NEUROD1은 *CUX2*의 전사가 이어지는 데 필요했다. 다만 *NEUROD1*을 억제하면 *CUX2* regulatory region의 열림 말고 다른 것도 함께 바뀔 수 있으므로 열림 자체가 발현을 일으키는지는 이 결과만으로 알 수 없다. 앞의 유전자 46개처럼 regulatory region이 발현보다 먼저 열리는 경우 chromatin accessibility 패턴에는 세포의 현재 상태와 함께 다음에 켜질 유전자에 대한 정보도 담겨 있다.
 
 # 발달 중 3D genome 구조의 변화
