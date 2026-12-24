@@ -1,0 +1,1130 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Complement 표지 기반 시냅스 선택 모형</title>
+</head>
+<body>
+<noscript><img src="complement-pruning.png" alt="마우스 생후 5일 dLGN 시냅스 모형에서 microglia가 C1q와 C3 표지가 붙은 RGC presynaptic 말단만 CR3로 알아보아 삼키는 과정. 표지가 두 곳인 조건은 시냅스 3개가 남고 네 곳인 가정은 1개만 남는다. 모의 데이터." style="width:100%"></noscript>
+<script src="player.js"></script>
+<script>
+/*
+ * 13장. Complement 표지(C1q, C3)가 붙은 시냅스만 microglia의 CR3 receptor가 알아보아 삼키는 원리.
+ *
+ * 마우스 생후 5일 dLGN의 RGC 시냅스 모형(Stevens et al. 2007; Schafer et al. 2012)을 바탕으로
+ * CR3와 C3 경로만 분리해 보여 주는 모의 데이터 모형이다. 왼쪽(위)은 다섯 시냅스 중 두 곳에만 표지가 붙은
+ * 정상 발달 모형, 오른쪽(아래)은 네 곳에 넓게 표지가 쌓인 모의 비교다. 두 패널 모두 같은 순수 함수
+ * evaluateSynapse(syn, t)로 상태와 남은 시냅스 수, 삼킨 말단 수를 계산한다.
+ */
+(() => {
+  const { clamp, mix, phase } = motion
+  const TAU = Math.PI * 2
+
+  /* ---- 색 팔레트 (chapter13/colors.tsv 및 index.md 기준) ---- */
+  const BG = '#e9eeee'
+  const CARD = '#ffffff'
+  const INK = [38, 56, 58]
+  const TEAL = [45, 106, 106]
+  const MARK = [255, 205, 72]
+  const OUTLINE = '#1A1A1A'
+
+  const RGC = '#0072B2'
+  const RGC_DARK = [0, 88, 138]
+  const DLGN = '#E64B35'
+  const DLGN_DARK = [176, 46, 28]
+  const C1Q = '#009E73'
+  const C3 = '#E69F00'
+  const CR3 = '#56B4E9'
+  const MICRO = '#4A1442'
+  const MICRO_INK = [74, 20, 66]
+  const NUC = '#C9B8C6'
+  const PHAGO = '#F5EFF4'
+  const REMOVED = '#767676'
+
+  const rgba = ([r, g, b], a = 1) => `rgba(${r},${g},${b},${a})`
+
+  /* ---- 시냅스 상태 모델 (순수 함수) ---- */
+  const DURATION = 35.0
+  const C1Q_START = 2.5
+  const C1Q_END = 4.2
+  const C3_START = 4.2
+  const C3_END = 6.0
+
+  const PANELS = [
+    {
+      id: 'normal',
+      title: '일부 시냅스에 C1q와 C3 표지 (정상 발달 모형)',
+      labeled: true,
+      synapses: [
+        { id: 1, tagged: false, c1qStart: C1Q_START, c3Start: C3_START, checkStart: 6.0, contactTime: 7.4, detachTime: null, engulfDone: null, checkEnd: 10.5 },
+        { id: 2, tagged: true,  c1qStart: C1Q_START, c3Start: C3_START, checkStart: 10.5, contactTime: 11.7, detachTime: 13.8, engulfDone: 16.0, checkEnd: 16.0 },
+        { id: 3, tagged: false, c1qStart: C1Q_START, c3Start: C3_START, checkStart: 16.0, contactTime: 16.5, detachTime: null, engulfDone: null, checkEnd: 17.6 },
+        { id: 4, tagged: true,  c1qStart: C1Q_START, c3Start: C3_START, checkStart: 17.6, contactTime: 18.1, detachTime: 19.0, engulfDone: 20.0, checkEnd: 20.0 },
+        { id: 5, tagged: false, c1qStart: C1Q_START, c3Start: C3_START, checkStart: 20.0, contactTime: 20.5, detachTime: null, engulfDone: null, checkEnd: 21.6 },
+      ],
+    },
+    {
+      id: 'excess',
+      title: 'C1q와 C3 표지가 늘어난 가정 (모의 비교)',
+      labeled: false,
+      synapses: [
+        { id: 1, tagged: true,  c1qStart: C1Q_START, c3Start: C3_START, checkStart: 21.6, contactTime: 22.1, detachTime: 22.8, engulfDone: 23.7, checkEnd: 23.7 },
+        { id: 2, tagged: true,  c1qStart: C1Q_START, c3Start: C3_START, checkStart: 23.7, contactTime: 24.2, detachTime: 24.9, engulfDone: 25.8, checkEnd: 25.8 },
+        { id: 3, tagged: false, c1qStart: C1Q_START, c3Start: C3_START, checkStart: 25.8, contactTime: 26.3, detachTime: null, engulfDone: null, checkEnd: 27.4 },
+        { id: 4, tagged: true,  c1qStart: C1Q_START, c3Start: C3_START, checkStart: 27.4, contactTime: 27.9, detachTime: 28.6, engulfDone: 29.5, checkEnd: 29.5 },
+        { id: 5, tagged: true,  c1qStart: C1Q_START, c3Start: C3_START, checkStart: 29.5, contactTime: 30.0, detachTime: 30.7, engulfDone: 31.6, checkEnd: 31.6 },
+      ],
+    },
+  ]
+
+  const INTACT_STATES = new Set(['untagged', 'c1q_tagged', 'c3_tagged', 'checking', 'kept'])
+
+  /** 시각 t에서 시냅스 하나의 7단계 상태를 계산한다 */
+  function evaluateSynapse(syn, t) {
+    if (syn.tagged) {
+      if (t >= syn.engulfDone) return 'engulfed'
+      if (t >= syn.detachTime) return 'engulfing'
+      if (t >= syn.checkStart) return 'checking'
+      if (t >= syn.c3Start) return 'c3_tagged'
+      if (t >= syn.c1qStart) return 'c1q_tagged'
+      return 'untagged'
+    }
+    if (t >= syn.checkEnd) return 'kept'
+    if (t >= syn.checkStart) return 'checking'
+    return 'untagged'
+  }
+
+  /** 패널의 남은 시냅스 수와 삼킨 말단 수를 시냅스 상태로부터 직접 계산한다 */
+  function panelCounts(panel, t) {
+    let remaining = 0
+    let engulfed = 0
+    for (const s of panel.synapses) {
+      const st = evaluateSynapse(s, t)
+      if (INTACT_STATES.has(st)) remaining++
+      if (st === 'engulfed') engulfed++
+    }
+    return { remaining, engulfed }
+  }
+
+  /* ---- 배치 ---- */
+  let P
+  function setup({ narrow, font }) {
+    if (narrow) {
+      P = {
+        narrow: true,
+        font,
+        W: 350,
+        H: 820,
+        cards: [
+          { x: 10, y: 46, w: 330, h: 332 },
+          { x: 10, y: 390, w: 330, h: 332 },
+        ],
+        synXs: [49, 107, 165, 223, 281],
+        mx: 165,
+        my: 75,
+        termY: 171,
+        dendY: 193,
+        labelY: 226,
+        stripY: 234,
+        bar1Y: 282,
+        bar2Y: 310,
+        legendY: 734,
+      }
+    } else {
+      P = {
+        narrow: false,
+        font,
+        W: 722,
+        H: 464,
+        cards: [
+          { x: 16, y: 36, w: 336, h: 352 },
+          { x: 370, y: 36, w: 336, h: 352 },
+        ],
+        synXs: [48, 108, 168, 228, 288],
+        mx: 168,
+        my: 78,
+        termY: 178,
+        dendY: 200,
+        labelY: 235,
+        stripY: 243,
+        bar1Y: 296,
+        bar2Y: 325,
+        legendY: 400,
+      }
+    }
+  }
+
+  /* ---- 기본 그리기 도구 ---- */
+  function text(pen, x, y, str, { size = 11.5, weight = 400, align = 'left', color = INK, alpha = 1 } = {}) {
+    if (alpha <= 0) return
+    pen.save()
+    pen.font = `${weight} ${size}px ${P.font}`
+    pen.textAlign = align
+    pen.textBaseline = 'alphabetic'
+    pen.fillStyle = Array.isArray(color) ? rgba(color, alpha) : color
+    if (!Array.isArray(color)) pen.globalAlpha *= alpha
+    pen.fillText(str, x, y)
+    pen.restore()
+  }
+
+  function roundRect(pen, x, y, w, h, r) {
+    pen.beginPath()
+    pen.moveTo(x + r, y)
+    pen.arcTo(x + w, y, x + w, y + h, r)
+    pen.arcTo(x + w, y + h, x, y + h, r)
+    pen.arcTo(x, y + h, x, y, r)
+    pen.arcTo(x, y, x + w, y, r)
+    pen.closePath()
+  }
+
+  function leader(pen, x1, y1, x2, y2, alpha = 1, color = INK, halo = false) {
+    if (alpha <= 0) return
+    pen.save()
+    if (halo) {
+      pen.strokeStyle = `rgba(255,255,255,${0.85 * alpha})`
+      pen.lineWidth = 2.8
+      pen.beginPath()
+      pen.moveTo(x1, y1)
+      pen.lineTo(x2, y2)
+      pen.stroke()
+    }
+    pen.strokeStyle = Array.isArray(color) ? rgba(color, 0.72 * alpha) : color
+    if (!Array.isArray(color)) pen.globalAlpha *= 0.72 * alpha
+    pen.lineWidth = 1
+    pen.beginPath()
+    pen.moveTo(x1, y1)
+    pen.lineTo(x2, y2)
+    pen.stroke()
+    if (halo) {
+      pen.fillStyle = `rgba(255,255,255,${0.95 * alpha})`
+      pen.beginPath()
+      pen.arc(x2, y2, 3.0, 0, TAU)
+      pen.fill()
+    }
+    pen.fillStyle = Array.isArray(color) ? rgba(color, 0.9 * alpha) : color
+    pen.beginPath()
+    pen.arc(x2, y2, 1.9, 0, TAU)
+    pen.fill()
+    pen.restore()
+  }
+
+  /* ---- 생물학 구조 그리기 ---- */
+
+  /** C1q 부채 모양 (그림 13-3a와 같은 방향: 둥근 머리가 말단 막에 닿고 자루가 바깥을 향함) */
+  function drawC1q(pen, x, y, angle, scale = 1, alpha = 1) {
+    if (alpha <= 0) return
+    pen.save()
+    pen.globalAlpha *= alpha
+    pen.translate(x, y)
+    pen.rotate(angle)
+    pen.scale(scale, scale)
+    const stalkX = -9.5
+    const stalkY = 0
+    const heads = [
+      [0, -5.2],
+      [0.6, -2.6],
+      [0.9, 0],
+      [0.6, 2.6],
+      [0, 5.2],
+    ]
+    pen.strokeStyle = C1Q
+    pen.lineWidth = 1.15
+    pen.lineCap = 'round'
+    for (const [hx, hy] of heads) {
+      pen.beginPath()
+      pen.moveTo(stalkX, stalkY)
+      pen.lineTo(hx, hy)
+      pen.stroke()
+    }
+    // 바깥쪽 짧은 자루
+    pen.lineWidth = 1.6
+    pen.beginPath()
+    pen.moveTo(stalkX - 2.6, 0)
+    pen.lineTo(stalkX, 0)
+    pen.stroke()
+    // 말단 막에 닿는 둥근 머리 다섯 개
+    pen.fillStyle = C1Q
+    for (const [hx, hy] of heads) {
+      pen.beginPath()
+      pen.arc(hx, hy, 1.35, 0, TAU)
+      pen.fill()
+    }
+    pen.restore()
+  }
+
+  /** C3 원 하나 (#E69F00, #1A1A1A 0.8px 테두리) */
+  function drawC3Dot(pen, x, y, r = 3, alpha = 1) {
+    if (alpha <= 0) return
+    pen.save()
+    pen.globalAlpha *= alpha
+    pen.fillStyle = C3
+    pen.strokeStyle = OUTLINE
+    pen.lineWidth = 0.8
+    pen.beginPath()
+    pen.arc(x, y, r, 0, TAU)
+    pen.fill()
+    pen.stroke()
+    pen.restore()
+  }
+
+  /** CR3 두 갈래 receptor (#56B4E9, #1A1A1A 0.8px 테두리). angle은 막 바깥 방향 */
+  function drawCR3(pen, x, y, angle, scale = 1, alpha = 1) {
+    if (alpha <= 0) return
+    pen.save()
+    pen.globalAlpha *= alpha
+    pen.translate(x, y)
+    pen.rotate(angle)
+    pen.scale(scale, scale)
+    pen.fillStyle = CR3
+    pen.strokeStyle = OUTLINE
+    pen.lineWidth = 0.8
+    pen.lineJoin = 'round'
+    // 두 갈래 receptor 형태
+    pen.beginPath()
+    pen.moveTo(-1.2, -1.2)
+    pen.lineTo(2.2, -1.2)
+    pen.lineTo(4.9, -3.5)
+    pen.lineTo(6.2, -2.2)
+    pen.lineTo(3.9, 0)
+    pen.lineTo(6.2, 2.2)
+    pen.lineTo(4.9, 3.5)
+    pen.lineTo(2.2, 1.2)
+    pen.lineTo(-1.2, 1.2)
+    pen.closePath()
+    pen.fill()
+    pen.stroke()
+    pen.restore()
+  }
+
+  /** RGC presynaptic 말단 모양 경로 (중심 (0,0), 폭 26, 높이 22) */
+  function terminalPath(pen) {
+    pen.beginPath()
+    pen.moveTo(-5.5, -10.5)
+    pen.bezierCurveTo(-12.5, -8.5, -13.5, 1.0, -12.2, 6.2)
+    pen.bezierCurveTo(-11.0, 10.2, -6.5, 11.0, 0, 11.0)
+    pen.bezierCurveTo(6.5, 11.0, 11.0, 10.2, 12.2, 6.2)
+    pen.bezierCurveTo(13.5, 1.0, 12.5, -8.5, 5.5, -10.5)
+    pen.bezierCurveTo(2.2, -11.4, -2.2, -11.4, -5.5, -10.5)
+    pen.closePath()
+  }
+
+  /** RGC presynaptic 말단 + 위쪽 짧은 axon 목 + C1q, C3 표지 */
+  function drawTerminal(pen, sx, sy, { removed = false, c1q = 0, c3 = 0, shrink = 1, alpha = 1, showAxon = true } = {}) {
+    if (alpha <= 0) return
+    pen.save()
+    pen.globalAlpha *= alpha
+    pen.translate(sx, sy)
+    pen.scale(shrink, shrink)
+
+    if (removed) {
+      // 제거된 자리: #767676 1.2px 점선 윤곽
+      pen.fillStyle = 'rgba(118,118,118,0.06)'
+      pen.strokeStyle = REMOVED
+      pen.lineWidth = 1.2
+      pen.setLineDash([3.2, 2.6])
+      terminalPath(pen)
+      pen.fill()
+      pen.stroke()
+      pen.setLineDash([])
+      pen.restore()
+      return
+    }
+
+    // 위쪽 짧은 axon 목 (왼쪽 위로 약간 기울여 microglia 접근 경로를 비우고 끝이 옅어지게)
+    if (showAxon) {
+      const grad = pen.createLinearGradient(-4, -10, -10, -19)
+      grad.addColorStop(0, RGC)
+      grad.addColorStop(0.65, 'rgba(0,114,178,0.55)')
+      grad.addColorStop(1, 'rgba(0,114,178,0)')
+      pen.fillStyle = grad
+      pen.beginPath()
+      pen.moveTo(-4.8, -10.0)
+      pen.lineTo(-9.6, -18.5)
+      pen.lineTo(-4.0, -18.5)
+      pen.lineTo(0.8, -10.4)
+      pen.closePath()
+      pen.fill()
+
+      const sGrad = pen.createLinearGradient(-4, -10, -10, -19)
+      sGrad.addColorStop(0, 'rgba(26,26,26,0.9)')
+      sGrad.addColorStop(0.7, 'rgba(26,26,26,0.35)')
+      sGrad.addColorStop(1, 'rgba(26,26,26,0)')
+      pen.strokeStyle = sGrad
+      pen.lineWidth = 0.9
+      pen.beginPath()
+      pen.moveTo(-4.8, -10.0)
+      pen.lineTo(-9.6, -18.5)
+      pen.moveTo(0.8, -10.4)
+      pen.lineTo(-4.0, -18.5)
+      pen.stroke()
+    }
+
+    // RGC presynaptic 말단 본체
+    pen.fillStyle = RGC
+    pen.strokeStyle = OUTLINE
+    pen.lineWidth = 1
+    terminalPath(pen)
+    pen.fill()
+    pen.stroke()
+
+    // 내부 하이라이트 (입체감 최소화한 깔끔한 톤)
+    pen.fillStyle = 'rgba(255,255,255,0.16)'
+    pen.beginPath()
+    pen.ellipse(-4.5, -2.5, 3.2, 5.2, -0.25, 0, TAU)
+    pen.fill()
+
+    // C1q 표지 (말단 왼쪽 옆면 막에 닿음)
+    if (c1q > 0) {
+      const pop = mix(0.6, 1, c1q)
+      drawC1q(pen, -12.6, 0.2, 0.08, 0.92 * pop, c1q)
+    }
+
+    // C3 표지 (microglia를 향한 위쪽과 오른쪽 위 막에 원 세 개)
+    if (c3 > 0) {
+      const spots = [
+        [2.2, -11.4],
+        [8.4, -8.8],
+        [12.3, -3.0],
+      ]
+      spots.forEach(([cx, cy], k) => {
+        const p = clamp((c3 - k * 0.14) / 0.72)
+        if (p > 0) drawC3Dot(pen, cx, cy, 3.0 * mix(0.5, 1, p), p)
+      })
+    }
+
+    pen.restore()
+  }
+
+  /** dLGN 뉴런 dendrite 줄기 + 5개 시냅스 접촉 자리 */
+  function drawDendrite(pen, cardW, dendY, synXs) {
+    const left = 18
+    const right = cardW - 18
+    const shaftTop = dendY + 5
+    const shaftBot = dendY + 17
+    pen.save()
+    pen.fillStyle = DLGN
+    pen.strokeStyle = OUTLINE
+    pen.lineWidth = 1
+    pen.lineJoin = 'round'
+
+    // 줄기 + 5개 위쪽 접촉 돌출부 (하나의 매끄러운 경로)
+    pen.beginPath()
+    pen.moveTo(left + 5, shaftTop)
+    for (const sx of synXs) {
+      pen.lineTo(sx - 13, shaftTop)
+      pen.quadraticCurveTo(sx - 10, dendY, sx - 7, dendY + 1.5)
+      pen.quadraticCurveTo(sx, dendY + 3.2, sx + 7, dendY + 1.5)
+      pen.quadraticCurveTo(sx + 10, dendY, sx + 13, shaftTop)
+    }
+    pen.lineTo(right - 5, shaftTop)
+    pen.quadraticCurveTo(right, shaftTop, right, (shaftTop + shaftBot) / 2)
+    pen.quadraticCurveTo(right, shaftBot, right - 5, shaftBot)
+    pen.lineTo(left + 5, shaftBot)
+    pen.quadraticCurveTo(left, shaftBot, left, (shaftTop + shaftBot) / 2)
+    pen.quadraticCurveTo(left, shaftTop, left + 5, shaftTop)
+    pen.closePath()
+    pen.fill()
+    pen.stroke()
+
+    // 줄기 위 은은한 내부 선
+    pen.strokeStyle = 'rgba(255,255,255,0.22)'
+    pen.lineWidth = 1.2
+    pen.beginPath()
+    pen.moveTo(left + 8, shaftTop + 3)
+    pen.lineTo(right - 8, shaftTop + 3)
+    pen.stroke()
+    pen.restore()
+  }
+
+  /** 초기 표지 5칸 띠 */
+  function drawInitialTagStrip(pen, synXs, stripY, panel, t) {
+    const c1q = phase(t, C1Q_START, C1Q_END)
+    const c3 = phase(t, C3_START, C3_END)
+    const boxW = P.narrow ? 44 : 46
+    const boxH = 22
+
+    panel.synapses.forEach((syn, idx) => {
+      const sx = synXs[idx]
+      const st = evaluateSynapse(syn, t)
+      const active = (st === 'checking' || st === 'engulfing') && t < 31.6
+      pen.save()
+      roundRect(pen, sx - boxW / 2, stripY, boxW, boxH, 5)
+      pen.fillStyle = active ? 'rgba(255,205,72,0.16)' : '#F5F7F7'
+      pen.fill()
+      pen.strokeStyle = active ? rgba(TEAL, 0.9) : 'rgba(38,56,58,0.18)'
+      pen.lineWidth = active ? 1.3 : 0.9
+      pen.stroke()
+
+      const cy = stripY + boxH / 2
+      if (!syn.tagged || c1q <= 0.01) {
+        // 표지 없음: 옅은 회색 빈 원
+        pen.fillStyle = '#ffffff'
+        pen.strokeStyle = '#9BA8AA'
+        pen.lineWidth = 1.2
+        pen.beginPath()
+        pen.arc(sx, cy, 4.2, 0, TAU)
+        pen.fill()
+        pen.stroke()
+      } else {
+        // C1q 표식 + C3 점 나란히 유지
+        drawC1q(pen, sx - 2.5, cy, 0, 0.68, c1q)
+        if (c3 > 0) {
+          drawC3Dot(pen, sx + 9.5, cy, 3.2 * mix(0.5, 1, c3), c3)
+        }
+      }
+      pen.restore()
+    })
+  }
+
+  /** Microglia (resting 돌기 + 활성 탐색 돌기 + soma + 핵 + phagosome) */
+  function drawMicroglia(pen, mx, my, panel, card, t, counts) {
+    // 1. 활성 탐색 중인 시냅스 찾기
+    let activeSyn = null
+    let activeIdx = -1
+    for (let i = 0; i < panel.synapses.length; i++) {
+      const st = evaluateSynapse(panel.synapses[i], t)
+      if (st === 'checking' || st === 'engulfing') {
+        activeSyn = panel.synapses[i]
+        activeIdx = i
+        break
+      }
+    }
+
+    // 2. 잔잔히 흔들리는 resting 돌기들 (Microglia, Phagosome, CR3 지시선 통로를 비워 겹침 방지)
+    const sway = Math.sin(t * 0.9 + (panel.labeled ? 0 : 1.7)) * 1.4
+    const branches = [
+      // 왼쪽 수평-약간 아래
+      { pts: [[-28, -2], [-47, -2 + sway * 0.4], [-62, -5 + sway]], twigs: [[[-47, -2 + sway * 0.4], [-59, 6]], [[-53, -3], [-61, -14]]] },
+      // 왼쪽 아래
+      { pts: [[-26, 10], [-45, 16 - sway * 0.4], [-58, 25 - sway]], twigs: [[[-45, 16 - sway * 0.4], [-47, 29]]] },
+      // 위쪽 가운데-왼쪽
+      { pts: [[-10, -19], [-15, -31], [-24, -36 + sway * 0.4]], twigs: [[[-15, -31], [-9, -39]]] },
+      // 위쪽 가운데-오른쪽
+      { pts: [[8, -19], [13, -31], [22, -36 - sway * 0.4]], twigs: [[[13, -31], [6, -39]]] },
+      // 오른쪽 수평
+      { pts: [[28, -2], [46, -2 - sway * 0.4], [60, -6 - sway]], twigs: [[[46, -2 - sway * 0.4], [58, 4]]] },
+      // 오른쪽 아래 (CR3 지시선 대상 돌기)
+      { pts: [[26, 10], [45, 16], [60, 20]], twigs: [[[45, 16], [53, 29]]] },
+    ]
+
+    pen.save()
+    pen.translate(mx, my)
+    pen.lineCap = 'round'
+    pen.lineJoin = 'round'
+
+    for (const br of branches) {
+      // 외곽선 (가느다란 #1A1A1A) + 본체 (#4A1442)
+      const [p0, p1, p2] = br.pts
+      pen.strokeStyle = OUTLINE
+      pen.lineWidth = 4.6
+      pen.beginPath()
+      pen.moveTo(p0[0], p0[1])
+      pen.quadraticCurveTo(p1[0], p1[1], p2[0], p2[1])
+      pen.stroke()
+      pen.strokeStyle = MICRO
+      pen.lineWidth = 3.0
+      pen.stroke()
+
+      for (const [a, b] of br.twigs) {
+        pen.strokeStyle = OUTLINE
+        pen.lineWidth = 2.6
+        pen.beginPath()
+        pen.moveTo(a[0], a[1])
+        pen.lineTo(b[0], b[1])
+        pen.stroke()
+        pen.strokeStyle = MICRO
+        pen.lineWidth = 1.5
+        pen.stroke()
+      }
+    }
+
+    // 오른쪽 아래 resting 돌기 끝에 CR3 수용체 두 개 (완성 PNG에서도 CR3 구조가 직접 보임)
+    drawCR3(pen, 60, 20, 0.22, 0.92, 1)
+    drawCR3(pen, 53, 29, 0.95, 0.86, 1)
+    pen.restore()
+
+    // 3. 활성 탐색 돌기와 삼킴 동작
+    let statusPill = null
+    if (activeSyn && t < 31.6) {
+      const sx = P.synXs[activeIdx]
+      const sy = P.termY
+      // 말단의 오른쪽 위 C3 부착면 근처로 접근
+      const targetX = activeSyn.tagged ? sx + 10 : sx + 2
+      const targetY = activeSyn.tagged ? sy - 11 : sy - 13
+
+      // 좌우 대칭 시작점([-1, 1] 클램프)으로 3번은 중앙 직하강, 5번은 휴지 가지 CR3와 간격 확보
+      const norm = Math.max(-1, Math.min(1, (sx - mx) / 140))
+      const startX = mx + norm * 12
+      const startY = my + 18
+
+      // 상태 알약을 활성 돌기 경로 바깥의 열린 공간에 배치 (1~5번 모두 돌기 비겹침)
+      const pillCoords = (idx, isBind) => {
+        const w = isBind ? 82 : 56
+        if (idx === 0) return { x: 10 + w / 2, y: sy - 49 }
+        if (idx === 1) return { x: 24 + w / 2, y: sy - 47 }
+        if (idx === 2) return { x: sx + 16 + w / 2, y: sy - 43 }
+        if (idx === 3) return { x: card.w - 10 - w / 2, y: sy - 47 }
+        return { x: card.w - 10 - w / 2, y: sy - 53 }
+      }
+
+      let reach = 0
+      let cup = 0
+      let carry = 0
+      let bindGlow = 0
+
+      if (!activeSyn.tagged) {
+        const retractStart = activeSyn.checkEnd - Math.min(0.9, (activeSyn.checkEnd - activeSyn.contactTime) * 0.42)
+        if (t < activeSyn.contactTime) {
+          reach = phase(t, activeSyn.checkStart, activeSyn.contactTime)
+        } else if (t < retractStart) {
+          reach = 1
+        } else {
+          reach = 1 - phase(t, retractStart, activeSyn.checkEnd)
+        }
+        const pillAlpha = phase(t, activeSyn.contactTime + 0.05, activeSyn.contactTime + 0.25) * (1 - phase(t, retractStart - 0.15, retractStart + 0.05))
+        if (pillAlpha > 0.01) {
+          const pc = pillCoords(activeIdx, false)
+          statusPill = { x: pc.x, y: pc.y, text: 'C3 없음', kind: 'none', alpha: pillAlpha }
+        }
+      } else {
+        const cupStart = activeSyn.detachTime - Math.min(0.75, (activeSyn.detachTime - activeSyn.contactTime) * 0.5)
+        if (t < activeSyn.contactTime) {
+          reach = phase(t, activeSyn.checkStart, activeSyn.contactTime)
+        } else if (t < activeSyn.detachTime) {
+          reach = 1
+          cup = phase(t, cupStart, activeSyn.detachTime)
+          bindGlow = phase(t, activeSyn.contactTime, activeSyn.contactTime + 0.25)
+        } else {
+          carry = phase(t, activeSyn.detachTime, activeSyn.engulfDone)
+          reach = 1 - carry
+          cup = 1 - phase(t, activeSyn.detachTime + (activeSyn.engulfDone - activeSyn.detachTime) * 0.55, activeSyn.engulfDone)
+        }
+        // 분리 시점 detachTime 직전에 완전히 사라져 떠오르는 말단 조각과 겹치지 않게 함
+        const pillAlpha = phase(t, activeSyn.contactTime + 0.05, activeSyn.contactTime + 0.22) * (1 - phase(t, activeSyn.detachTime - 0.25, activeSyn.detachTime))
+        if (pillAlpha > 0.01) {
+          const pc = pillCoords(activeIdx, true)
+          statusPill = { x: pc.x, y: pc.y, text: 'CR3-C3 결합', kind: 'bind', alpha: pillAlpha }
+        }
+      }
+
+      if (reach > 0.01) {
+        const destX = mx + 11
+        const destY = my
+        // detachTime 경계에서 돌기 끝 좌표가 연속적으로 이어지도록 보간
+        const cupX = mix(targetX, sx + 4, cup)
+        const cupY = mix(targetY, sy - 5, cup)
+        const curX = carry > 0 ? mix(sx + 4, destX, carry) : mix(startX, cupX, reach)
+        const curY = carry > 0 ? mix(sy - 5, destY, carry) : mix(startY, cupY, reach)
+        const fragX = carry > 0 ? mix(sx, destX, carry) : sx
+        const fragY = carry > 0 ? mix(sy, destY, carry) : sy
+        const ctrlX = mix(startX, curX, 0.36)
+        const ctrlY = mix(startY, curY, 0.62)
+
+        pen.save()
+        pen.lineCap = 'round'
+        pen.strokeStyle = OUTLINE
+        pen.lineWidth = 6.2
+        pen.beginPath()
+        pen.moveTo(startX, startY)
+        pen.quadraticCurveTo(ctrlX, ctrlY, curX, curY)
+        pen.stroke()
+
+        pen.strokeStyle = MICRO
+        pen.lineWidth = 4.4
+        pen.stroke()
+
+        // 포식 컵 (감싸 떼어 내기)
+        if (cup > 0.02) {
+          const armSpan = mix(0.25, 1.0, cup)
+          const rCup = carry > 0 ? mix(13.0, 5.4, carry) : 13.0
+          const backAng = Math.atan2(ctrlY - fragY, ctrlX - fragX)
+          const halfArc = 1.55 * armSpan
+          pen.strokeStyle = OUTLINE
+          pen.lineWidth = 5.4
+          pen.beginPath()
+          pen.arc(fragX, fragY, rCup, backAng - halfArc, backAng + halfArc)
+          pen.stroke()
+          pen.strokeStyle = MICRO
+          pen.lineWidth = 3.6
+          pen.stroke()
+        }
+
+        // 삼켜져 soma로 끌려가는 말단 조각 (detachTime에서 크기 1.0부터 연속 축소)
+        if (carry > 0 && carry < 1) {
+          const fragScale = mix(1.0, 0.34, carry)
+          drawTerminal(pen, fragX, fragY, { c1q: Math.max(0, 1 - carry * 2.5), c3: 1, shrink: fragScale, alpha: 1, showAxon: false })
+        }
+
+        // 돌기 끝 CR3 수용체들 (말단 막을 향함)
+        if (carry < 0.35) {
+          const crAlpha = 1 - carry / 0.35
+          const tipAngle = activeSyn.tagged ? Math.atan2(sy - curY, sx - curX) : Math.PI / 2
+          const offsets = activeSyn.tagged
+            ? [[-5.5, -2.5, 0.25], [0, 0, 0], [4.5, 4.0, -0.25]]
+            : [[-5, 0, 0.15], [0, 1.5, 0], [5, 0, -0.15]]
+          for (const [ox, oy, da] of offsets) {
+            drawCR3(pen, curX + ox * 0.7, curY + oy * 0.7, tipAngle + da, 0.88, crAlpha)
+          }
+          // 결합 강조 링 (활성 결합 순간에만)
+          if (bindGlow > 0.01 && carry === 0) {
+            pen.strokeStyle = rgba(TEAL, 0.55 * bindGlow)
+            pen.lineWidth = 1.6
+            pen.beginPath()
+            pen.arc(sx + 6, sy - 7, 11, 0, TAU)
+            pen.stroke()
+          }
+        }
+        pen.restore()
+      }
+    }
+
+    // 4. Microglia soma (가로 타원 폭 62, 높이 42)
+    pen.save()
+    pen.translate(mx, my)
+    pen.fillStyle = MICRO
+    pen.strokeStyle = OUTLINE
+    pen.lineWidth = 1.1
+    pen.beginPath()
+    pen.ellipse(0, 0, 31, 21, 0, 0, TAU)
+    pen.fill()
+    pen.stroke()
+
+    // Microglia 핵 (왼쪽 cx - 13, 반지름 8, #C9B8C6)
+    pen.fillStyle = NUC
+    pen.strokeStyle = OUTLINE
+    pen.lineWidth = 0.8
+    pen.beginPath()
+    pen.arc(-13, 0, 8, 0, TAU)
+    pen.fill()
+    pen.stroke()
+
+    // Phagosome (오른쪽 cx + 11, 조각 1~2개 r=10, 3~4개 r=13, #F5EFF4)
+    if (counts.engulfed > 0) {
+      const rPhago = counts.engulfed >= 3 ? 13 : 10
+      pen.fillStyle = PHAGO
+      pen.strokeStyle = OUTLINE
+      pen.lineWidth = 1.0
+      pen.beginPath()
+      pen.arc(11, 0, rPhago, 0, TAU)
+      pen.fill()
+      pen.stroke()
+
+      // 삼켜진 RGC 말단 조각 (최대 4개 2x2 배치, 겹침 없음)
+      const layouts = {
+        1: [[0, 0]],
+        2: [[-4.3, 0.4], [4.3, -0.4]],
+        3: [[-4.8, 3.3], [4.8, 3.3], [0, -4.5]],
+        4: [[-4.7, -4.5], [4.7, -4.5], [-4.7, 4.5], [4.7, 4.5]],
+      }
+      const pos = layouts[Math.min(4, counts.engulfed)]
+      for (const [fx, fy] of pos) {
+        pen.fillStyle = RGC
+        pen.strokeStyle = OUTLINE
+        pen.lineWidth = 0.6
+        pen.beginPath()
+        pen.arc(11 + fx, fy, 3.7, 0, TAU)
+        pen.fill()
+        pen.stroke()
+        // 각 조각 가장자리 C3 점
+        pen.fillStyle = C3
+        pen.strokeStyle = OUTLINE
+        pen.lineWidth = 0.6
+        pen.beginPath()
+        pen.arc(11 + fx + 2.5, fy - 2.3, 1.55, 0, TAU)
+        pen.fill()
+        pen.stroke()
+      }
+    }
+    pen.restore()
+
+    // 5. 짧은 상태 표시 알약 (C3 없음 / CR3-C3 결합)
+    if (statusPill) {
+      pen.save()
+      pen.globalAlpha *= statusPill.alpha
+      pen.font = `600 11px ${P.font}`
+      const tw = pen.measureText(statusPill.text).width
+      const pw = tw + 14
+      const ph = 20
+      const px = Math.max(10, Math.min(card.w - 10 - pw, statusPill.x - pw / 2))
+      const py = statusPill.y - ph / 2
+      roundRect(pen, px, py, pw, ph, 10)
+      pen.fillStyle = statusPill.kind === 'bind' ? '#EEF7F7' : '#F4F6F6'
+      pen.fill()
+      pen.strokeStyle = statusPill.kind === 'bind' ? rgba(TEAL, 0.9) : 'rgba(38,56,58,0.45)'
+      pen.lineWidth = 1.1
+      pen.stroke()
+      text(pen, px + pw / 2, py + 14, statusPill.text, {
+        size: 11,
+        weight: 600,
+        align: 'center',
+        color: statusPill.kind === 'bind' ? TEAL : INK,
+      })
+      pen.restore()
+    }
+  }
+
+  /** 하단 지표 막대 두 줄 */
+  function drawMetricBars(pen, cardW, counts) {
+    const labelX = 14
+    const barX = 92
+    const valX = cardW - 14
+    const barW = valX - barX - 42
+    const barH = 12
+    const segW = barW / 5
+
+    // 구분선
+    pen.strokeStyle = 'rgba(38,56,58,0.1)'
+    pen.lineWidth = 1
+    pen.beginPath()
+    pen.moveTo(14, P.bar1Y - 17)
+    pen.lineTo(cardW - 14, P.bar1Y - 17)
+    pen.stroke()
+
+    const drawRow = (y, label, count, maxCount, fill, valText, valColor) => {
+      text(pen, labelX, y + 10, label, { size: 11.5, weight: 600, color: INK })
+      // 바탕 5칸 트랙
+      for (let i = 0; i < maxCount; i++) {
+        const x = barX + i * segW + 1.5
+        const w = segW - 3
+        roundRect(pen, x, y, w, barH, 3)
+        pen.fillStyle = i < count ? fill : '#E6ECEC'
+        pen.fill()
+        pen.strokeStyle = i < count ? 'rgba(26,26,26,0.35)' : 'rgba(38,56,58,0.14)'
+        pen.lineWidth = 0.7
+        pen.stroke()
+      }
+      text(pen, valX, y + 10, valText, { size: 12, weight: 700, align: 'right', color: valColor })
+    }
+
+    drawRow(P.bar1Y, '남은 시냅스', counts.remaining, 5, RGC, `${counts.remaining} / 5`, RGC_DARK)
+    drawRow(P.bar2Y, '삼킨 말단', counts.engulfed, 5, MICRO, `${counts.engulfed}`, MICRO_INK)
+  }
+
+  /** 패널 하나 그리기 */
+  function drawPanel(pen, panel, card, t) {
+    const counts = panelCounts(panel, t)
+
+    pen.save()
+    pen.translate(card.x, card.y)
+
+    // 흰 카드 + 옅은 그림자
+    pen.save()
+    pen.shadowColor = 'rgba(38,56,58,0.12)'
+    pen.shadowBlur = 10
+    pen.shadowOffsetY = 2
+    roundRect(pen, 0, 0, card.w, card.h, 8)
+    pen.fillStyle = CARD
+    pen.fill()
+    pen.restore()
+
+    roundRect(pen, 0, 0, card.w, card.h, 8)
+    pen.strokeStyle = 'rgba(38,56,58,0.14)'
+    pen.lineWidth = 1
+    pen.stroke()
+
+    // 패널 제목
+    text(pen, card.w / 2, 21, panel.title, { size: P.narrow ? 11.5 : 12, weight: 700, align: 'center', color: INK })
+    pen.strokeStyle = 'rgba(38,56,58,0.1)'
+    pen.lineWidth = 1
+    pen.beginPath()
+    pen.moveTo(14, 29)
+    pen.lineTo(card.w - 14, 29)
+    pen.stroke()
+
+    // 확인 중 강조 테두리 (노란 형광은 활성 확인 구간에만 쓰고 31.6초 이후와 PNG에는 절대 남기지 않음)
+    if (t < 31.6) {
+      panel.synapses.forEach((syn, idx) => {
+        const st = evaluateSynapse(syn, t)
+        if (st !== 'checking' && st !== 'engulfing') return
+        const endT = syn.tagged ? syn.engulfDone : syn.checkEnd
+        const hi = phase(t, syn.checkStart, syn.checkStart + 0.16) * (1 - phase(t, endT - 0.16, endT))
+        if (hi <= 0.01) return
+        const sx = P.synXs[idx]
+        pen.save()
+        roundRect(pen, sx - 25, P.termY - 21, 50, 56, 7)
+        pen.fillStyle = rgba(MARK, 0.22 * hi)
+        pen.fill()
+        pen.strokeStyle = rgba(TEAL, 0.92 * hi)
+        pen.lineWidth = 1.5
+        pen.setLineDash([4, 3])
+        pen.stroke()
+        pen.setLineDash([])
+        pen.restore()
+      })
+    }
+
+    // dLGN 뉴런 dendrite
+    drawDendrite(pen, card.w, P.dendY, P.synXs)
+
+    // RGC presynaptic 말단 다섯 개
+    const c1qAmt = phase(t, C1Q_START, C1Q_END)
+    const c3Amt = phase(t, C3_START, C3_END)
+    panel.synapses.forEach((syn, idx) => {
+      const sx = P.synXs[idx]
+      const st = evaluateSynapse(syn, t)
+      const isGone = st === 'engulfing' || st === 'engulfed'
+      drawTerminal(pen, sx, P.termY, {
+        removed: isGone,
+        c1q: syn.tagged ? c1qAmt : 0,
+        c3: syn.tagged ? c3Amt : 0,
+      })
+    })
+
+    // 초기 표지 이름표 + 5칸 띠
+    text(pen, 14, P.labelY, '초기 표지', { size: 11, weight: 600, color: INK })
+    if (panel.labeled) {
+      // dLGN 뉴런 dendrite 직접 이름표 (4번과 5번 강조 상자 사이 빈 자리에 지시선 배치)
+      const dx = card.w - 14
+      const dlgnLeaderX = (P.synXs[3] + P.synXs[4]) / 2
+      text(pen, dx, P.labelY, 'dLGN 뉴런 dendrite', { size: 11, weight: 600, align: 'right', color: DLGN_DARK })
+      leader(pen, dlgnLeaderX, P.labelY - 12, dlgnLeaderX, P.dendY + 14, 1, DLGN_DARK, true)
+    }
+    drawInitialTagStrip(pen, P.synXs, P.stripY, panel, t)
+
+    // Microglia와 활성 탐색 돌기
+    drawMicroglia(pen, P.mx, P.my, panel, card, t, counts)
+
+    // 왼쪽(위) 패널 직접 이름표 (35초 완성 정지 그림까지 유지)
+    if (panel.labeled) {
+      // Microglia (돌기 사이 열린 흰 통로로 soma 왼쪽 위 가장자리를 가리킴)
+      text(pen, 14, 49, 'Microglia', { size: 11.5, weight: 600, color: MICRO_INK })
+      leader(pen, 68, 47, P.mx - 28, P.my - 12, 1, MICRO_INK)
+
+      // Phagosome (실제 phagosome 생성 시점 16.0초부터 나타나 35초까지 유지)
+      const phagoAlpha = phase(t, 16.0, 16.5)
+      if (phagoAlpha > 0.01) {
+        const px = card.w - 14
+        text(pen, px, 49, 'Phagosome', { size: 11.5, weight: 600, align: 'right', color: MICRO_INK, alpha: phagoAlpha })
+        leader(pen, px - 68, 48, P.mx + 16, P.my - 7, phagoAlpha, MICRO_INK, true)
+      }
+
+      // CR3 (오른쪽 아래 resting 돌기의 CR3를 가리킴, 5번 상태 알약과 여유 간격 확보)
+      const crX = card.w - 16
+      text(pen, crX, P.my + 20, 'CR3', { size: 11.5, weight: 600, align: 'right', color: [24, 114, 168] })
+      leader(pen, crX - 27, P.my + 17, P.mx + 66, P.my + 21, 1, [24, 114, 168])
+
+      // RGC presynaptic 말단 (3~5번 확인 동안 상태 알약 및 돌기와 겹치지 않게 비켜 준 뒤 35초까지 유지)
+      const rgcHide = phase(t, 15.9, 16.2) * (1 - phase(t, 21.55, 22.0))
+      const rgcAlpha = 1 - rgcHide
+      if (rgcAlpha > 0.01) {
+        const rx = card.w - 14
+        text(pen, rx, P.termY - 36, 'RGC presynaptic 말단', { size: 11, weight: 600, align: 'right', color: RGC_DARK, alpha: rgcAlpha })
+        leader(pen, P.synXs[4] + 3, P.termY - 31, P.synXs[4] + 3, P.termY - 11, rgcAlpha, RGC_DARK)
+      }
+
+      // C1q, C3 표지 후 제거 (2번 말단 삼킴 직후부터 35초까지 유지)
+      const remAlpha = phase(t, 16.0, 16.6)
+      if (remAlpha > 0.01) {
+        text(pen, 14, P.termY - 36, 'C1q, C3 표지 후 제거', { size: 11, weight: 600, color: INK, alpha: remAlpha })
+        leader(pen, P.synXs[1] - 12, P.termY - 31, P.synXs[1] - 2, P.termY - 12, remAlpha, INK)
+      }
+    }
+
+    // 하단 막대와 숫자
+    drawMetricBars(pen, card.w, counts)
+
+    pen.restore()
+  }
+
+  /** 하단 범례 띠 */
+  function drawLegend(pen) {
+    const items = [
+      {
+        label: 'C1q',
+        icon: (x, y) => drawC1q(pen, x + 7, y, 0, 0.72, 1),
+        iw: 14,
+      },
+      {
+        label: 'C3',
+        icon: (x, y) => drawC3Dot(pen, x + 5, y, 3.8, 1),
+        iw: 11,
+      },
+      {
+        label: 'CR3',
+        icon: (x, y) => drawCR3(pen, x + 3, y, 0, 0.9, 1),
+        iw: 13,
+      },
+      {
+        label: 'RGC presynaptic 말단',
+        icon: (x, y) => {
+          pen.save()
+          pen.translate(x + 7, y)
+          pen.scale(0.46, 0.46)
+          pen.fillStyle = RGC
+          pen.strokeStyle = OUTLINE
+          pen.lineWidth = 1.6
+          terminalPath(pen)
+          pen.fill()
+          pen.stroke()
+          pen.restore()
+        },
+        iw: 15,
+      },
+      {
+        label: 'dLGN 뉴런 dendrite',
+        icon: (x, y) => {
+          roundRect(pen, x, y - 4, 15, 8, 3)
+          pen.fillStyle = DLGN
+          pen.fill()
+          pen.strokeStyle = OUTLINE
+          pen.lineWidth = 0.8
+          pen.stroke()
+        },
+        iw: 17,
+      },
+      {
+        label: 'Microglia',
+        icon: (x, y) => {
+          pen.save()
+          pen.translate(x + 8, y)
+          pen.strokeStyle = MICRO
+          pen.lineWidth = 1.3
+          for (const a of [0.4, 2.3, 3.8, 5.4]) {
+            pen.beginPath()
+            pen.moveTo(0, 0)
+            pen.lineTo(Math.cos(a) * 8, Math.sin(a) * 6.5)
+            pen.stroke()
+          }
+          pen.fillStyle = MICRO
+          pen.strokeStyle = OUTLINE
+          pen.lineWidth = 0.7
+          pen.beginPath()
+          pen.ellipse(0, 0, 5.2, 3.8, 0, 0, TAU)
+          pen.fill()
+          pen.stroke()
+          pen.restore()
+        },
+        iw: 17,
+      },
+      {
+        label: 'Phagosome',
+        icon: (x, y) => {
+          pen.save()
+          pen.fillStyle = PHAGO
+          pen.strokeStyle = OUTLINE
+          pen.lineWidth = 0.9
+          pen.beginPath()
+          pen.arc(x + 6, y, 5.5, 0, TAU)
+          pen.fill()
+          pen.stroke()
+          pen.fillStyle = RGC
+          pen.beginPath()
+          pen.arc(x + 5.5, y + 0.5, 2.2, 0, TAU)
+          pen.fill()
+          pen.fillStyle = C3
+          pen.beginPath()
+          pen.arc(x + 7.5, y - 1.5, 1.1, 0, TAU)
+          pen.fill()
+          pen.restore()
+        },
+        iw: 14,
+      },
+      {
+        label: '제거된 자리',
+        icon: (x, y) => {
+          pen.save()
+          pen.translate(x + 7, y)
+          pen.scale(0.46, 0.46)
+          pen.strokeStyle = REMOVED
+          pen.lineWidth = 2.2
+          pen.setLineDash([4.5, 3.5])
+          terminalPath(pen)
+          pen.stroke()
+          pen.setLineDash([])
+          pen.restore()
+        },
+        iw: 15,
+      },
+    ]
+
+    const rows = P.narrow
+      ? [
+          [items[0], items[1], items[2], items[5]],
+          [items[3], items[6]],
+          [items[4], items[7]],
+        ]
+      : [
+          [items[0], items[1], items[2], items[3]],
+          [items[4], items[5], items[6], items[7]],
+        ]
+
+    const gap = P.narrow ? 14 : 20
+    const rowH = 22
+    const boxX = P.narrow ? 10 : 16
+    const boxW = P.W - boxX * 2
+    const boxH = rows.length * rowH + 8
+
+    // 은은한 범례 배경판
+    pen.save()
+    roundRect(pen, boxX, P.legendY, boxW, boxH, 6)
+    pen.fillStyle = 'rgba(255,255,255,0.62)'
+    pen.fill()
+    pen.strokeStyle = 'rgba(38,56,58,0.1)'
+    pen.lineWidth = 0.8
+    pen.stroke()
+
+    pen.font = `400 11px ${P.font}`
+    rows.forEach((row, rIdx) => {
+      const widths = row.map((it) => it.iw + 4 + pen.measureText(it.label).width)
+      const totalW = widths.reduce((a, b) => a + b, 0) + gap * (row.length - 1)
+      let cx = P.W / 2 - totalW / 2
+      const cy = P.legendY + 15 + rIdx * rowH
+      row.forEach((it, i) => {
+        it.icon(cx, cy)
+        text(pen, cx + it.iw + 4, cy + 4, it.label, { size: 11, weight: 400, color: INK })
+        cx += widths[i] + gap
+      })
+    })
+    pen.restore()
+  }
+
+  /* ---- 메인 그리기 ---- */
+  function paint(pen, time) {
+    pen.globalAlpha = 1
+    pen.setLineDash([])
+    pen.fillStyle = BG
+    pen.fillRect(0, 0, P.W, P.H)
+
+    // 상단 제목과 모의 데이터 표시 (0~35초 고정)
+    if (P.narrow) {
+      text(pen, 10, 20, 'Complement 표지 기반 시냅스 선택 모형', { size: 12, weight: 700, color: INK })
+      text(pen, P.W - 10, 20, '모의 데이터', { size: 11, weight: 400, align: 'right', color: INK })
+      text(pen, 10, 36, '(마우스 P5 dLGN 기준)', { size: 11, weight: 400, color: INK, alpha: 0.85 })
+    } else {
+      text(pen, 16, 23, 'Complement 표지 기반 시냅스 선택 모형 (마우스 P5 dLGN 기준)', { size: 13, weight: 700, color: INK })
+      text(pen, P.W - 16, 23, '모의 데이터', { size: 12, weight: 400, align: 'right', color: INK })
+    }
+
+    // 두 패널
+    drawPanel(pen, PANELS[0], P.cards[0], time)
+    drawPanel(pen, PANELS[1], P.cards[1], time)
+
+    // 하단 범례 띠
+    drawLegend(pen)
+  }
+
+  conceptAnimation({
+    seconds: DURATION,
+    size: ({ narrow }) => (narrow ? [350, 820] : [722, 464]),
+    setup,
+    paint,
+    caption(time, view) {
+      const L1 = view.narrow ? '위는' : '왼쪽은'
+      const R1 = view.narrow ? '아래는' : '오른쪽은'
+      const LP = view.narrow ? '위 패널' : '왼쪽 패널'
+      const RP = view.narrow ? '아래 패널' : '오른쪽 패널'
+      if (time < 2.5) return '마우스 생후 5일 dLGN의 RGC 시냅스 모형이다. 두 조건 모두 dLGN 뉴런 dendrite(수상돌기) 하나에 RGC presynaptic 말단 다섯 개가 연결된 상태에서 시작한다.'
+      if (time < 6.0) return `C1q가 시냅스에 붙으면 그 하류의 C3가 같은 자리에 쌓인다. ${L1} 두 곳에만 표지가 붙었고 ${R1} 네 곳에 넓게 쌓였다고 가정했다.`
+      if (time < 10.5) return '이 모형에서는 CR3와 C3 경로만 분리해 본다. Microglia가 돌기를 뻗어 닿아도 C3가 없는 시냅스에서는 CR3가 결합하지 못하므로 돌기를 거두고 시냅스를 남긴다.'
+      if (time < 16.0) return 'C3가 붙은 시냅스에 닿으면 microglia 표면의 CR3가 C3를 알아보고 결합한다. 돌기가 RGC presynaptic 말단을 감싸 떼어 낸 뒤 soma(세포체) 안 phagosome(포식소체)으로 삼키고 아래 dendrite를 남긴다.'
+      if (time < 21.6) return `${LP}의 나머지 시냅스를 차례로 살핀다. 표지가 없던 세 곳은 남고 C3가 붙은 두 말단만 삼켜져 세 개의 시냅스가 남는다.`
+      if (time < 31.6) return `${RP}에서도 microglia는 똑같은 규칙으로 시냅스를 하나씩 살핀다. 표지가 네 곳에 넓게 쌓였으므로 한 곳만 남고 네 말단이 차례로 삼켜진다.`
+      return `같은 CR3 인식 규칙에서도 표지가 일부에만 붙은 ${L1} 세 개가 남았으나 표지가 넓게 쌓인 ${R1} 한 개만 남았다. 이 모형은 표지 범위에 따라 남는 시냅스 비율이 크게 달라지는 원리를 보여 준다.`
+    },
+    alt: () => '마우스 생후 5일 dLGN 시냅스 모형에서 microglia가 C1q와 C3 표지가 붙은 RGC presynaptic 말단만 CR3로 알아보아 삼키는 과정. 표지가 두 곳인 조건은 시냅스 3개가 남고 네 곳인 가정은 1개만 남는다. 모의 데이터.',
+  })
+})()
+</script>
+</body>
+</html>
