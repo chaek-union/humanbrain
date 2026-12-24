@@ -1,0 +1,486 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>발현만 보고 누구의 세포인지 맞히기</title>
+</head>
+<body>
+<noscript><img src="whose-cell.png" alt="세 사람의 세포를 가리고 발현만으로 누구의 세포인지 맞힌 결과" style="width:100%"></noscript>
+<script src="player.js"></script>
+<script>
+/*
+ * 7장. 개인 간 세포 구성과 발현의 차이.
+ *
+ * 세포의 발현만 보고 어느 사람의 세포인지 맞히게 한다. 세포를 네 묶음으로 나누어 한 묶음을 가리고,
+ * 남은 세 묶음으로 random forest를 배우고, 가린 세포를 맞힌다(Johansen et al. 2023의 방법을 사람 3명,
+ * 유전자 2개로 줄였다). 세포의 위치는 모의 데이터다. 두 유형에서 한 사람 안의 퍼짐은 같고 사람 중심
+ * 사이의 거리만 다르다. 바탕색과 맞힌 수는 그 위치에서 random forest가 계산한 값이다.
+ */
+(() => {
+  const { clamp, mix, phase, flash, seeded } = motion
+  const INK = [38, 56, 58]
+  const YELLOW = [255, 205, 72]
+  const PERSON = [[190, 120, 40], [58, 142, 128], [150, 112, 168]]
+  const TYPES = [
+    { name: 'L6 IT (excitatory)', hue: [230, 75, 53], shape: 'pyramid', reach: 0.18, seed: 181 },
+    { name: 'PVALB (inhibitory)', hue: [60, 84, 136], shape: 'star', reach: 0.09, seed: 48 },
+  ]
+  const EACH = 8 // 사람마다 유형별 세포 수
+  const ALL = 3 * EACH
+  const SPREAD = 0.13 // 한 사람 안의 퍼짐. 두 유형이 같다
+  const GRID = [54, 36]
+  const rgba = ([r, g, b], a) => `rgba(${r},${g},${b},${a})`
+  const dark = (c) => c.map((v) => v * 0.72)
+
+  // 시각(초)
+  const TAKE = [1.2, 2.4, 3.6]
+  const ROUND = [
+    { hide: 6.2, learn: 8.2, answer: 16, open: 17.2, end: 18.8 },
+    { hide: 19, learn: 19.8, answer: 20.8, open: 21.4, end: 22 },
+    { hide: 22.2, learn: 22.8, answer: 23.8, open: 24.4, end: 25 },
+    { hide: 25.2, learn: 25.8, answer: 26.8, open: 27.4, end: 28 },
+  ]
+  const SLOW = [{ lit: 10.6, answer: 11.4, open: 12.4, off: 13.2 }, { lit: 13.4, answer: 14.2, open: 15.2, off: 16 }]
+  const LAST = 28.2
+  const END = 32
+
+  /** 표준정규 난수 */
+  const normal = (random) => Math.sqrt(-2 * Math.log(1 - random())) * Math.cos(2 * Math.PI * random())
+
+  /** 유전자 두 개의 발현을 0부터 1까지의 좌표로 만든다. 원판이 겹치면 다시 뽑는다 */
+  function sample(type) {
+    const random = seeded(type.seed)
+    const cells = []
+    for (let i = 0; i < ALL; i++) {
+      const who = i % 3
+      const turn = -Math.PI / 2 + 0.35 + (2 * Math.PI * who) / 3
+      let x, y
+      for (let k = 0; k < 4000; k++) {
+        x = 0.5 + 0.92 * (type.reach * Math.cos(turn) + SPREAD * normal(random))
+        y = 0.5 + 1.25 * (type.reach * Math.sin(turn) + SPREAD * normal(random))
+        const free = cells.every((c) => Math.hypot((c.x - x) * 280, (c.y - y) * 184) > 20)
+        if (free && x > 0.05 && x < 0.95 && y > 0.07 && y < 0.93) break
+      }
+      cells.push({ x, y, who, fold: Math.floor(i / 6), i })
+    }
+    return cells
+  }
+
+  /** Random forest: 표본을 다시 뽑아 나무를 기르고, 가지마다 유전자 하나를 골라 가장 잘 나뉘는 값에서 자른다 */
+  function forest(cells, seed) {
+    const random = seeded(seed)
+    const count = (set) => set.reduce((n, c) => (n[c.who]++, n), [0, 0, 0])
+    const gini = (set) => (set.length ? set.length * (1 - count(set).reduce((s, n) => s + (n / set.length) ** 2, 0)) : 0)
+    const grow = (set) => {
+      const n = count(set)
+      if (set.length < 6 || Math.max(...n) === set.length) return { n: n.map((v) => v / set.length) }
+      const axis = random() < 0.5 ? 'x' : 'y'
+      const line = [...set].sort((a, b) => a[axis] - b[axis])
+      let best = null
+      for (let i = 3; i <= line.length - 3; i++) {
+        if (line[i - 1][axis] === line[i][axis]) continue
+        const [left, right] = [line.slice(0, i), line.slice(i)]
+        const cost = gini(left) + gini(right)
+        if (!best || cost < best.cost) best = { cost, left, right, cut: (line[i - 1][axis] + line[i][axis]) / 2 }
+      }
+      return best ? { axis, cut: best.cut, left: grow(best.left), right: grow(best.right) } : { n: n.map((v) => v / set.length) }
+    }
+    const trees = Array.from({ length: 300 }, () => grow(cells.map(() => cells[Math.floor(random() * cells.length)])))
+    return (p) => {
+      const vote = [0, 0, 0]
+      for (let node of trees) {
+        while (node.axis) node = p[node.axis] < node.cut ? node.left : node.right
+        node.n.forEach((v, k) => (vote[k] += v))
+      }
+      return vote.indexOf(Math.max(...vote))
+    }
+  }
+
+  // 유형마다 네 번 배우고, 가린 세포의 답과 바탕의 답을 계산한다.
+  const RESULT = TYPES.map((type) => {
+    const cells = sample(type)
+    const maps = [0, 1, 2, 3].map((fold) => {
+      const ask = forest(cells.filter((c) => c.fold !== fold), 100 + fold)
+      for (const c of cells) if (c.fold === fold) c.guess = ask(c)
+      const map = []
+      for (let r = 0; r < GRID[1]; r++) for (let q = 0; q < GRID[0]; q++) map.push(ask({ x: (q + 0.5) / GRID[0], y: (r + 0.5) / GRID[1] }))
+      return { map, names: names(map, cells) }
+    })
+    return { cells, maps }
+  })
+  window.whoseCell = RESULT.map(({ cells }) => cells.filter((c) => c.guess === c.who).length)
+
+  /** 사람마다 바탕에 이름을 적을 곳: 다른 영역과 세포에서 가장 먼 칸 */
+  function names(map, cells) {
+    return [0, 1, 2].map((who) => {
+      let best = null
+      for (let r = 2; r < GRID[1] - 2; r++) {
+        for (let q = 5; q < GRID[0] - 5; q++) {
+          if (map[r * GRID[0] + q] !== who) continue
+          let room = Math.min(q - 3, GRID[0] - 4 - q, 2 * r, 2 * (GRID[1] - 1 - r)) * 5.2
+          for (let v = -2; v <= 2 && room > 0; v++) for (let u = -4; u <= 4; u++) if (map[(r + v) * GRID[0] + q + u] !== who) room = 0
+          const x = (q + 0.5) / GRID[0]
+          const y = (r + 0.5) / GRID[1]
+          for (const c of cells) room = Math.min(room, Math.hypot(Math.max(0, Math.abs(c.x - x) * 280 - 16), (c.y - y) * 184))
+          if (room > 12 && (!best || room > best.room)) best = { x, y, room }
+        }
+      }
+      return best
+    })
+  }
+
+  // 첫 회에 천천히 보일 왼쪽 세포 두 개: 맞힌 세포 하나와, 있으면 틀린 세포 하나
+  const first = RESULT[0].cells.filter((c) => c.fold === 0)
+  const right = first.find((c) => c.guess === c.who)
+  const wrong = first.find((c) => c.guess !== c.who) || first.find((c) => c !== right)
+  ;[right, wrong].forEach((c, k) => (c.slow = SLOW[k]))
+  const answered = (c) => (c.slow || ROUND[c.fold]).answer
+  const opened = (c) => (c.slow || ROUND[c.fold]).open
+
+  let P
+
+  function setup(view) {
+    const { narrow } = view
+    const W = narrow ? 350 : 722
+    const H = narrow ? 742 : 474
+    const cards = narrow
+      ? [{ x: 12, y: 104, w: 326, h: 288 }, { x: 12, y: 402, w: 326, h: 288 }]
+      : [{ x: 20, y: 112, w: 334, h: 318 }, { x: 368, y: 112, w: 334, h: 318 }]
+    for (const c of cards) c.plot = { x: c.x + 32, y: c.y + 32, w: c.w - 46, h: narrow ? 172 : 200 }
+    // 세 사람의 조직 조각
+    const tw = narrow ? 100 : 128
+    const th = narrow ? 58 : 66
+    const people = [0, 1, 2].map((k) => {
+      const mid = narrow ? 62 + 113 * k : 134 + 227 * k
+      return narrow ? { x: mid - tw / 2, y: 34, w: tw, h: th, face: [mid - 26, 18], name: [mid - 14, 23] } : { x: mid - 42, y: 24, w: tw, h: th, face: [mid - 72, 52], name: [mid - 72, 88] }
+    })
+    const random = seeded(4)
+    const homes = people.map((t) => {
+      const spots = []
+      for (let r = 0; r < 3; r++) for (let q = 0; q < 6; q++) spots.push([(q + 0.5) / 6, (r + 0.5) / 3])
+      spots.sort(() => random() - 0.5)
+      return spots.map(([u, v]) => ({ x: t.x + 5 + (t.w - 10) * (u + 0.05 * (random() - 0.5)), y: t.y + 4 + (t.h - 8) * (v + 0.1 * (random() - 0.5)) }))
+    })
+    P = { W, H, cards, people, homes, narrow, R: 9 }
+  }
+
+  function text(pen, x, y, str, { size = 12, weight = 400, color = INK, alpha = 1, align = 'left' } = {}) {
+    if (alpha <= 0) return
+    pen.font = `${weight} ${size}px ${P.font}`
+    pen.textAlign = align
+    pen.fillStyle = rgba(color, alpha)
+    pen.fillText(str, x, y)
+  }
+
+  function sheet(pen, x, y, w, h, r, fill = '#fff') {
+    pen.save()
+    pen.shadowColor = 'rgba(28,52,56,0.2)'
+    pen.shadowBlur = 8
+    pen.shadowOffsetY = 2
+    pen.fillStyle = fill
+    pen.beginPath()
+    pen.roundRect(x, y, w, h, r)
+    pen.fill()
+    pen.restore()
+  }
+
+  /** 뉴런 모양. pyramid는 pyramidal neuron, star는 multipolar interneuron */
+  function neuron(pen, x, y, size, type, alpha = 1) {
+    pen.save()
+    pen.translate(x, y)
+    pen.scale(size / 10, size / 10)
+    pen.globalAlpha *= alpha
+    pen.strokeStyle = pen.fillStyle = rgba(type.hue, 1)
+    pen.lineWidth = 1.5
+    pen.lineCap = 'round'
+    pen.beginPath()
+    if (type.shape === 'pyramid') {
+      pen.lineWidth = 1.2
+      for (const [a, b, c, d] of [[0, -2, 0, -10], [0, -8, -2.2, -11], [0, -8, 2.2, -11], [-4, 5.4, -7.4, 6.6], [4, 5.4, 7.4, 6.6]]) pen.moveTo(a, b), pen.lineTo(c, d)
+      pen.stroke()
+      pen.beginPath()
+      pen.moveTo(0, -5.4)
+      pen.lineTo(5.8, 6)
+      pen.lineTo(-5.8, 6)
+      pen.closePath()
+      pen.fill()
+    } else {
+      pen.lineWidth = 1.2
+      ;[8.6, 7, 9, 7.4, 8.8].forEach((far, k) => {
+        const a = (2 * Math.PI * k) / 5 + 0.5
+        pen.moveTo(0, 0)
+        pen.lineTo(far * Math.cos(a), far * Math.sin(a))
+      })
+      pen.stroke()
+      pen.beginPath()
+      pen.arc(0, 0, 5, 0, 7)
+      pen.fill()
+    }
+    pen.restore()
+  }
+
+  function person(pen, x, y, color, size) {
+    pen.fillStyle = rgba(color, 1)
+    pen.beginPath()
+    pen.arc(x, y - 0.42 * size, 0.3 * size, 0, 7)
+    pen.fill()
+    pen.beginPath()
+    pen.arc(x, y + 0.5 * size, 0.56 * size, Math.PI, 0)
+    pen.fill()
+  }
+
+  function disc(pen, x, y, r, fill, label, ink = '#fff') {
+    pen.fillStyle = fill
+    pen.beginPath()
+    pen.arc(x, y, r, 0, 7)
+    pen.fill()
+    pen.fillStyle = ink
+    pen.font = `600 ${1.28 * r}px ${P.font}`
+    pen.textAlign = 'center'
+    pen.fillText(label, x, y + 0.45 * r)
+  }
+
+  /** 틀린 세포에 붙는 X */
+  function cross(pen, x, y, r, alpha) {
+    if (alpha <= 0) return
+    pen.save()
+    pen.globalAlpha = alpha
+    pen.fillStyle = '#fff'
+    pen.beginPath()
+    pen.arc(x, y, r + 1.2, 0, 7)
+    pen.fill()
+    pen.fillStyle = rgba(INK, 1)
+    pen.beginPath()
+    pen.arc(x, y, r, 0, 7)
+    pen.fill()
+    pen.strokeStyle = '#fff'
+    pen.lineWidth = 1.4
+    pen.lineCap = 'round'
+    pen.beginPath()
+    for (const s of [-1, 1]) pen.moveTo(x - 0.42 * r, y - 0.42 * r * s), pen.lineTo(x + 0.42 * r, y + 0.42 * r * s)
+    pen.stroke()
+    pen.restore()
+  }
+
+  /** 바탕: 그 위치의 세포를 누구의 것으로 답할지 */
+  function field(pen, plot, { map, names }, alpha) {
+    if (alpha <= 0) return
+    const [cols, rows] = GRID
+    const cw = plot.w / cols
+    const ch = plot.h / rows
+    pen.save()
+    pen.beginPath()
+    pen.rect(plot.x, plot.y, plot.w, plot.h)
+    pen.clip()
+    pen.globalAlpha = alpha
+    for (let r = 0; r < rows; r++) {
+      for (let q = 0; q < cols; ) {
+        const who = map[r * cols + q]
+        let e = q + 1
+        while (e < cols && map[r * cols + e] === who) e++
+        pen.fillStyle = `rgb(${PERSON[who].map((v) => Math.round(mix(255, v, 0.38)))})`
+        pen.fillRect(plot.x + q * cw - 0.3, plot.y + r * ch - 0.3, (e - q) * cw + 0.6, ch + 0.6)
+        q = e
+      }
+    }
+    pen.strokeStyle = '#fff'
+    pen.lineWidth = 1.6
+    pen.beginPath()
+    for (let r = 0; r < rows; r++) {
+      for (let q = 0; q < cols; q++) {
+        const who = map[r * cols + q]
+        const [x, y] = [plot.x + q * cw, plot.y + r * ch]
+        if (q + 1 < cols && map[r * cols + q + 1] !== who) pen.moveTo(x + cw, y), pen.lineTo(x + cw, y + ch)
+        if (r + 1 < rows && map[(r + 1) * cols + q] !== who) pen.moveTo(x, y + ch), pen.lineTo(x + cw, y + ch)
+      }
+    }
+    pen.stroke()
+    names.forEach((n, who) => n && text(pen, plot.x + n.x * plot.w, plot.y + n.y * plot.h + 4, `사람 ${who + 1}`, { weight: 600, color: dark(PERSON[who]), align: 'center' }))
+    pen.restore()
+  }
+
+  function panel(pen, time, t) {
+    const { x, y, w, plot } = P.cards[t]
+    const type = TYPES[t]
+    const { cells, maps } = RESULT[t]
+    sheet(pen, x, y, w, P.cards[t].h, 4)
+    neuron(pen, x + 22, y + 17, 9, type)
+    text(pen, x + 36, y + 21, type.name, { size: 13.5, weight: 600 })
+
+    // 회마다 새로 배운 바탕
+    ROUND.forEach((r, k) => field(pen, plot, maps[k], phase(time, r.learn, r.learn + (k ? 0.5 : 1.4)) * (1 - phase(time, r.end, r.end + 0.3))))
+    pen.strokeStyle = rgba(INK, 0.55)
+    pen.lineWidth = 1
+    pen.beginPath()
+    pen.moveTo(plot.x, plot.y)
+    pen.lineTo(plot.x, plot.y + plot.h)
+    pen.lineTo(plot.x + plot.w, plot.y + plot.h)
+    pen.stroke()
+    text(pen, plot.x + plot.w / 2, plot.y + plot.h + 16, '유전자 1 발현', { size: 11.5, align: 'center' })
+    pen.save()
+    pen.translate(plot.x - 9, plot.y + plot.h / 2)
+    pen.rotate(-Math.PI / 2)
+    text(pen, 0, 0, '유전자 2 발현', { size: 11.5, align: 'center' })
+    pen.restore()
+
+    // 맞힌 수
+    const bar = { x: plot.x, y: plot.y + plot.h + (P.narrow ? 46 : 48), w: plot.w, h: 10 }
+    const hits = cells.filter((c) => c.guess === c.who).reduce((n, c) => n + phase(time, opened(c), opened(c) + 0.25), 0)
+    const done = cells.filter((c) => time >= opened(c) + 0.1).length
+    const seen = phase(time, ROUND[0].hide, ROUND[0].hide + 0.6)
+    pen.globalAlpha = seen
+    pen.fillStyle = '#e3e8e8'
+    pen.fillRect(bar.x, bar.y, bar.w, bar.h)
+    pen.fillStyle = rgba([45, 106, 106], 1)
+    pen.fillRect(bar.x, bar.y, (bar.w * hits) / ALL, bar.h)
+    const chance = bar.x + bar.w / 3
+    pen.strokeStyle = rgba(INK, 1)
+    pen.lineWidth = 1.4
+    pen.beginPath()
+    pen.moveTo(chance, bar.y - 3)
+    pen.lineTo(chance, bar.y + bar.h + 3)
+    pen.stroke()
+    text(pen, chance, bar.y + bar.h + 15, `무작위로 답하면 ${ALL / 3}`, { size: 11.5, align: 'center' })
+    text(pen, bar.x, bar.y - 6, '가린 세포를 맞힌 수', { size: 12 })
+    const score = cells.filter((c) => c.guess === c.who && time >= opened(c) + 0.1).length
+    if (done) text(pen, bar.x + bar.w, bar.y - 6, `${score} / ${done}`, { size: 14, weight: 700, align: 'right', color: [45, 106, 106] })
+    pen.globalAlpha = 1
+  }
+
+  /** 세포 하나: 조직에서 나와 자기 자리에 놓이고, 한 번 가려졌다가 답과 함께 열린다 */
+  function cell(pen, time, t, c) {
+    const { plot } = P.cards[t]
+    const rank = Math.floor(c.i / 3)
+    const home = P.homes[c.who][rank + EACH * t]
+    const leave = TAKE[c.who] + 0.07 * rank + 0.12 * t
+    const go = phase(time, leave, leave + 1.1)
+    neuron(pen, home.x, home.y, 8.5, TYPES[t], mix(1, 0.25, go) * phase(time, -0.2, 0.3))
+    if (go <= 0) return
+    const [tx, ty] = [plot.x + c.x * plot.w, plot.y + c.y * plot.h]
+    const x = mix(home.x, tx, go)
+    const y = mix(home.y, ty, go) - 14 * Math.sin(Math.PI * go)
+    const r = mix(5, P.R, go)
+    const hidden = phase(time, ROUND[c.fold].hide, ROUND[c.fold].hide + 0.4) * (1 - phase(time, opened(c), opened(c) + 0.2))
+    const slow = c.slow
+    if (slow) {
+      const lit = phase(time, slow.lit, slow.lit + 0.3) * (1 - phase(time, slow.off - 0.3, slow.off))
+      if (lit > 0) {
+        pen.fillStyle = rgba(YELLOW, lit)
+        pen.beginPath()
+        pen.arc(x, y, r + 7, 0, 7)
+        pen.fill()
+      }
+    }
+    pen.fillStyle = '#fff'
+    pen.beginPath()
+    pen.arc(x, y, r + 1.4, 0, 7)
+    pen.fill()
+    disc(pen, x, y, r, rgba(PERSON[c.who], 1), go > 0.6 ? c.who + 1 : '')
+    if (hidden > 0) {
+      pen.save()
+      pen.globalAlpha = hidden
+      const said = phase(time, answered(c), answered(c) + 0.3)
+      disc(pen, x, y, r, '#fff', '')
+      disc(pen, x, y, r, said > 0.5 ? '#fff' : 'rgb(112,124,126)', said > 0.5 ? c.guess + 1 : '?', said > 0.5 ? rgba(dark(PERSON[c.guess]), 1) : '#fff')
+      if (said > 0.5) {
+        pen.strokeStyle = rgba(PERSON[c.guess], 1)
+        pen.lineWidth = 2.4
+        pen.beginPath()
+        pen.arc(x, y, r - 0.6, 0, 7)
+        pen.stroke()
+      }
+      pen.restore()
+    }
+    if (c.guess !== c.who) cross(pen, x + 7.5, y - 7.5, 4.6, phase(time, opened(c) + 0.1, opened(c) + 0.35))
+  }
+
+  /** 다른 세포를 가장 적게 가리는 자리 */
+  function spot(plot, cells, x, y, w, h) {
+    let best = null
+    for (let k = 0; k < 24; k++) {
+      const a = (2 * Math.PI * k) / 24
+      const left = Math.max(plot.x + 2, Math.min(plot.x + plot.w - w, x - w / 2 + (w / 2 + 22) * Math.cos(a)))
+      const top = Math.max(plot.y + 2, Math.min(plot.y + plot.h - h - 2, y - h / 2 + (h / 2 + 22) * Math.sin(a)))
+      let cost = 0
+      for (const c of cells) {
+        const [u, v] = [plot.x + c.x * plot.w, plot.y + c.y * plot.h]
+        const gap = Math.hypot(Math.max(left - u, 0, u - left - w), Math.max(top - v, 0, v - top - h))
+        cost += Math.max(0, (Math.hypot(u - x, v - y) < 1 ? 17 : 11) - gap)
+      }
+      if (!best || cost < best.cost - 0.01) best = { cost, at: [left, top] }
+    }
+    return best.at
+  }
+
+  /** 천천히 보이는 세포 곁의 말: 답과 실제 */
+  function note(pen, time, c) {
+    const s = c.slow
+    const on = phase(time, s.answer, s.answer + 0.25) * (1 - phase(time, s.off - 0.25, s.off))
+    if (on <= 0) return
+    const { plot } = P.cards[0]
+    const [x, y] = [plot.x + c.x * plot.w, plot.y + c.y * plot.h]
+    const w = 82
+    const h = 40
+    const [left, top] = spot(plot, RESULT[0].cells, x, y, w, h)
+    pen.globalAlpha = on
+    sheet(pen, left, top, w, h, 4)
+    text(pen, left + 9, top + 16, '답', { size: 12 })
+    text(pen, left + 38, top + 16, `사람 ${c.guess + 1}`, { size: 12, weight: 600, color: dark(PERSON[c.guess]) })
+    pen.globalAlpha = on * phase(time, s.open, s.open + 0.25)
+    text(pen, left + 9, top + 32, '실제', { size: 12 })
+    text(pen, left + 38, top + 32, `사람 ${c.who + 1}`, { size: 12, weight: 600, color: dark(PERSON[c.who]) })
+    pen.globalAlpha = 1
+  }
+
+  function paint(pen, time) {
+    const { W, H, people, narrow } = P
+    pen.globalAlpha = 1
+    pen.fillStyle = '#e9eeee'
+    pen.fillRect(0, 0, W, H)
+    people.forEach((t, k) => {
+      sheet(pen, t.x, t.y, t.w, t.h, 12, '#fdf3ec')
+      person(pen, ...t.face, PERSON[k], narrow ? 14 : 28)
+      text(pen, ...t.name, `사람 ${k + 1}`, { size: 12.5, weight: 600, color: dark(PERSON[k]), align: narrow ? 'left' : 'center' })
+    })
+    if (!narrow) text(pen, W / 2 - 14 + 28, 16, '피질 조직', { size: 11.5, align: 'center' })
+    TYPES.forEach((_, t) => panel(pen, time, t))
+    RESULT.forEach(({ cells }, t) => cells.forEach((c) => cell(pen, time, t, c)))
+    RESULT[0].cells.forEach((c) => c.slow && note(pen, time, c))
+
+    // 범례
+    const y = narrow ? H - 34 : H - 22
+    disc(pen, narrow ? 22 : 32, y, 8, rgba(PERSON[0], 1), '1')
+    text(pen, narrow ? 36 : 46, y + 4, '원판 하나가 세포 하나, 숫자와 색은 사람', { size: 11.5 })
+    cross(pen, narrow ? 22 : 300, narrow ? y + 19 : y, 5, 1)
+    text(pen, narrow ? 36 : 311, narrow ? y + 23 : y + 4, '틀린 세포', { size: 11.5 })
+    text(pen, W - (narrow ? 14 : 22), narrow ? y + 23 : y + 4, '모의 데이터', { size: 11.5, align: 'right' })
+  }
+
+  const [good, poor] = window.whoseCell
+
+  conceptAnimation({
+    seconds: END,
+    size: ({ narrow }) => (narrow ? [350, 742] : [722, 474]),
+    setup(view) {
+      setup(view)
+      P.font = view.font
+    },
+    paint,
+    caption(time) {
+      if (time < 1.6) return '세 사람의 피질 조직에서 L6 IT 뉴런과 PVALB 뉴런을 8개씩 골랐다.'
+      if (time < 6) return '세포를 유전자 두 개의 발현량에 따라 놓는다.'
+      if (time < 8) return '유형마다 세포 6개를 골라 누구의 것인지 가린다.'
+      if (time < 10.4) return '컴퓨터는 유형마다 따로, 남은 세포 18개로 발현과 사람의 관계를 배운다. 바탕색은 그 위치의 세포를 누구의 것으로 답할지 나타낸다.'
+      if (time < 16) return '가린 세포가 놓인 곳의 바탕색이 컴퓨터의 답이다. 답을 실제와 견준다.'
+      if (time < 18.9) return '나머지 가린 세포도 같은 방법으로 답하고 확인한다.'
+      if (time < LAST) return '가리는 세포를 바꾸어 세 번 더 한다. 유형마다 세포 24개를 모두 한 번씩 맞혀 본다.'
+      return `L6 IT 뉴런은 같은 사람의 세포끼리 가까이 놓여 가린 세포도 맞히기 쉽다(${good}개). PVALB 뉴런은 세 사람의 세포가 많이 겹쳐 덜 맞혔다(${poor}개).`
+    },
+    alt: () =>
+      `세 사람의 L6 IT 뉴런과 PVALB 뉴런을 발현량에 따라 놓고, 세포를 여섯 개씩 가려 누구의 세포인지 맞힌다. 사람마다 모여 있는 L6 IT 뉴런은 24개 가운데 ${good}개, 많이 겹치는 PVALB 뉴런은 ${poor}개를 맞혔다. 무작위로 답하면 8개다. 모의 데이터다.`,
+  })
+})()
+</script>
+</body>
+</html>
