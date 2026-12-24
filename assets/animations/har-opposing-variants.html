@@ -1,0 +1,1104 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>한 HAR 안의 반대 방향 변이가 lentiMPRA에서 상쇄되는 과정</title>
+</head>
+<body>
+<noscript><img src="har-opposing-variants.png" alt="배양한 인간 NPC의 lentiMPRA 모형에서 세 변이 자리를 가진 HAR의 침팬지 서열(T-G-C, 0.00)과 인간 서열(C-A-T, +0.20)의 최종 차이는 작지만 v1은 +1.47로 높이고 v2와 v3은 -1.00과 -0.38로 낮추며 중간 조합 전체 폭은 2.81이다. 모의 데이터." style="width:100%"></noscript>
+<script src="player.js"></script>
+<script>
+/*
+ * 22장. 한 HAR 안의 반대 방향 인간 변이가 조합을 거치며 상쇄되는 과정.
+ *
+ * 배양한 인간 NPC에서 세 변이 자리(v1, v2, v3)를 가진 가상의 HAR 서열을 두고
+ * lentiMPRA로 8가지 조합(2^3)의 enhancer 활성을 잰다. 침팬지(T-G-C)와 인간(C-A-T)
+ * 최종 서열의 차이는 작지만(+0.20), 개별 변이와 중간 조합을 재면 v1(T→C)은 활성을
+ * 크게 높이고(+1.47) v2(G→A)와 v3(C→T)은 낮추어(-1.00, -0.38) 중간 조합 폭(2.81)이
+ * 최종 차이보다 훨씬 넓다. 모든 barcode RNA 수와 log2(RNA/DNA)는 고정 씨앗(1677)의
+ * Mulberry32와 Knuth Poisson으로 직접 계산한 모의 데이터다.
+ */
+(() => {
+  const { clamp, mix, phase, seeded } = motion
+  const BG = '#e9eeee'
+  const INK = [38, 56, 58]
+  const MUTED = [92, 108, 110]
+  const MARK = [255, 205, 72]
+  const STRAND = [92, 122, 166]       // #5C7AA6
+  const RNA_COL = [60, 84, 136]       // #3C5488
+  const TEAL = [0, 160, 135]          // #00A087
+  const TEAL_DARK = [0, 122, 102]
+  const CORAL = [214, 106, 84]        // #D66A54
+  const CORAL_DARK = [182, 72, 54]
+  const TF_FILL = [74, 20, 66]        // #4A1442
+  const CHIMP_FILL = [207, 207, 207]  // #CFCFCF
+  const HUMAN_FILL = [60, 84, 136]    // #3C5488
+  const BASE_COL = {
+    A: [58, 142, 128],
+    C: [92, 126, 178],
+    G: [214, 150, 20],
+    T: [214, 106, 84],
+  }
+  const rgba = ([r, g, b], a = 1) => `rgba(${r},${g},${b},${a})`
+  const TAU = Math.PI * 2
+
+  /* ---- 모의 데이터 계산 (Mulberry32 seed 1677 + Knuth Poisson) ---- */
+
+  const DNA_PER_BC = 16
+  const N_BC = 10
+  const TOTAL_DNA = DNA_PER_BC * N_BC
+  const MAX_BAR = 64
+
+  const SITES = [
+    { id: 'v1', flankL: ['G', 'A'], chimp: 'T', human: 'C', flankR: ['G', 'T'], tf: 'TF1', sub: 'v1 (T→C)', eff: 'v1 + 강화', dir: 1 },
+    { id: 'v2', flankL: ['T', 'C'], chimp: 'G', human: 'A', flankR: ['T', 'G'], tf: 'TF2', sub: 'v2 (G→A)', eff: 'v2 - 약화', dir: -1 },
+    { id: 'v3', flankL: ['A', 'G'], chimp: 'C', human: 'T', flankR: ['A', 'G'], tf: 'TF3', sub: 'v3 (C→T)', eff: 'v3 - 약화', dir: -1 },
+  ]
+
+  const COMBO_DEF = [
+    { key: '000', x: [0, 0, 0], col: 0, label: '침팬지', badge: '침팬지 T-G-C', bcName: '침팬지(T-G-C)', kind: 'chimp' },
+    { key: '100', x: [1, 0, 0], col: 1, label: 'v1', badge: 'v1 (C-G-C)', bcName: 'v1(C-G-C)', kind: 'mid' },
+    { key: '010', x: [0, 1, 0], col: 1, label: 'v2', badge: 'v2 (T-A-C)', bcName: 'v2(T-A-C)', kind: 'mid' },
+    { key: '001', x: [0, 0, 1], col: 1, label: 'v3', badge: 'v3 (T-G-T)', bcName: 'v3(T-G-T)', kind: 'mid' },
+    { key: '110', x: [1, 1, 0], col: 2, label: 'v1+v2', badge: 'v1+v2 (C-A-C)', bcName: 'v1+v2(C-A-C)', kind: 'mid' },
+    { key: '101', x: [1, 0, 1], col: 2, label: 'v1+v3', badge: 'v1+v3 (C-G-T)', bcName: 'v1+v3(C-G-T)', kind: 'mid' },
+    { key: '011', x: [0, 1, 1], col: 2, label: 'v2+v3', badge: 'v2+v3 (T-A-T)', bcName: 'v2+v3(T-A-T)', kind: 'mid' },
+    { key: '111', x: [1, 1, 1], col: 3, label: '인간', badge: '인간 C-A-T', bcName: '인간(C-A-T)', kind: 'human' },
+  ]
+
+  const COMBOS = (() => {
+    const rng = seeded(1677)
+    const poisson = (lambda) => {
+      const L = Math.exp(-lambda)
+      let k = 0
+      let p = 1
+      do {
+        k++
+        p *= rng()
+      } while (p > L)
+      return Math.max(1, k - 1)
+    }
+    return COMBO_DEF.map((def, idx) => {
+      const [x1, x2, x3] = def.x
+      const mu = 1.5 * x1 - 0.95 * x2 - 0.35 * x3
+      const lambda = DNA_PER_BC * 2 ** mu
+      const rna = Array.from({ length: N_BC }, () => poisson(lambda))
+      const totalRna = rna.reduce((s, v) => s + v, 0)
+      const log2 = Math.log2(totalRna / TOTAL_DNA)
+      const bound = [x1 === 1, x2 === 0, x3 === 0]
+      return { ...def, idx, mu, rna, totalRna, log2, bound }
+    })
+  })()
+
+  const BY_KEY = Object.fromEntries(COMBOS.map((c) => [c.key, c]))
+  const MIN_LOG2 = Math.min(...COMBOS.map((c) => c.log2))
+  const MAX_LOG2 = Math.max(...COMBOS.map((c) => c.log2))
+  const SPAN_LOG2 = MAX_LOG2 - MIN_LOG2
+  const HUMAN_LOG2 = BY_KEY['111'].log2
+
+  // 12개 방향 연결선: from -> to, dir: +1 (+v1 강화 실선), -1 (+v2/+v3 약화 점선), reveal 시작/끝 시각
+  const EDGES = [
+    { from: '000', to: '100', dir: 1, t0: 11.6, t1: 12.6 },
+    { from: '000', to: '010', dir: -1, t0: 15.4, t1: 16.2 },
+    { from: '000', to: '001', dir: -1, t0: 17.9, t1: 18.7 },
+    { from: '100', to: '110', dir: -1, t0: 20.4, t1: 21.2 },
+    { from: '010', to: '110', dir: 1, t0: 20.4, t1: 21.2 },
+    { from: '100', to: '101', dir: -1, t0: 22.9, t1: 23.7 },
+    { from: '001', to: '101', dir: 1, t0: 22.9, t1: 23.7 },
+    { from: '010', to: '011', dir: -1, t0: 25.4, t1: 26.2 },
+    { from: '001', to: '011', dir: -1, t0: 25.4, t1: 26.2 },
+    { from: '110', to: '111', dir: -1, t0: 27.6, t1: 28.7 },
+    { from: '101', to: '111', dir: -1, t0: 27.6, t1: 28.7 },
+    { from: '011', to: '111', dir: 1, t0: 27.6, t1: 28.7 },
+  ]
+
+  // 각 조합 측정 구간
+  const STEPS = [
+    { key: '000', from: 0.0, to: 5.5, prev: null, sites: [], dotAt: 2.5 },
+    { key: '111', from: 5.5, to: 10.0, prev: '000', sites: [0, 1, 2], dotAt: 7.4 },
+    { key: '100', from: 10.0, to: 14.5, prev: '000', sites: [0], dotAt: 12.3 },
+    { key: '010', from: 14.5, to: 17.0, prev: '100', sites: [1], dotAt: 16.0 },
+    { key: '001', from: 17.0, to: 19.5, prev: '010', sites: [2], dotAt: 18.5 },
+    { key: '110', from: 19.5, to: 22.0, prev: '001', sites: [0, 1], dotAt: 21.0 },
+    { key: '101', from: 22.0, to: 24.5, prev: '110', sites: [0, 2], dotAt: 23.5 },
+    { key: '011', from: 24.5, to: 27.0, prev: '101', sites: [1, 2], dotAt: 26.0 },
+    { key: '111', from: 27.0, to: 35.0, prev: '011', sites: [0, 1, 2], dotAt: 28.5 },
+  ]
+
+  const DURATION = 35
+  const fmtLog2 = (v) => (Math.abs(v) < 0.005 ? '0.00' : (v > 0 ? '+' : '') + v.toFixed(2))
+
+  /* ---- 배치 계산 ---- */
+
+  let P
+  function setup({ narrow, font }) {
+    if (narrow) {
+      P = {
+        W: 350,
+        H: 882,
+        narrow: true,
+        font,
+        left: { x: 10, y: 52, w: 330, h: 410 },
+        right: { x: 10, y: 470, w: 330, h: 356 },
+        plot: { axisX: 48, cols: [72, 122, 172, 222], yTop: 520, yBot: 762, finX: 238, spanX: 284 },
+        legendY: 834,
+      }
+    } else {
+      P = {
+        W: 722,
+        H: 498,
+        narrow: false,
+        font,
+        left: { x: 12, y: 42, w: 336, h: 410 },
+        right: { x: 358, y: 42, w: 352, h: 410 },
+        plot: { axisX: 398, cols: [420, 478, 536, 594], yTop: 94, yBot: 382, finX: 610, spanX: 656 },
+        legendY: 460,
+      }
+    }
+  }
+
+  /* ---- 그리기 도우미 ---- */
+
+  function rrect(pen, x, y, w, h, r) {
+    const rr = Math.min(r, w / 2, h / 2)
+    pen.beginPath()
+    pen.moveTo(x + rr, y)
+    pen.arcTo(x + w, y, x + w, y + h, rr)
+    pen.arcTo(x + w, y + h, x, y + h, rr)
+    pen.arcTo(x, y + h, x, y, rr)
+    pen.arcTo(x, y, x + w, y, rr)
+    pen.closePath()
+  }
+
+  function card(pen, { x, y, w, h }) {
+    pen.save()
+    pen.shadowColor = 'rgba(38,56,58,0.10)'
+    pen.shadowBlur = 10
+    pen.shadowOffsetY = 2
+    rrect(pen, x, y, w, h, 8)
+    pen.fillStyle = '#ffffff'
+    pen.fill()
+    pen.restore()
+    rrect(pen, x, y, w, h, 8)
+    pen.strokeStyle = 'rgba(38,56,58,0.12)'
+    pen.lineWidth = 1
+    pen.stroke()
+  }
+
+  function txt(pen, str, x, y, { size = 12, weight = 400, color = INK, align = 'left', base = 'middle', a = 1, halo = false } = {}) {
+    if (a <= 0) return
+    pen.save()
+    pen.font = `${weight} ${size}px ${P.font}`
+    pen.textAlign = align
+    pen.textBaseline = base
+    if (halo) {
+      pen.lineJoin = 'round'
+      pen.lineWidth = 3.6
+      pen.strokeStyle = `rgba(255,255,255,${0.92 * a})`
+      pen.strokeText(str, x, y)
+    }
+    pen.fillStyle = rgba(color, a)
+    pen.fillText(str, x, y)
+    pen.restore()
+  }
+
+  function activeStep(time) {
+    for (let i = STEPS.length - 1; i >= 0; i--) {
+      if (time >= STEPS[i].from) return { step: STEPS[i], idx: i }
+    }
+    return { step: STEPS[0], idx: 0 }
+  }
+
+  /** TF 이합체(그림 22-1f 계열). boundLevel: 0(미결합 점선)~1(결합 채움) */
+  function drawTF(pen, cx, cy, w, h, label, boundLevel, alpha = 1, liftMax = 5) {
+    if (alpha <= 0) return
+    const lift = (1 - boundLevel) * liftMax
+    const y = cy - lift
+    const lobeRx = w * 0.29
+    const lobeRy = h * 0.48
+    const dx = w * 0.19
+    pen.save()
+    pen.globalAlpha *= alpha
+
+    // 미결합 점선 윤곽
+    if (boundLevel < 0.99) {
+      pen.save()
+      pen.globalAlpha *= 1 - boundLevel
+      pen.fillStyle = '#ffffff'
+      pen.strokeStyle = '#9FB0B2'
+      pen.lineWidth = 1.2
+      pen.setLineDash([3.5, 2.5])
+      rrect(pen, cx - w / 2, y - h / 2, w, h, h * 0.45)
+      pen.fill()
+      pen.stroke()
+      pen.restore()
+    }
+
+    // 결합 채움 (이합체 두 엽)
+    if (boundLevel > 0.01) {
+      pen.save()
+      pen.globalAlpha *= boundLevel
+      pen.fillStyle = rgba(TF_FILL)
+      pen.strokeStyle = rgba(INK, 0.9)
+      pen.lineWidth = 1.15
+      pen.beginPath()
+      pen.ellipse(cx - dx, y, lobeRx, lobeRy, 0, 0, TAU)
+      pen.ellipse(cx + dx, y, lobeRx, lobeRy, 0, 0, TAU)
+      pen.fill()
+      // 바깥 둘레를 정확히 교차 각도(acos(dx/lobeRx) ≈ 0.272*PI)에서 이은 이합체 외곽선
+      const a0 = Math.acos(dx / lobeRx)
+      pen.beginPath()
+      pen.ellipse(cx - dx, y, lobeRx, lobeRy, 0, a0, TAU - a0)
+      pen.ellipse(cx + dx, y, lobeRx, lobeRy, 0, -Math.PI + a0, Math.PI - a0)
+      pen.closePath()
+      pen.fill()
+      pen.stroke()
+      pen.restore()
+    }
+
+    const tc = boundLevel > 0.5 ? [255, 255, 255] : [124, 142, 144]
+    txt(pen, label, cx, y + 0.5, { size: 11.5, weight: 700, color: tc, align: 'center' })
+    pen.restore()
+  }
+
+  /** 염기 블록 5bp 창 3개 한 줄 */
+  function drawDnaRow(pen, xStart, yMid, bits, { blockW = 16, blockH = 19, gap = 3, winGap = 14, alpha = 1 } = {}) {
+    if (alpha <= 0) return
+    const winW = 5 * blockW + 4 * gap
+    pen.save()
+    pen.globalAlpha *= alpha
+
+    // 창 사이 점선 DNA 가닥
+    pen.strokeStyle = rgba(STRAND, 0.85)
+    pen.lineWidth = 2
+    pen.setLineDash([3, 3])
+    for (let s = 0; s < 2; s++) {
+      const x1 = xStart + (s + 1) * winW + s * winGap + 1
+      const x2 = x1 + winGap - 2
+      pen.beginPath()
+      pen.moveTo(x1, yMid)
+      pen.lineTo(x2, yMid)
+      pen.stroke()
+    }
+    pen.setLineDash([])
+
+    // 각 창 내부 DNA 골격과 5개 염기 블록
+    for (let s = 0; s < 3; s++) {
+      const site = SITES[s]
+      const wx = xStart + s * (winW + winGap)
+      pen.strokeStyle = rgba(STRAND)
+      pen.lineWidth = 2.4
+      pen.beginPath()
+      pen.moveTo(wx - 2, yMid)
+      pen.lineTo(wx + winW + 2, yMid)
+      pen.stroke()
+
+      const varBase = bits[s] ? site.human : site.chimp
+      const bases = [...site.flankL, varBase, ...site.flankR]
+      bases.forEach((b, k) => {
+        const bx = wx + k * (blockW + gap)
+        const by = yMid - blockH / 2
+        const isVar = k === 2
+        rrect(pen, bx, by, blockW, blockH, 3)
+        pen.fillStyle = isVar ? rgba(BASE_COL[b]) : '#EDF2F7'
+        pen.fill()
+        pen.strokeStyle = isVar ? rgba(INK, 0.9) : rgba(STRAND, 0.85)
+        pen.lineWidth = isVar ? 1.25 : 0.95
+        pen.stroke()
+        txt(pen, b, bx + blockW / 2, yMid + 0.5, {
+          size: isVar ? 12 : 11,
+          weight: isVar ? 700 : 600,
+          color: isVar ? [255, 255, 255] : INK,
+          align: 'center',
+        })
+      })
+    }
+    pen.restore()
+  }
+
+  /* ---- 상단 헤더 ---- */
+
+  function drawHeader(pen, time) {
+    const { step } = activeStep(time)
+    const badgeText = time >= 27.0 ? '8가지 조합 비교' : step.key === '000' ? '침팬지 T-G-C' : BY_KEY[step.key].badge
+
+    if (P.narrow) {
+      txt(pen, '배양한 인간 NPC (lentiMPRA)', 12, 17, { size: 12.5, weight: 700, color: INK })
+      // 둘째 줄: 상태 배지 + 모의 데이터
+      pen.save()
+      pen.font = `600 11.5px ${P.font}`
+      const bw = Math.max(114, Math.ceil(pen.measureText(badgeText).width) + 20)
+      rrect(pen, 12, 27, bw, 20, 10)
+      pen.fillStyle = '#ffffff'
+      pen.fill()
+      pen.strokeStyle = 'rgba(45,106,106,0.35)'
+      pen.lineWidth = 1
+      pen.stroke()
+      pen.restore()
+      txt(pen, badgeText, 12 + bw / 2, 37.5, { size: 11.5, weight: 600, color: [45, 106, 106], align: 'center' })
+      txt(pen, '모의 데이터', P.W - 12, 37.5, { size: 12, weight: 400, color: MUTED, align: 'right' })
+    } else {
+      txt(pen, '배양한 인간 NPC (lentiMPRA)', 16, 22, { size: 13, weight: 700, color: INK })
+      pen.save()
+      pen.font = `600 12px ${P.font}`
+      const bw = Math.max(134, Math.ceil(pen.measureText(badgeText).width) + 24)
+      rrect(pen, P.W / 2 - bw / 2, 10, bw, 23, 11.5)
+      pen.fillStyle = '#ffffff'
+      pen.fill()
+      pen.strokeStyle = 'rgba(45,106,106,0.35)'
+      pen.lineWidth = 1
+      pen.stroke()
+      pen.restore()
+      txt(pen, badgeText, P.W / 2, 22, { size: 12, weight: 600, color: [45, 106, 106], align: 'center' })
+      txt(pen, '모의 데이터', P.W - 16, 22, { size: 12.5, weight: 400, color: MUTED, align: 'right' })
+    }
+  }
+
+  /* ---- 왼쪽(또는 위쪽) 카드: HAR 서열, TF 결합과 barcode 측정 ---- */
+
+  function drawLeftCard(pen, time) {
+    const C = P.left
+    card(pen, C)
+    txt(pen, 'HAR 서열, TF 결합과 barcode 측정', C.x + 14, C.y + 18, {
+      size: P.narrow ? 12.5 : 13,
+      weight: 700,
+      color: INK,
+    })
+
+    const { step, idx: stepIdx } = activeStep(time)
+    const cur = BY_KEY[step.key]
+    const prev = step.prev ? BY_KEY[step.prev] : null
+
+    const blockW = 16
+    const gap = 3
+    const winW = 5 * blockW + 4 * gap // 92
+    const winGap = 14
+    const seqW = 3 * winW + 2 * winGap // 304
+    const x0 = C.x + (C.w - seqW) / 2
+
+    // 최종 두 줄 대조 전환(27.0~28.4초)
+    const compareT = phase(time, 27.2, 28.4)
+    const singleAlpha = 1 - phase(time, 27.0, 27.7)
+
+    // 노란 형광 강도: 시험 중인 변이 자리 배경 띠 (31.0초 이후 완전 0)
+    const siteGlow = (s) => {
+      if (time >= 31.0 || stepIdx === 0) return 0
+      if (!step.sites.includes(s)) return 0
+      if (stepIdx === 1) {
+        // 인간 최종 끝점 첫 등장(5.5~10.0): 초반 변이 전환에만 잠깐 표시
+        return phase(time, 5.5, 5.9) * (1 - phase(time, 6.8, 7.6))
+      }
+      if (stepIdx === STEPS.length - 1) {
+        // 27.0~30.5: 세 자리 최종 정리 시 잠깐 비추고 30.5 전에 완전 소거
+        return phase(time, 27.0, 27.5) * (1 - phase(time, 29.0, 30.3))
+      }
+      // 개별 변이 및 두 변이 조합(10.0~27.0)
+      return phase(time, step.from, step.from + 0.35) * (1 - phase(time, step.to - 0.35, step.to))
+    }
+
+    // (A) 단일 측정 구역 (0.0 ~ 27.7초)
+    if (singleAlpha > 0) {
+      pen.save()
+      pen.globalAlpha *= singleAlpha
+      txt(pen, '침팬지 기준: T-G-C', x0, C.y + 42, { size: 11.5, weight: 600, color: MUTED })
+
+      // 서열 염기 전환 타이밍: 구간 시작 0.35초 뒤 새 염기로 전환
+      const mutOn = stepIdx === 0 ? 1 : phase(time, step.from + 0.15, step.from + 0.55)
+      const shownBits = cur.x.map((bit, s) => {
+        if (!prev) return bit
+        return mutOn >= 0.5 ? bit : prev.x[s]
+      })
+
+      // TF 결합 전환 (0.25~0.95초)
+      const tfT = stepIdx === 0 ? 1 : phase(time, step.from + 0.25, step.from + 0.95)
+      const boundLevels = cur.bound.map((b, s) => {
+        const fromB = prev ? (prev.bound[s] ? 1 : 0) : (b ? 1 : 0)
+        return mix(fromB, b ? 1 : 0, tfT)
+      })
+
+      // 활성 변이 자리 노란 형광 배경 띠
+      for (let s = 0; s < 3; s++) {
+        const g = siteGlow(s)
+        if (g <= 0) continue
+        const wx = x0 + s * (winW + winGap)
+        rrect(pen, wx - 4, C.y + 54, winW + 8, 118, 7)
+        pen.fillStyle = rgba(MARK, 0.34 * g)
+        pen.fill()
+        pen.strokeStyle = rgba(MARK, 0.95 * g)
+        pen.lineWidth = 1.6
+        pen.stroke()
+      }
+
+      // TF 이합체 3개 (dy = 82)
+      for (let s = 0; s < 3; s++) {
+        const cx = x0 + s * (winW + winGap) + winW / 2
+        // 결합 연결 막대
+        if (boundLevels[s] > 0.15) {
+          pen.strokeStyle = rgba(TF_FILL, 0.45 * boundLevels[s])
+          pen.lineWidth = 2
+          pen.beginPath()
+          pen.moveTo(cx, C.y + 98)
+          pen.lineTo(cx, C.y + 114)
+          pen.stroke()
+        }
+        drawTF(pen, cx, C.y + 82, 50, 32, SITES[s].tf, boundLevels[s])
+      }
+
+      // DNA 3창 (dy = 126)
+      drawDnaRow(pen, x0, C.y + 126, shownBits, { blockW, blockH: 20, gap, winGap })
+
+      // 자리 이름표 (dy = 156)
+      for (let s = 0; s < 3; s++) {
+        const cx = x0 + s * (winW + winGap) + winW / 2
+        const active = step.sites.includes(s) && stepIdx > 0
+        txt(pen, SITES[s].sub, cx, C.y + 156, {
+          size: 11.5,
+          weight: active ? 700 : 600,
+          color: active ? INK : MUTED,
+          align: 'center',
+        })
+      }
+      pen.restore()
+    }
+
+    // (B) 최종 두 줄 서열 대조 (27.2 ~ 35.0초)
+    if (compareT > 0) {
+      pen.save()
+      pen.globalAlpha *= compareT
+
+      // 최종 전환 초반(27.2~30.3초)에만 잠시 노란 형광(세 자리 전체 단일 상자), 31.0초 이후 완전 0
+      const gAll = siteGlow(0)
+      if (gAll > 0) {
+        rrect(pen, x0 - 4, C.y + 43, seqW + 8, 137, 7)
+        pen.fillStyle = rgba(MARK, 0.28 * gAll)
+        pen.fill()
+        pen.strokeStyle = rgba(MARK, 0.90 * gAll)
+        pen.lineWidth = 1.5
+        pen.stroke()
+      }
+
+      // 축약형 TF 도형 (인간 최종 결합 상태: TF1 결합, TF2와 TF3 빈 점선, 수평 정렬)
+      txt(pen, '인간 서열 최종 TF 결합', x0, C.y + 34, { size: 11, weight: 600, color: MUTED })
+      const humanBound = BY_KEY['111'].bound
+      for (let s = 0; s < 3; s++) {
+        const cx = x0 + s * (winW + winGap) + winW / 2
+        drawTF(pen, cx, C.y + 56, 46, 21, SITES[s].tf, humanBound[s] ? 1 : 0, 1, 0)
+      }
+
+      // 침팬지 서열 줄
+      txt(pen, '침팬지 서열 (T-G-C)', x0, C.y + 78, { size: 11, weight: 600, color: MUTED })
+      drawDnaRow(pen, x0, C.y + 96, [0, 0, 0], { blockW, blockH: 19, gap, winGap })
+
+      // 인간 서열 줄
+      txt(pen, '인간 서열 (C-A-T)', x0, C.y + 117, { size: 11, weight: 700, color: INK })
+      drawDnaRow(pen, x0, C.y + 135, [1, 1, 1], { blockW, blockH: 19, gap, winGap })
+
+      // 각 자리 아래 효과 표지 (v1 + 강화, v2 - 약화, v3 - 약화)
+      for (let s = 0; s < 3; s++) {
+        const site = SITES[s]
+        const wx = x0 + s * (winW + winGap)
+        const cx = wx + winW / 2
+        const up = site.dir > 0
+        rrect(pen, wx + 4, C.y + 154, winW - 8, 22, 11)
+        pen.fillStyle = up ? '#E2F3EF' : '#FBECE8'
+        pen.fill()
+        pen.strokeStyle = up ? rgba(TEAL, 0.65) : rgba(CORAL, 0.65)
+        pen.lineWidth = 1
+        pen.stroke()
+        txt(pen, site.eff, cx, C.y + 165.5, {
+          size: 11,
+          weight: 700,
+          color: up ? TEAL_DARK : CORAL_DARK,
+          align: 'center',
+        })
+      }
+      pen.restore()
+    }
+
+    // 구분선
+    pen.strokeStyle = '#DCE4E4'
+    pen.lineWidth = 1
+    pen.beginPath()
+    pen.moveTo(C.x + 14, C.y + 188)
+    pen.lineTo(C.x + C.w - 14, C.y + 188)
+    pen.stroke()
+
+    // (C) lentiMPRA reporter 구조 (dy = 196..234)
+    const rY = C.y + 215
+    const parts = [
+      { label: 'HAR', w: 46, fill: '#E6EEF5' },
+      { label: '최소 promoter', w: 96, fill: '#CFCFCF' },
+      { label: 'reporter', w: 64, fill: '#DDF1ED' },
+      { label: 'barcode', w: 60, fill: '#E9E3F0' },
+    ]
+    const pGap = 10
+    const pTotal = parts.reduce((s, p) => s + p.w, 0) + pGap * (parts.length - 1) // 296
+    let px = C.x + (C.w - pTotal) / 2
+    // 골격선
+    pen.strokeStyle = rgba(STRAND)
+    pen.lineWidth = 2.2
+    pen.beginPath()
+    pen.moveTo(px - 6, rY)
+    pen.lineTo(px + pTotal + 6, rY)
+    pen.stroke()
+
+    parts.forEach((p, i) => {
+      rrect(pen, px, rY - 12, p.w, 24, 4)
+      pen.fillStyle = p.fill
+      pen.fill()
+      pen.strokeStyle = rgba(INK, 0.85)
+      pen.lineWidth = 1
+      pen.stroke()
+      txt(pen, p.label, px + p.w / 2, rY + 0.5, { size: 11, weight: 600, color: INK, align: 'center' })
+      // 최소 promoter 끝의 전사 시작 화살표(TSS)
+      if (i === 1) {
+        const tx = px + p.w - 6
+        pen.strokeStyle = rgba(INK, 0.75)
+        pen.fillStyle = rgba(INK, 0.75)
+        pen.lineWidth = 1.2
+        pen.beginPath()
+        pen.moveTo(tx, rY - 12)
+        pen.lineTo(tx, rY - 19)
+        pen.lineTo(tx + 12, rY - 19)
+        pen.stroke()
+        pen.beginPath()
+        pen.moveTo(tx + 15, rY - 19)
+        pen.lineTo(tx + 10, rY - 22)
+        pen.lineTo(tx + 10, rY - 16)
+        pen.closePath()
+        pen.fill()
+      }
+      px += p.w + pGap
+    })
+
+    // (D) 10개 barcode RNA 막대와 실시간 계산식 (dy = 240..402)
+    const bcTitle = `${cur.bcName} barcode 10종 RNA 수 (점선 DNA 16)`
+    txt(pen, bcTitle, C.x + 14, C.y + 247, {
+      size: P.narrow ? 11 : 11.5,
+      weight: 600,
+      color: INK,
+    })
+
+    const barX = C.x + 54
+    const barW = C.w - 72 // wide 264, narrow 258
+    const barY0 = C.y + 260
+    const pitch = 9.6
+    const barH = 6.2
+    const dnaX = barX + (DNA_PER_BC / MAX_BAR) * barW
+
+    // 막대 전환 진행도
+    let curVals
+    let shownTotalRna
+    if (stepIdx === 0) {
+      curVals = cur.rna.map((v, i) => v * phase(time, 0.7 + i * 0.08, 1.9 + i * 0.08))
+      shownTotalRna = Math.round(curVals.reduce((s, v) => s + v, 0))
+    } else {
+      const dur = stepIdx === STEPS.length - 1 ? 1.5 : 1.1
+      const tBar = phase(time, step.from + 0.35, step.from + 0.35 + dur)
+      curVals = cur.rna.map((v, i) => mix(prev.rna[i], v, tBar))
+      shownTotalRna = Math.round(mix(prev.totalRna, cur.totalRna, tBar))
+    }
+    const shownLog2 = shownTotalRna > 0 ? Math.log2(shownTotalRna / TOTAL_DNA) : 0
+
+    // 연한 눈금 세로선 (32, 48, 64)
+    pen.strokeStyle = '#EEF2F3'
+    pen.lineWidth = 1
+    for (const tick of [32, 48, 64]) {
+      const tx = barX + (tick / MAX_BAR) * barW
+      pen.beginPath()
+      pen.moveTo(tx, barY0 - 2)
+      pen.lineTo(tx, barY0 + 10 * pitch - 1)
+      pen.stroke()
+    }
+
+    // 10개 가로 막대
+    for (let i = 0; i < N_BC; i++) {
+      const by = barY0 + i * pitch
+      // 바탕 트랙
+      pen.fillStyle = '#F2F5F6'
+      pen.fillRect(barX, by, barW, barH)
+      // RNA 막대
+      const w = (curVals[i] / MAX_BAR) * barW
+      if (w > 0.2) {
+        pen.fillStyle = rgba(RNA_COL)
+        pen.fillRect(barX, by, w, barH)
+      }
+      // 왼쪽 눈금: BC1, BC5, BC10만 11단위로 표기
+      if (i === 0 || i === 4 || i === 9) {
+        txt(pen, `BC${i + 1}`, barX - 6, by + barH / 2 + 0.5, {
+          size: 11,
+          weight: 400,
+          color: MUTED,
+          align: 'right',
+        })
+      }
+    }
+
+    // 축선
+    const scaleY = barY0 + 10 * pitch
+    pen.strokeStyle = rgba(INK, 0.35)
+    pen.lineWidth = 1
+    pen.beginPath()
+    pen.moveTo(barX, barY0 - 2)
+    pen.lineTo(barX, scaleY)
+    pen.lineTo(barX + barW, scaleY)
+    pen.stroke()
+
+    // DNA 16 세로 점선
+    pen.save()
+    pen.strokeStyle = rgba(STRAND)
+    pen.lineWidth = 1.5
+    pen.setLineDash([4, 3])
+    pen.beginPath()
+    pen.moveTo(dnaX, barY0 - 3)
+    pen.lineTo(dnaX, scaleY + 2)
+    pen.stroke()
+    pen.restore()
+
+    // 막대 가로 눈금 숫자
+    txt(pen, '0', barX, scaleY + 10, { size: 11, color: MUTED, align: 'center' })
+    txt(pen, '16', dnaX, scaleY + 10, { size: 11, weight: 600, color: STRAND, align: 'center' })
+    txt(pen, '32', barX + (32 / MAX_BAR) * barW, scaleY + 10, { size: 11, color: MUTED, align: 'center' })
+    txt(pen, '48', barX + (48 / MAX_BAR) * barW, scaleY + 10, { size: 11, color: MUTED, align: 'center' })
+    txt(pen, '64', barX + barW, scaleY + 10, { size: 11, color: MUTED, align: 'right' })
+
+    // 하단 실시간 계산 요약식
+    const sumY = C.y + 379
+    rrect(pen, C.x + 14, sumY, C.w - 28, 24, 5)
+    pen.fillStyle = '#F2F6F7'
+    pen.fill()
+    pen.strokeStyle = '#D7E2E3'
+    pen.lineWidth = 1
+    pen.stroke()
+    const formula =
+      shownTotalRna === 0
+        ? `총 RNA 0 / 총 DNA ${TOTAL_DNA}`
+        : `총 RNA ${shownTotalRna} / 총 DNA ${TOTAL_DNA} → log2 = ${fmtLog2(shownLog2)}`
+    txt(pen, formula, C.x + C.w / 2, sumY + 12.5, {
+      size: P.narrow ? 11.5 : 12,
+      weight: 600,
+      color: INK,
+      align: 'center',
+    })
+  }
+
+  /* ---- 오른쪽(또는 아래쪽) 카드: 변이 조합별 enhancer 활성 ---- */
+
+  function drawRightCard(pen, time) {
+    const C = P.right
+    const PL = P.plot
+    card(pen, C)
+
+    txt(pen, '변이 조합별 enhancer 활성', C.x + 14, C.y + 18, {
+      size: P.narrow ? 12.5 : 13,
+      weight: 700,
+      color: INK,
+    })
+    txt(pen, 'log2(RNA/DNA) (기준 0 = 침팬지)', C.x + 14, C.y + 35, {
+      size: 11,
+      weight: 400,
+      color: MUTED,
+    })
+
+    const yMin = -1.7
+    const yMax = 1.7
+    const yOf = (v) => mix(PL.yBot, PL.yTop, (v - yMin) / (yMax - yMin))
+    const posOf = (c) => [PL.cols[c.col], yOf(c.log2)]
+
+    const plotRight = PL.cols[3] + 10
+    const y0 = yOf(0)
+
+    // 가로 보조선과 세로축 눈금
+    for (const tick of [1.5, 1.0, 0.5, 0, -0.5, -1.0, -1.5]) {
+      const yy = yOf(tick)
+      const isZero = tick === 0
+      pen.save()
+      pen.strokeStyle = isZero ? rgba(INK, 0.48) : '#EDF2F3'
+      pen.lineWidth = isZero ? 1.2 : 1
+      if (isZero) pen.setLineDash([4, 3])
+      pen.beginPath()
+      pen.moveTo(PL.axisX, yy)
+      pen.lineTo(plotRight, yy)
+      pen.stroke()
+      pen.restore()
+
+      const lbl = tick === 0 ? '0' : (tick > 0 ? '+' : '') + tick.toFixed(1)
+      txt(pen, lbl, PL.axisX - 6, yy + 0.5, {
+        size: 11,
+        weight: isZero ? 600 : 400,
+        color: isZero ? INK : MUTED,
+        align: 'right',
+      })
+    }
+
+    // 0 기준선 아래 안내 ('기준 0'): col 2와 col 3 사이의 빈 공간에 배치
+    txt(pen, '기준 0', mix(PL.cols[2], PL.cols[3], 0.28), y0 + 10, {
+      size: 11,
+      weight: 400,
+      color: MUTED,
+      align: 'center',
+      halo: true,
+    })
+
+    // 세로축 & 가로축
+    pen.strokeStyle = rgba(INK, 0.65)
+    pen.lineWidth = 1.2
+    pen.beginPath()
+    pen.moveTo(PL.axisX, PL.yTop)
+    pen.lineTo(PL.axisX, PL.yBot)
+    pen.lineTo(plotRight, PL.yBot)
+    pen.stroke()
+
+    // 가로축 눈금과 제목
+    const xTicks = ['0 (침팬지)', '1', '2', '3 (인간)']
+    PL.cols.forEach((cx, i) => {
+      pen.strokeStyle = rgba(INK, 0.5)
+      pen.lineWidth = 1
+      pen.beginPath()
+      pen.moveTo(cx, PL.yBot)
+      pen.lineTo(cx, PL.yBot + 4)
+      pen.stroke()
+      txt(pen, xTicks[i], cx, PL.yBot + 15, {
+        size: 11,
+        weight: i === 0 || i === 3 ? 600 : 400,
+        color: INK,
+        align: 'center',
+      })
+    })
+    const xMid = (PL.cols[0] + PL.cols[3]) / 2
+    txt(pen, '인간 변이 수', xMid, PL.yBot + 31, {
+      size: 11.5,
+      weight: 600,
+      color: INK,
+      align: 'center',
+    })
+    txt(pen, '실제 변이 순서는 알 수 없어 모든 조합을 표시', C.x + C.w / 2, C.y + C.h - 12, {
+      size: 11,
+      weight: 400,
+      color: MUTED,
+      align: 'center',
+    })
+
+    // 5.5~10.0초 사이 두 끝점(0.00과 +0.20)의 좁은 차이 강조 표시
+    const introDiff = phase(time, 8.0, 8.5) * (1 - phase(time, 9.7, 10.2))
+    if (introDiff > 0) {
+      const yH = yOf(HUMAN_LOG2)
+      pen.save()
+      pen.globalAlpha *= introDiff
+      pen.strokeStyle = rgba(HUMAN_FILL, 0.9)
+      pen.lineWidth = 1.6
+      pen.beginPath()
+      pen.moveTo(PL.finX, y0)
+      pen.lineTo(PL.finX, yH)
+      pen.moveTo(PL.finX - 4, y0)
+      pen.lineTo(PL.finX + 4, y0)
+      pen.moveTo(PL.finX - 4, yH)
+      pen.lineTo(PL.finX + 4, yH)
+      pen.stroke()
+      txt(pen, '최종 차이', PL.finX + 7, yH - 1, { size: 11, weight: 600, color: HUMAN_FILL })
+      txt(pen, fmtLog2(HUMAN_LOG2), PL.finX + 7, y0 + 1, { size: 11, weight: 700, color: HUMAN_FILL })
+      pen.restore()
+    }
+
+    // 최종 비교 괄호와 표시 (28.6~35.0초): 최종 / +0.20 (y ≈ +0.10) 와 중간 폭 / 2.81 (y ≈ +0.95)
+    const compAlpha = phase(time, 28.6, 29.8)
+    if (compAlpha > 0) {
+      const yH = yOf(HUMAN_LOG2)
+      const yMaxV = yOf(MAX_LOG2)
+      const yMinV = yOf(MIN_LOG2)
+      pen.save()
+      pen.globalAlpha *= compAlpha
+
+      // 최고(v1)와 최저(v2+v3)에서 전체 폭 괄호까지 이어지는 옅은 안내 점선
+      pen.strokeStyle = rgba(INK, 0.22)
+      pen.lineWidth = 1
+      pen.setLineDash([2.5, 3])
+      pen.beginPath()
+      pen.moveTo(PL.cols[1] + 9, yMaxV)
+      pen.lineTo(PL.spanX - 5, yMaxV)
+      pen.moveTo(PL.cols[2] + 9, yMinV)
+      pen.lineTo(PL.spanX - 5, yMinV)
+      pen.stroke()
+      pen.setLineDash([])
+
+      // 최종 차이 막대 (0.00 ~ +0.20)
+      pen.strokeStyle = rgba(HUMAN_FILL)
+      pen.lineWidth = 2
+      pen.beginPath()
+      pen.moveTo(PL.finX, y0)
+      pen.lineTo(PL.finX, yH)
+      pen.moveTo(PL.finX - 4, y0)
+      pen.lineTo(PL.finX + 3, y0)
+      pen.moveTo(PL.finX - 4, yH)
+      pen.lineTo(PL.finX + 3, yH)
+      pen.stroke()
+
+      const yFinMid = (y0 + yH) / 2
+      txt(pen, '최종', PL.finX + 6, yFinMid - 7, { size: 11, weight: 600, color: HUMAN_FILL })
+      txt(pen, fmtLog2(HUMAN_LOG2), PL.finX + 6, yFinMid + 7, { size: 11, weight: 700, color: HUMAN_FILL })
+
+      // 중간 폭 전체 괄호 (-1.34 ~ +1.47)
+      pen.strokeStyle = rgba(INK, 0.85)
+      pen.lineWidth = 1.6
+      pen.beginPath()
+      pen.moveTo(PL.spanX - 5, yMaxV)
+      pen.lineTo(PL.spanX, yMaxV)
+      pen.lineTo(PL.spanX, yMinV)
+      pen.lineTo(PL.spanX - 5, yMinV)
+      pen.stroke()
+
+      const ySpanLabel = yOf(0.95)
+      txt(pen, '중간 폭', PL.spanX + 5, ySpanLabel - 7, { size: 11, weight: 600, color: INK })
+      txt(pen, SPAN_LOG2.toFixed(2), PL.spanX + 5, ySpanLabel + 7, { size: 11, weight: 700, color: INK })
+      pen.restore()
+    }
+
+    // 12개 방향 연결선
+    for (const e of EDGES) {
+      const prog = phase(time, e.t0, e.t1)
+      if (prog <= 0) continue
+      const [x1, y1] = posOf(BY_KEY[e.from])
+      const [x2, y2] = posOf(BY_KEY[e.to])
+      const xe = mix(x1, x2, prog)
+      const ye = mix(y1, y2, prog)
+      pen.save()
+      pen.strokeStyle = e.dir > 0 ? rgba(TEAL, 0.92) : rgba(CORAL, 0.92)
+      pen.lineWidth = e.dir > 0 ? 2.1 : 1.9
+      if (e.dir < 0) pen.setLineDash([5, 3.5])
+      pen.beginPath()
+      pen.moveTo(x1, y1)
+      pen.lineTo(xe, ye)
+      pen.stroke()
+      pen.restore()
+    }
+
+    // 현재 활성 조합 노란 외곽 고리 (31.0초 이후 완전 0)
+    const { step, idx: stepIdx } = activeStep(time)
+    const ringAlpha = (() => {
+      if (time >= 31.0) return 0
+      if (stepIdx === STEPS.length - 1) {
+        return phase(time, step.dotAt, step.dotAt + 0.35) * (1 - phase(time, 29.6, 30.6))
+      }
+      return phase(time, step.dotAt, step.dotAt + 0.35) * (1 - phase(time, step.to - 0.3, step.to))
+    })()
+
+    if (ringAlpha > 0) {
+      const [ax, ay] = posOf(BY_KEY[step.key])
+      pen.save()
+      pen.beginPath()
+      pen.arc(ax, ay, 9.8, 0, TAU)
+      pen.fillStyle = rgba(MARK, 0.45 * ringAlpha)
+      pen.fill()
+      pen.strokeStyle = rgba(MARK, 0.98 * ringAlpha)
+      pen.lineWidth = 2.2
+      pen.stroke()
+      pen.restore()
+    }
+
+    // 조합 점(8개) 등장 시각 및 라벨 배치
+    const nodeShow = (c) => {
+      if (c.key === '000') return phase(time, 2.5, 3.1)
+      if (c.key === '111') {
+        const first = phase(time, 7.4, 8.0)
+        if (first <= 0) return 0
+        // 중간 분해 구간(10.0~27.5)에는 끝점 기준을 기억하게 살짝 옅게 두고 27.8초에 복귀
+        const dim = phase(time, 10.0, 10.6) * (1 - phase(time, 27.8, 28.6))
+        return first * mix(1, 0.38, dim)
+      }
+      const st = STEPS.find((s) => s.key === c.key)
+      return st ? phase(time, st.dotAt, st.dotAt + 0.45) : 0
+    }
+
+    // 점 이름표 위치 미세 조정 (선, 축, 활성 고리와의 겹침 회피)
+    const labelOffset = {
+      '000': { dx: P.narrow ? 0 : -2, dy: -16, align: 'center' },
+      '100': { dx: 0, dy: -15.5, align: 'center' },
+      '001': { dx: -2, dy: 17, align: 'center' },
+      '010': { dx: 0, dy: 17, align: 'center' },
+      '101': { dx: 0, dy: -15.5, align: 'center' },
+      '110': P.narrow ? { dx: 10, dy: 20, align: 'center' } : { dx: 12, dy: 22, align: 'center' },
+      '011': { dx: 0, dy: 17, align: 'center' },
+      '111': { dx: 2, dy: -16.5, align: 'center' },
+    }
+
+    for (const c of COMBOS) {
+      const a = nodeShow(c)
+      if (a <= 0) continue
+      const [nx, ny] = posOf(c)
+      pen.save()
+      pen.globalAlpha *= a
+      if (c.kind === 'chimp') {
+        const r = 6.2
+        pen.fillStyle = rgba(CHIMP_FILL)
+        pen.strokeStyle = rgba(INK)
+        pen.lineWidth = 2
+        pen.fillRect(nx - r, ny - r, r * 2, r * 2)
+        pen.strokeRect(nx - r, ny - r, r * 2, r * 2)
+      } else if (c.kind === 'human') {
+        const r = 7.4
+        pen.fillStyle = rgba(HUMAN_FILL)
+        pen.strokeStyle = rgba(INK)
+        pen.lineWidth = 1.8
+        pen.beginPath()
+        pen.moveTo(nx, ny - r)
+        pen.lineTo(nx + r, ny)
+        pen.lineTo(nx, ny + r)
+        pen.lineTo(nx - r, ny)
+        pen.closePath()
+        pen.fill()
+        pen.stroke()
+      } else {
+        pen.fillStyle = '#ffffff'
+        pen.strokeStyle = rgba(INK)
+        pen.lineWidth = 1.9
+        pen.beginPath()
+        pen.arc(nx, ny, 5.4, 0, TAU)
+        pen.fill()
+        pen.stroke()
+      }
+      pen.restore()
+
+      const off = labelOffset[c.key]
+      txt(pen, c.label, nx + off.dx, ny + off.dy, {
+        size: P.narrow ? 11 : 11.5,
+        weight: c.kind === 'mid' ? 600 : 700,
+        color: c.kind === 'human' ? HUMAN_FILL : INK,
+        align: off.align,
+        a,
+        halo: true,
+      })
+    }
+  }
+
+  /* ---- 하단 범례 ---- */
+
+  function drawLegend(pen) {
+    const drawLineSample = (x, y, color, dashed) => {
+      pen.save()
+      pen.strokeStyle = rgba(color)
+      pen.lineWidth = 2.2
+      if (dashed) pen.setLineDash([4.5, 3])
+      pen.beginPath()
+      pen.moveTo(x, y)
+      pen.lineTo(x + 20, y)
+      pen.stroke()
+      pen.restore()
+    }
+    const drawBaseRow = (x, y) => {
+      const letters = ['A', 'C', 'G', 'T']
+      letters.forEach((b, i) => {
+        const bx = x + i * 19
+        rrect(pen, bx, y - 8, 16, 16, 3)
+        pen.fillStyle = rgba(BASE_COL[b])
+        pen.fill()
+        pen.strokeStyle = rgba(INK, 0.85)
+        pen.lineWidth = 0.9
+        pen.stroke()
+        txt(pen, b, bx + 8, y + 0.5, { size: 11, weight: 700, color: [255, 255, 255], align: 'center' })
+      })
+    }
+    const drawShape = (kind, x, y) => {
+      pen.save()
+      pen.strokeStyle = rgba(INK)
+      if (kind === 'chimp') {
+        pen.fillStyle = rgba(CHIMP_FILL)
+        pen.lineWidth = 1.6
+        pen.fillRect(x - 5, y - 5, 10, 10)
+        pen.strokeRect(x - 5, y - 5, 10, 10)
+      } else if (kind === 'mid') {
+        pen.fillStyle = '#ffffff'
+        pen.lineWidth = 1.6
+        pen.beginPath()
+        pen.arc(x, y, 4.8, 0, TAU)
+        pen.fill()
+        pen.stroke()
+      } else {
+        pen.fillStyle = rgba(HUMAN_FILL)
+        pen.lineWidth = 1.5
+        pen.beginPath()
+        pen.moveTo(x, y - 6)
+        pen.lineTo(x + 6, y)
+        pen.lineTo(x, y + 6)
+        pen.lineTo(x - 6, y)
+        pen.closePath()
+        pen.fill()
+        pen.stroke()
+      }
+      pen.restore()
+    }
+
+    if (P.narrow) {
+      // 첫 줄: 연결선 범례
+      const y1 = P.legendY + 11
+      drawLineSample(22, y1, TEAL, false)
+      txt(pen, '+v1 강화(실선)', 47, y1 + 0.5, { size: 11, weight: 600, color: INK })
+      drawLineSample(162, y1, CORAL, true)
+      txt(pen, '+v2, +v3 약화(점선)', 187, y1 + 0.5, { size: 11, weight: 600, color: INK })
+
+      // 둘째 줄: 염기 상자 + 점 모양
+      const y2 = P.legendY + 32
+      drawBaseRow(22, y2)
+      drawShape('chimp', 118, y2)
+      txt(pen, '침팬지', 128, y2 + 0.5, { size: 11, weight: 600, color: INK })
+      drawShape('mid', 190, y2)
+      txt(pen, '중간', 200, y2 + 0.5, { size: 11, weight: 600, color: INK })
+      drawShape('human', 252, y2)
+      txt(pen, '인간', 262, y2 + 0.5, { size: 11, weight: 600, color: INK })
+    } else {
+      const y = P.legendY + 15
+      let x = 26
+      drawLineSample(x, y, TEAL, false)
+      txt(pen, '+v1 강화(실선)', x + 26, y + 0.5, { size: 11.5, weight: 600, color: INK })
+      x += 136
+      drawLineSample(x, y, CORAL, true)
+      txt(pen, '+v2, +v3 약화(점선)', x + 26, y + 0.5, { size: 11.5, weight: 600, color: INK })
+      x += 174
+      drawBaseRow(x, y)
+      x += 96
+      drawShape('chimp', x, y)
+      txt(pen, '침팬지', x + 11, y + 0.5, { size: 11.5, weight: 600, color: INK })
+      x += 78
+      drawShape('mid', x, y)
+      txt(pen, '중간', x + 11, y + 0.5, { size: 11.5, weight: 600, color: INK })
+      x += 64
+      drawShape('human', x, y)
+      txt(pen, '인간', x + 11, y + 0.5, { size: 11.5, weight: 600, color: INK })
+    }
+  }
+
+  /* ---- 전체 그리기 ---- */
+
+  function paint(pen, time) {
+    pen.globalAlpha = 1
+    pen.setLineDash([])
+    pen.fillStyle = BG
+    pen.fillRect(0, 0, P.W, P.H)
+
+    drawHeader(pen, time)
+    drawLeftCard(pen, time)
+    drawRightCard(pen, time)
+    drawLegend(pen)
+  }
+
+  conceptAnimation({
+    seconds: DURATION,
+    size: ({ narrow }) => (narrow ? [350, 882] : [722, 498]),
+    setup,
+    paint,
+    caption(time) {
+      if (time < 5.5) return '배양한 인간 NPC에서 침팬지 HAR 서열을 lentiMPRA로 잰다. 기준 log2 값은 0.00이다.'
+      if (time < 10.0) return '인간 최종 서열은 +0.20으로 차이가 작다. 각 변이의 작용 방향은 아직 보이지 않는다.'
+      if (time < 14.5) return '변이 1(v1, T→C)만 넣으면 TF1이 붙어 활성이 +1.47(약 2.8배)로 치솟는다.'
+      if (time < 19.5) return '변이 2(v2)와 변이 3(v3)은 TF가 떨어져 활성이 -1.00과 -0.38로 내려간다.'
+      if (time < 27.0) return '두 변이를 조합하면 v1의 상승을 v2와 v3이 눌러 가운데로 모인다. 약화 변이 둘만 겹치면 가장 낮다.'
+      if (time < 31.0) return '세 변이가 모이면 상쇄되어 +0.20이 된다. 중간 폭(2.81)이 훨씬 넓다.'
+      return '변이 순서는 알 수 없지만 중간 조합을 재면 반대 방향 변이의 조율이 드러난다.'
+    },
+    alt: () =>
+      '배양한 인간 NPC의 lentiMPRA 모형에서 세 변이 자리를 가진 HAR의 침팬지 서열(T-G-C, 0.00)과 인간 서열(C-A-T, +0.20)의 최종 차이는 작지만 v1은 +1.47로 높이고 v2와 v3은 -1.00과 -0.38로 낮추며 중간 조합 전체 폭은 2.81이다. 모의 데이터.',
+  })
+})()
+</script>
+</body>
+</html>
