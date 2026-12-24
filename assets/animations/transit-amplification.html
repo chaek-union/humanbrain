@@ -1,0 +1,1208 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IPC 분열 횟수에 따른 neuroblast 누적 생산량 비교</title>
+</head>
+<body>
+<noscript><img src="transit-amplification.png" alt="VZ의 radial glia 1개에서 시작해 IPC 분열이 0회, 1회, 2회일 때 6주기 끝에 누적 neuroblast 수가 6개, 10개, 16개로 달라지는 모의 모형" style="width:100%"></noscript>
+<script src="player.js"></script>
+<script>
+/*
+ * 9장. Transit amplification: IPC 분열 횟수에 따른 neuroblast 누적 생산량 비교.
+ *
+ * 세 칸 모두 VZ의 radial glia 1개와 단일 SVZ로 단순화했다. 매 주기 radial glia가 asymmetric division을 할 때
+ * IPC의 symmetric division 횟수만 0회(직접 분열), 1회(마우스 SVZ의 흔한 예), 2회(다회 분열 예)로 달리했다.
+ * 모든 세포 수, 계보 표지, 누적 곡선 좌표는 아래 이산 점화식 함수로 주기 0~6을 직접 계산해 그린다.
+ * 노란 형광(255, 205, 72)은 분열과 그래프 갱신이 일어나는 활성 순간에만 쓰며 마지막 정지 화면에는 남기지 않는다.
+ */
+(() => {
+  const { clamp, mix, phase } = motion
+  const TAU = Math.PI * 2
+
+  /* ---- 색 팔레트 (index.md, config/figure_colors.tsv, ch09 colors.tsv) ---- */
+
+  const BG = '#e9eeee'
+  const INK = [38, 56, 58]           // #26383A
+  const SUB_INK = [72, 93, 96]       // #485D60
+  const MARK = [255, 205, 72]        // 노란 형광: 활성 분열과 갱신 순간에만 사용
+  const GERMINAL = '#DDF1ED'         // tint:germinal (VZ, SVZ)
+  const POSTMITOTIC = '#FBE6E2'      // tint:postmitotic (IZ~MZ)
+  const RG_BODY = '#00A087'          // cell:radial_glia
+  const RG_NUC = '#00634F'           // nucleus:rg
+  const IPC_BODY = '#E69F00'         // cell:ipc
+  const IPC_NUC = '#A86B00'
+  const NB_BODY = '#E64B35'          // cell:excitatory_neuron
+  const NB_NUC = '#9E2618'
+
+  // 세 곡선 구분색 (세포 색과 분리, index.md 구분 팔레트)
+  const CURVE_DIRECT = [90, 109, 112]  // #5A6D70 점선 + 빈 원
+  const CURVE_IPC1 = [92, 126, 178]    // #5C7EB2 실선 + 채운 사각형
+  const CURVE_IPC2 = [150, 112, 168]   // #9670A8 굵은 실선 + 채운 원
+
+  const rgba = ([r, g, b], a = 1) => `rgba(${r},${g},${b},${a})`
+
+  /* ---- 이산 점화식 계산 (주기 0~6) ---- */
+
+  const MAX_CYCLES = 6
+  const MODES = [
+    {
+      id: 'direct',
+      ipcDivs: 0,
+      color: CURVE_DIRECT,
+      dash: [5, 3.5],
+      width: 2.0,
+      marker: 'openCircle',
+      wideTitle: '직접 분열',
+      wideSub: 'IPC 없음',
+      narrowTitle: '직접 분열',
+      narrowSub: 'IPC 없음',
+      wideEnd: '직접',
+      narrowEnd: '직접',
+    },
+    {
+      id: 'ipc1',
+      ipcDivs: 1,
+      color: CURVE_IPC1,
+      dash: [],
+      width: 2.1,
+      marker: 'square',
+      wideTitle: 'IPC 1회 분열',
+      wideSub: '마우스 SVZ의 흔한 예',
+      narrowTitle: 'IPC 1회',
+      narrowSub: '마우스 SVZ 예',
+      wideEnd: 'IPC 1회',
+      narrowEnd: '1회',
+    },
+    {
+      id: 'ipc2',
+      ipcDivs: 2,
+      color: CURVE_IPC2,
+      dash: [],
+      width: 2.6,
+      marker: 'filledCircle',
+      wideTitle: 'IPC 2회 분열',
+      wideSub: '다회 분열 예(인간 참고)',
+      narrowTitle: 'IPC 2회',
+      narrowSub: '다회 분열 예',
+      wideEnd: 'IPC 2회',
+      narrowEnd: '2회',
+    },
+  ]
+
+  /**
+   * 이산 점화식으로 주기 0..maxCycles의 세포 집단과 주기 1 딸세포 계보를 계산한다.
+   * ipcDivs = 0: RG -> RG + NB
+   * ipcDivs = 1: 기존 IPC[0] -> 2 NB; RG -> RG + IPC[0]
+   * ipcDivs = 2: 기존 IPC[1] -> 2 NB; 기존 IPC[0] -> 2 IPC[1]; RG -> RG + IPC[0]
+   */
+  function simulate(ipcDivs, maxCycles) {
+    const history = []
+    let ipc = Array(ipcDivs).fill(0)
+    let c1Ipc = Array(ipcDivs).fill(0)
+    let nb = 0
+    let c1Nb = 0
+    const nbList = [] // 각 neuroblast: { bornCycle, c1 }
+
+    history.push({
+      cycle: 0,
+      rg: 1,
+      ipc: [...ipc],
+      ipcTotal: 0,
+      nb: 0,
+      newNb: 0,
+      c1Ipc: [...c1Ipc],
+      c1Nb: 0,
+      nbList: [],
+    })
+
+    for (let k = 1; k <= maxCycles; k++) {
+      let addedNb = 0
+      let addedC1Nb = 0
+      const nextIpc = Array(ipcDivs).fill(0)
+      const nextC1Ipc = Array(ipcDivs).fill(0)
+
+      if (ipcDivs === 0) {
+        addedNb = 1
+        addedC1Nb = k === 1 ? 1 : 0
+      } else {
+        // 마지막 세대 IPC가 symmetric division으로 neuroblast 2개씩 생성
+        addedNb = 2 * ipc[ipcDivs - 1]
+        addedC1Nb = 2 * c1Ipc[ipcDivs - 1]
+        // 이전 세대 IPC가 symmetric division으로 다음 세대 IPC 2개씩 생성
+        for (let g = ipcDivs - 1; g >= 1; g--) {
+          nextIpc[g] = 2 * ipc[g - 1]
+          nextC1Ipc[g] = 2 * c1Ipc[g - 1]
+        }
+        // VZ radial glia의 asymmetric division으로 1세대 IPC 1개 생성
+        nextIpc[0] = 1
+        nextC1Ipc[0] = k === 1 ? 1 : 0
+      }
+
+      for (let i = 0; i < addedNb; i++) {
+        nbList.push({ bornCycle: k, c1: i < addedC1Nb })
+      }
+      ipc = nextIpc
+      c1Ipc = nextC1Ipc
+      nb += addedNb
+      c1Nb += addedC1Nb
+
+      history.push({
+        cycle: k,
+        rg: 1,
+        ipc: [...ipc],
+        ipcTotal: ipc.reduce((s, v) => s + v, 0),
+        nb,
+        newNb: addedNb,
+        c1Ipc: [...c1Ipc],
+        c1Nb,
+        nbList: nbList.slice(),
+      })
+    }
+    return history
+  }
+
+  const SIM = MODES.map((m) => simulate(m.ipcDivs, MAX_CYCLES))
+  const MAX_Y = Math.max(...SIM.map((h) => h[MAX_CYCLES].nb)) // 16
+
+  // 같은 주기 k에서 두 곡선이 같은 y값을 공유할 때 가로 오프셋을 자동 계산한다
+  const POINT_OFFSET = Array.from({ length: MAX_CYCLES + 1 }, (_, k) => {
+    const offsets = [0, 0, 0]
+    if (k === 0) return offsets
+    const groups = new Map()
+    MODES.forEach((_, m) => {
+      const y = SIM[m][k].nb
+      if (!groups.has(y)) groups.set(y, [])
+      groups.get(y).push(m)
+    })
+    for (const list of groups.values()) {
+      if (list.length === 2) {
+        // 그리기 순서(2 -> 1 -> 0)에서 앞선 곡선을 왼쪽(-2.8), 나중 곡선을 오른쪽(+2.8)으로 배치
+        const ordered = list.slice().sort((a, b) => b - a)
+        offsets[ordered[0]] = -2.8
+        offsets[ordered[1]] = 2.8
+      }
+    }
+    return offsets
+  })
+
+  /* ---- 시각 구간 (총 35초) ---- */
+
+  // [cycle, tStart, tDivEnd, tMoveEnd, tEnd]
+  const CYCLES = [
+    [1, 5.0, 6.6, 9.2, 10.8],
+    [2, 10.8, 12.6, 15.6, 17.2],
+    [3, 17.2, 19.0, 21.8, 23.2],
+    [4, 23.2, 24.0, 25.3, 25.8],
+    [5, 25.8, 26.45, 27.5, 27.8],
+    [6, 27.8, 28.45, 29.5, 29.8],
+  ]
+  const END_TIME = 35.0
+
+  /** 현재 시각의 주기 진행 정보 반환 */
+  function cycleState(time) {
+    if (time < CYCLES[0][1]) return { completed: 0, active: 0, pDiv: 0, pMove: 0, divGlow: 0, plotGlow: 0 }
+    for (const [k, t0, tDiv, tMove, t1] of CYCLES) {
+      if (time < t1) {
+        const pDiv = phase(time, t0, tDiv)
+        const pMove = phase(time, tDiv, tMove)
+        const divWindow = clamp((time - t0) / (tDiv - t0 + 0.45))
+        const divGlow = divWindow > 0 && divWindow < 1 ? Math.sin(Math.PI * divWindow) : 0
+        const plotWindow = clamp((time - (tMove - 0.18)) / 0.36)
+        const plotGlow = plotWindow > 0 && plotWindow < 1 ? Math.sin(Math.PI * plotWindow) : 0
+        return { completed: k - 1, active: k, pDiv, pMove, divGlow, plotGlow }
+      }
+    }
+    // 마지막 정지 구간 (29.8 ~ 35.0): 활성 형광 0
+    return { completed: MAX_CYCLES, active: 0, pDiv: 0, pMove: 0, divGlow: 0, plotGlow: 0 }
+  }
+
+  /* ---- 배치 치수 ---- */
+
+  let P
+  function setup({ narrow, font }) {
+    if (narrow) {
+      const margin = 8
+      const labelW = 54
+      const labelGap = 4
+      const panelW = 88
+      const panelGap = 6
+      const panelX0 = margin + labelW + labelGap // 66
+      P = {
+        narrow: true,
+        font,
+        W: 350,
+        H: 650,
+        margin,
+        labelX: margin + labelW,
+        panelX: [0, 1, 2].map((i) => panelX0 + i * (panelW + panelGap)),
+        panelW,
+        headY1: 66,
+        headY2: 82,
+        yPia: 92,
+        yIzEnd: 248,   // IZ~MZ 높이 156
+        ySvzEnd: 334,  // SVZ 높이 86
+        yVent: 384,    // VZ 높이 50
+        nbCols: 4,
+        nbRows: 4,
+        nbColOffsets: [-32.5, -12, 12, 32.5],
+        nbDy: 30,
+        nbBottomY: 222,
+        nbRx: 3.8,
+        nbRy: 6.2,
+        nbRingRx: 8.1,
+        nbRingRy: 10.5,
+        ipcR: 6.5,
+        ipcRingR: 11.2,
+        ipcGen1Y: 316,
+        ipcGen2Y: 286,
+        ipcGen2Dx: 21,
+        ipcSingleY: 300,
+        rgSomaY: 360,
+        rgScale: 0.86,
+        legendY1: 404,
+        legendY2: 424,
+        card: { x: 8, y: 436, w: 334, h: 206 },
+        plot: { x0: 40, x1: 256, y0: 468, y1: 600 },
+        endLabelX: 263,
+      }
+    } else {
+      const margin = 12
+      const labelW = 56
+      const labelGap = 8
+      const panelW = 202
+      const panelGap = 14
+      const panelX0 = margin + labelW + labelGap // 76
+      P = {
+        narrow: false,
+        font,
+        W: 722,
+        H: 540,
+        margin,
+        labelX: margin + labelW,
+        panelX: [0, 1, 2].map((i) => panelX0 + i * (panelW + panelGap)),
+        panelW,
+        headY1: 54,
+        headY2: 70,
+        yPia: 78,
+        yIzEnd: 202,   // IZ~MZ 높이 124
+        ySvzEnd: 282,  // SVZ 높이 80
+        yVent: 332,    // VZ 높이 50
+        nbCols: 8,
+        nbRows: 2,
+        nbColOffsets: [-80, -58, -36, -14, 14, 36, 58, 80],
+        nbDy: 42,
+        nbBottomY: 174,
+        nbRx: 4.5,
+        nbRy: 7.4,
+        nbRingRx: 9.5,
+        nbRingRy: 12.4,
+        ipcR: 8.2,
+        ipcRingR: 13.8,
+        ipcGen1Y: 263,
+        ipcGen2Y: 231,
+        ipcGen2Dx: 38,
+        ipcSingleY: 248,
+        rgSomaY: 308,
+        rgScale: 1.0,
+        legendY1: 350,
+        card: { x: 12, y: 364, w: 698, h: 170 },
+        plot: { x0: 56, x1: 584, y0: 390, y1: 494 },
+        endLabelX: 596,
+      }
+    }
+  }
+
+  /* ---- 그리기 보조 ---- */
+
+  function text(pen, x, y, str, { size = 12, weight = 600, align = 'left', baseline = 'alphabetic', color = INK, alpha = 1 } = {}) {
+    if (alpha <= 0) return
+    pen.save()
+    pen.font = `${weight} ${size}px ${P.font}`
+    pen.textAlign = align
+    pen.textBaseline = baseline
+    pen.fillStyle = rgba(color, alpha)
+    pen.fillText(str, x, y)
+    pen.restore()
+  }
+
+  function roundRect(pen, x, y, w, h, r) {
+    pen.beginPath()
+    pen.moveTo(x + r, y)
+    pen.lineTo(x + w - r, y)
+    pen.quadraticCurveTo(x + w, y, x + w, y + r)
+    pen.lineTo(x + w, y + h - r)
+    pen.quadraticCurveTo(x + w, y + h, x + w - r, y + h)
+    pen.lineTo(x + r, y + h)
+    pen.quadraticCurveTo(x, y + h, x, y + h - r)
+    pen.lineTo(x, y + r)
+    pen.quadraticCurveTo(x, y, x + r, y)
+    pen.closePath()
+  }
+
+  /** 활성 동작(분열/갱신)에만 쓰는 노란 형광 후광 */
+  function activeGlow(pen, x, y, r, strength) {
+    if (strength <= 0.01) return
+    pen.save()
+    const grad = pen.createRadialGradient(x, y, r * 0.2, x, y, r * 1.45)
+    grad.addColorStop(0, rgba(MARK, 0.72 * strength))
+    grad.addColorStop(0.65, rgba(MARK, 0.34 * strength))
+    grad.addColorStop(1, rgba(MARK, 0))
+    pen.fillStyle = grad
+    pen.beginPath()
+    pen.arc(x, y, r * 1.45, 0, TAU)
+    pen.fill()
+    pen.restore()
+  }
+
+  /** 주기 1 계보 표지: 흰 배경 고리 + 진한 잉크 점선 고리 (정지 화면에도 노란 형광 미사용) */
+  function dashedRing(pen, x, y, rx, ry, alpha = 1) {
+    if (alpha <= 0.01) return
+    pen.save()
+    pen.globalAlpha *= alpha
+    pen.strokeStyle = 'rgba(255,255,255,0.92)'
+    pen.lineWidth = 3.1
+    pen.setLineDash([])
+    pen.beginPath()
+    pen.ellipse(x, y, rx, ry, 0, 0, TAU)
+    pen.stroke()
+
+    pen.strokeStyle = rgba(INK, 0.95)
+    pen.lineWidth = 1.6
+    pen.setLineDash([3.6, 2.4])
+    pen.beginPath()
+    pen.ellipse(x, y, rx, ry, 0, 0, TAU)
+    pen.stroke()
+    pen.setLineDash([])
+    pen.restore()
+  }
+
+  /** 곡선 구분 기호(선 + 표지) */
+  function seriesSymbol(pen, x, y, mode, { lineW = 22 } = {}) {
+    const col = rgba(mode.color, 1)
+    pen.save()
+    pen.strokeStyle = col
+    pen.lineWidth = mode.width
+    pen.setLineDash(mode.dash.length ? [3.5, 2.2] : [])
+    pen.beginPath()
+    pen.moveTo(x - lineW / 2, y)
+    pen.lineTo(x + lineW / 2, y)
+    pen.stroke()
+    pen.setLineDash([])
+    drawMarker(pen, x, y, mode, 0.88, false)
+    pen.restore()
+  }
+
+  function drawMarker(pen, x, y, mode, scale = 1, halo = true) {
+    const col = rgba(mode.color, 1)
+    pen.save()
+    if (mode.marker === 'openCircle') {
+      const r = 3.7 * scale
+      pen.fillStyle = '#ffffff'
+      pen.strokeStyle = col
+      pen.lineWidth = 1.8
+      pen.beginPath()
+      pen.arc(x, y, r, 0, TAU)
+      pen.fill()
+      pen.stroke()
+    } else if (mode.marker === 'square') {
+      const s = 6.4 * scale
+      pen.fillStyle = col
+      pen.fillRect(x - s / 2, y - s / 2, s, s)
+      if (halo) {
+        pen.strokeStyle = '#ffffff'
+        pen.lineWidth = 1.0
+        pen.strokeRect(x - s / 2, y - s / 2, s, s)
+      }
+    } else {
+      const r = 3.6 * scale
+      pen.fillStyle = col
+      pen.beginPath()
+      pen.arc(x, y, r, 0, TAU)
+      pen.fill()
+      if (halo) {
+        pen.strokeStyle = '#ffffff'
+        pen.lineWidth = 1.0
+        pen.stroke()
+      }
+    }
+    pen.restore()
+  }
+
+  /* ---- 세포 모양 (그림 9-1 기준) ---- */
+
+  /** VZ의 radial glia + pia까지 이어진 basal process */
+  function drawRadialGlia(pen, x, yPia, yVent, somaY, s, divProgress = 0, glow = 0) {
+    const pinch = Math.sin(Math.PI * divProgress)
+    if (glow > 0.01) activeGlow(pen, x, somaY, 18 * s, glow)
+
+    pen.save()
+    // Basal process (pia까지 뻗는 가는 돌기 + pial endfoot)
+    pen.fillStyle = RG_BODY
+    pen.strokeStyle = rgba(INK, 0.85)
+    pen.lineWidth = 0.9
+    const stalkW = 1.5 * s
+    pen.beginPath()
+    pen.moveTo(x - 7.5 * s, yPia)
+    pen.quadraticCurveTo(x - 2.2 * s, yPia + 2 * s, x - stalkW, yPia + 7 * s)
+    pen.lineTo(x - stalkW, somaY - 12 * s)
+    pen.lineTo(x + stalkW, somaY - 12 * s)
+    pen.lineTo(x + stalkW, yPia + 7 * s)
+    pen.quadraticCurveTo(x + 2.2 * s, yPia + 2 * s, x + 7.5 * s, yPia)
+    pen.closePath()
+    pen.fill()
+    pen.stroke()
+
+    // Soma와 ventricular endfoot
+    const rx = (8.2 + 2.2 * pinch) * s
+    const ry = (13.0 - 1.2 * pinch) * s
+    pen.fillStyle = RG_BODY
+    pen.strokeStyle = rgba(INK, 0.92)
+    pen.lineWidth = 1.15
+    pen.beginPath()
+    pen.moveTo(x - 8.5 * s, yVent)
+    pen.quadraticCurveTo(x - 3 * s, yVent - 2.5 * s, x - 2.2 * s, somaY + ry * 0.8)
+    pen.bezierCurveTo(x - rx * 1.15, somaY + ry * 0.4, x - rx * 1.15, somaY - ry * 0.55, x - stalkW, somaY - ry * 1.05)
+    pen.lineTo(x + stalkW, somaY - ry * 1.05)
+    pen.bezierCurveTo(x + rx * 1.15, somaY - ry * 0.55, x + rx * 1.15, somaY + ry * 0.4, x + 2.2 * s, somaY + ry * 0.8)
+    pen.quadraticCurveTo(x + 3 * s, yVent - 2.5 * s, x + 8.5 * s, yVent)
+    pen.closePath()
+    pen.fill()
+    pen.stroke()
+
+    // Nucleus (#00634F)
+    pen.fillStyle = RG_NUC
+    pen.beginPath()
+    pen.ellipse(x, somaY + 0.5 * s, 4.1 * s, 6.4 * s, 0, 0, TAU)
+    pen.fill()
+
+    // 분열 순간 수평 분열면 선
+    if (pinch > 0.2) {
+      pen.strokeStyle = rgba(INK, 0.9 * pinch)
+      pen.lineWidth = 1.4
+      pen.beginPath()
+      pen.moveTo(x - rx * 0.92, somaY - 2.5 * s)
+      pen.lineTo(x + rx * 0.92, somaY - 2.5 * s)
+      pen.stroke()
+    }
+    pen.restore()
+  }
+
+  /** SVZ의 IPC (짧은 돌기를 가진 둥근 다극 모양) */
+  function drawIPC(pen, x, y, r, { c1 = false, divProgress = 0, glow = 0, alpha = 1 } = {}) {
+    if (alpha <= 0.01) return
+    const pinch = Math.sin(Math.PI * divProgress)
+    if (glow > 0.01) activeGlow(pen, x, y, r * 1.95, glow)
+
+    pen.save()
+    pen.globalAlpha *= alpha
+    pen.translate(x, y)
+
+    if (c1) dashedRing(pen, 0, 0, P.ipcRingR + 2.4 * pinch, P.ipcRingR - 0.6 * pinch, 1)
+
+    // 짧은 다극 돌기 4개
+    pen.strokeStyle = rgba(INK, 0.85)
+    pen.lineWidth = 1.0
+    pen.fillStyle = IPC_BODY
+    const stubAngles = [-2.55, -0.55, 0.6, 2.45]
+    for (const a of stubAngles) {
+      const ca = Math.cos(a)
+      const sa = Math.sin(a)
+      pen.beginPath()
+      pen.moveTo(ca * r * 0.72 - sa * 2.1, sa * r * 0.72 + ca * 2.1)
+      pen.lineTo(ca * (r + 3.4), sa * (r + 3.4))
+      pen.lineTo(ca * r * 0.72 + sa * 2.1, sa * r * 0.72 - ca * 2.1)
+      pen.closePath()
+      pen.fill()
+      pen.stroke()
+    }
+
+    // 세포체 (분열 시 좌우로 길어지며 잘록해짐)
+    const rx = r * (1.06 + 0.34 * pinch)
+    const ry = r * (0.94 - 0.12 * pinch)
+    pen.fillStyle = IPC_BODY
+    pen.strokeStyle = rgba(INK, 0.92)
+    pen.lineWidth = 1.1
+    pen.beginPath()
+    pen.ellipse(0, 0, rx, ry, 0, 0, TAU)
+    pen.fill()
+    pen.stroke()
+
+    // 핵 (#A86B00)
+    pen.fillStyle = IPC_NUC
+    if (pinch > 0.35) {
+      const d = r * 0.44 * pinch
+      pen.beginPath()
+      pen.ellipse(-d, 0, r * 0.36, r * 0.42, 0, 0, TAU)
+      pen.ellipse(d, 0, r * 0.36, r * 0.42, 0, 0, TAU)
+      pen.fill()
+    } else {
+      pen.beginPath()
+      pen.ellipse(0, 0, r * 0.48, r * 0.45, 0, 0, TAU)
+      pen.fill()
+    }
+
+    // 분열 순간 중앙 분열면 선
+    if (pinch > 0.2) {
+      pen.strokeStyle = rgba(INK, 0.9 * pinch)
+      pen.lineWidth = 1.35
+      pen.beginPath()
+      pen.moveTo(0, -ry * 0.95)
+      pen.lineTo(0, ry * 0.95)
+      pen.stroke()
+    }
+    pen.restore()
+  }
+
+  /** IZ~MZ의 양극성 이동 neuroblast */
+  function drawNeuroblast(pen, x, y, { c1 = false, alpha = 1, scale = 1 } = {}) {
+    if (alpha <= 0.01) return
+    const rx = P.nbRx * scale
+    const ry = P.nbRy * scale
+    const lead = (P.narrow ? 5.2 : 6.6) * scale
+    const trail = (P.narrow ? 4.0 : 5.0) * scale
+
+    pen.save()
+    pen.globalAlpha *= alpha
+    pen.translate(x, y)
+
+    if (c1) dashedRing(pen, 0, 0, P.nbRingRx * scale, P.nbRingRy * scale, 1)
+
+    // 위쪽 leading process와 아래쪽 trailing process
+    pen.strokeStyle = rgba(INK, 0.9)
+    pen.lineWidth = 1.8 * scale
+    pen.lineCap = 'round'
+    pen.beginPath()
+    pen.moveTo(0, -ry * 0.85)
+    pen.lineTo(0, -ry - lead)
+    pen.moveTo(0, ry * 0.85)
+    pen.lineTo(0, ry + trail)
+    pen.stroke()
+
+    pen.strokeStyle = NB_BODY
+    pen.lineWidth = 1.1 * scale
+    pen.beginPath()
+    pen.moveTo(0, -ry * 0.8)
+    pen.lineTo(0, -ry - lead + 0.5)
+    pen.moveTo(0, ry * 0.8)
+    pen.lineTo(0, ry + trail - 0.5)
+    pen.stroke()
+
+    // 방추형 세포체
+    pen.fillStyle = NB_BODY
+    pen.strokeStyle = rgba(INK, 0.92)
+    pen.lineWidth = 1.05
+    pen.beginPath()
+    pen.ellipse(0, 0, rx, ry, 0, 0, TAU)
+    pen.fill()
+    pen.stroke()
+
+    // 핵
+    pen.fillStyle = NB_NUC
+    pen.beginPath()
+    pen.ellipse(0, 0, rx * 0.48, ry * 0.48, 0, 0, TAU)
+    pen.fill()
+    pen.restore()
+  }
+
+  /* ---- 좌표 계산 ---- */
+
+  /** 칸 m 안에서 slot번째 neuroblast의 IZ~MZ 자리 (아래 줄 왼쪽부터 채움) */
+  function nbSlotPos(m, slot) {
+    const cx = P.panelX[m] + P.panelW / 2
+    const col = slot % P.nbCols
+    const row = Math.floor(slot / P.nbCols)
+    return [cx + P.nbColOffsets[col], P.nbBottomY - row * P.nbDy]
+  }
+
+  /** 출발점 -> 중앙 basal process 양옆 -> 목표 자리로 겹치지 않게 올라가는 이동 경로 */
+  function migratePos(sx, sy, cx, tx, ty, t, flank = 0) {
+    if (t <= 0) return [sx, sy]
+    if (t >= 1) return [tx, ty]
+    const up = clamp(t / 0.72)
+    const upEased = up * up * (3 - 2 * up)
+    const lat = clamp((t - 0.56) / 0.44)
+    const latEased = lat * lat * (3 - 2 * lat)
+    const xOnFiber = mix(sx, cx + flank, clamp(t / 0.28))
+    const x = mix(xOnFiber, tx, latEased)
+    const y = mix(sy, ty, upEased)
+    return [x, y]
+  }
+
+  /* ---- 상단 3칸 피질 벽 ---- */
+
+  function drawTopBar(pen, state) {
+    const curCycle = state.active > 0 ? state.active : state.completed
+    const badgeStr = `Cell cycle ${curCycle} / ${MAX_CYCLES}`
+
+    if (P.narrow) {
+      text(pen, P.margin, 21, '발달 중인 대뇌 피질 모형', { size: 12, weight: 700 })
+      text(pen, P.W - P.margin, 21, '모의 데이터', { size: 11, weight: 400, align: 'right', color: SUB_INK })
+      const pillW = 122
+      const pillH = 20
+      const px = (P.W - pillW) / 2
+      const py = 28
+      pen.save()
+      pen.fillStyle = '#ffffff'
+      pen.strokeStyle = rgba(INK, 0.28)
+      pen.lineWidth = 1
+      roundRect(pen, px, py, pillW, pillH, 10)
+      pen.fill()
+      pen.stroke()
+      pen.restore()
+      text(pen, P.W / 2, py + 14.5, badgeStr, { size: 11.5, weight: 700, align: 'center' })
+    } else {
+      text(pen, P.margin, 24, '발달 중인 대뇌 피질 모형', { size: 13, weight: 700 })
+      const pillW = 132
+      const pillH = 22
+      const px = (P.W - pillW) / 2
+      const py = 9
+      pen.save()
+      pen.fillStyle = '#ffffff'
+      pen.strokeStyle = rgba(INK, 0.28)
+      pen.lineWidth = 1
+      roundRect(pen, px, py, pillW, pillH, 11)
+      pen.fill()
+      pen.stroke()
+      pen.restore()
+      text(pen, P.W / 2, py + 15.5, badgeStr, { size: 12, weight: 700, align: 'center' })
+      text(pen, P.W - P.margin, 24, '모의 데이터', { size: 12, weight: 400, align: 'right', color: SUB_INK })
+    }
+  }
+
+  function drawLayerLabels(pen) {
+    const x = P.labelX
+    const sz = P.narrow ? 11 : 11.5
+    text(pen, x, P.yPia + 4, 'Pia', { size: sz, weight: 700, align: 'right' })
+    text(pen, x, (P.yPia + P.yIzEnd) / 2 + 4, 'IZ~MZ', { size: sz, weight: 600, align: 'right' })
+    text(pen, x, (P.yIzEnd + P.ySvzEnd) / 2 + 4, 'SVZ', { size: sz, weight: 600, align: 'right' })
+    text(pen, x, (P.ySvzEnd + P.yVent) / 2 + 4, 'VZ', { size: sz, weight: 600, align: 'right' })
+    text(pen, x, P.yVent + 3, 'Ventricle', { size: sz, weight: 700, align: 'right' })
+  }
+
+  function drawCountBadge(pen, rightX, y, label) {
+    pen.save()
+    pen.font = `600 11px ${P.font}`
+    const tw = pen.measureText(label).width
+    const padX = 5
+    const bw = tw + padX * 2
+    const bh = 16
+    const bx = rightX - bw
+    const by = y - 12
+    pen.fillStyle = 'rgba(255,255,255,0.78)'
+    pen.strokeStyle = rgba(INK, 0.2)
+    pen.lineWidth = 0.8
+    roundRect(pen, bx, by, bw, bh, 4)
+    pen.fill()
+    pen.stroke()
+    pen.fillStyle = rgba(INK, 1)
+    pen.textAlign = 'right'
+    pen.fillText(label, rightX - padX, y)
+    pen.restore()
+  }
+
+  function drawPanel(pen, m, state) {
+    const mode = MODES[m]
+    const x = P.panelX[m]
+    const w = P.panelW
+    const cx = x + w / 2
+
+    // 머리글 (곡선 표지 + 제목 + 부제)
+    const title = P.narrow ? mode.narrowTitle : mode.wideTitle
+    const sub = P.narrow ? mode.narrowSub : mode.wideSub
+    pen.save()
+    pen.font = `700 ${P.narrow ? 11 : 12}px ${P.font}`
+    const tw = pen.measureText(title).width
+    const symW = P.narrow ? 14 : 22
+    const gap = P.narrow ? 5 : 7
+    const totalW = symW + gap + tw
+    const startX = cx - totalW / 2
+    seriesSymbol(pen, startX + symW / 2, P.headY1 - 4, mode, { lineW: symW })
+    pen.fillStyle = rgba(INK, 1)
+    pen.textAlign = 'left'
+    pen.fillText(title, startX + symW + gap, P.headY1)
+    pen.restore()
+    text(pen, cx, P.headY2, sub, { size: 11, weight: 400, align: 'center', color: SUB_INK })
+
+    // 피질 벽 층 바탕
+    pen.save()
+    pen.fillStyle = POSTMITOTIC
+    pen.fillRect(x, P.yPia, w, P.yIzEnd - P.yPia)
+    pen.fillStyle = GERMINAL
+    pen.fillRect(x, P.yIzEnd, w, P.yVent - P.yIzEnd)
+
+    // 좌우 얇은 경계선
+    pen.strokeStyle = rgba(INK, 0.24)
+    pen.lineWidth = 1
+    pen.beginPath()
+    pen.moveTo(x + 0.5, P.yPia)
+    pen.lineTo(x + 0.5, P.yVent)
+    pen.moveTo(x + w - 0.5, P.yPia)
+    pen.lineTo(x + w - 0.5, P.yVent)
+    pen.stroke()
+
+    // 층 경계 가는 점선
+    pen.strokeStyle = rgba(INK, 0.36)
+    pen.lineWidth = 0.9
+    pen.setLineDash([4, 3.5])
+    for (const y of [P.yIzEnd, P.ySvzEnd]) {
+      pen.beginPath()
+      pen.moveTo(x, y + 0.5)
+      pen.lineTo(x + w, y + 0.5)
+      pen.stroke()
+    }
+    pen.setLineDash([])
+
+    // Pia와 Ventricle 굵은 실선
+    pen.strokeStyle = rgba(INK, 0.92)
+    pen.lineWidth = 2.0
+    pen.beginPath()
+    pen.moveTo(x, P.yPia)
+    pen.lineTo(x + w, P.yPia)
+    pen.moveTo(x, P.yVent)
+    pen.lineTo(x + w, P.yVent)
+    pen.stroke()
+    pen.restore()
+
+    // 현재 주기와 이전 주기 상태
+    const k = state.active
+    const prev = SIM[m][state.completed]
+    const cur = k > 0 ? SIM[m][k] : prev
+    const rgDiv = k > 0 ? state.pDiv : 0
+    const rgGlow = k > 0 ? state.divGlow : 0
+
+    // 1) VZ의 Radial glia와 basal process (배경에 먼저 그림)
+    drawRadialGlia(pen, cx, P.yPia, P.yVent, P.rgSomaY, P.rgScale, rgDiv, rgGlow)
+
+    // 2) 이전 주기까지 안착한 neuroblast
+    for (let i = 0; i < prev.nbList.length; i++) {
+      const [nx, ny] = nbSlotPos(m, i)
+      drawNeuroblast(pen, nx, ny, { c1: prev.nbList[i].c1 })
+    }
+
+    // 3) 진행 중인 주기 k의 세포 분열과 이동
+    if (k === 0) {
+      // 초기(주기 0) 또는 최종 완료(주기 6): 현재 상태의 IPC를 정지 배치
+      if (mode.ipcDivs === 1 && prev.ipc[0] > 0) {
+        drawIPC(pen, cx, P.ipcSingleY, P.ipcR, { c1: prev.c1Ipc[0] > 0 })
+      } else if (mode.ipcDivs === 2) {
+        if (prev.ipc[0] > 0) drawIPC(pen, cx, P.ipcGen1Y, P.ipcR, { c1: prev.c1Ipc[0] > 0 })
+        if (prev.ipc[1] > 0) {
+          drawIPC(pen, cx - P.ipcGen2Dx, P.ipcGen2Y, P.ipcR, { c1: prev.c1Ipc[1] > 0 })
+          drawIPC(pen, cx + P.ipcGen2Dx, P.ipcGen2Y, P.ipcR, { c1: prev.c1Ipc[1] > 0 })
+        }
+      }
+    } else {
+      const { pDiv, pMove, divGlow } = state
+
+      if (mode.ipcDivs === 0) {
+        // 직접 분열: RG에서 neuroblast 1개 출현 후 IZ~MZ로 상승
+        if (pMove > 0) {
+          const [tx, ty] = nbSlotPos(m, prev.nb)
+          const [mx, my] = migratePos(cx, P.rgSomaY - 12, cx, tx, ty, pMove)
+          drawNeuroblast(pen, mx, my, { c1: k === 1, alpha: clamp(pMove * 3.5), scale: mix(0.7, 1, clamp(pMove * 2.5)) })
+        }
+      } else if (mode.ipcDivs === 1) {
+        // 기존 1세대 IPC가 있으면 분열 -> neuroblast 2개 상승
+        if (prev.ipc[0] > 0) {
+          const isC1 = prev.c1Ipc[0] > 0
+          if (pMove <= 0.02) {
+            drawIPC(pen, cx, P.ipcSingleY, P.ipcR, { c1: isC1, divProgress: pDiv, glow: divGlow })
+          } else {
+            const flankAmp = P.narrow ? 5.5 : 8.5
+            for (let j = 0; j < 2; j++) {
+              const dir = j === 0 ? -1 : 1
+              const sx = cx + dir * (P.narrow ? 8 : 12)
+              const [tx, ty] = nbSlotPos(m, prev.nb + j)
+              const delay = j * 0.14
+              const subT = clamp((pMove - delay) / (1 - delay))
+              const [mx, my] = migratePos(sx, P.ipcSingleY, cx, tx, ty, subT, dir * flankAmp)
+              drawNeuroblast(pen, mx, my, { c1: isC1, scale: mix(0.78, 1, clamp(pMove * 2.5)) })
+            }
+          }
+        }
+        // RG에서 새 1세대 IPC 1개가 SVZ 자리로 이동
+        if (pMove > 0) {
+          const ny = mix(P.rgSomaY - 12, P.ipcSingleY, pMove)
+          drawIPC(pen, cx, ny, P.ipcR * mix(0.72, 1, clamp(pMove * 2.2)), { c1: k === 1, alpha: clamp(pMove * 3) })
+        }
+      } else if (mode.ipcDivs === 2) {
+        // 기존 2세대 IPC 2개가 있으면 각각 분열 -> neuroblast 4개 상승
+        if (prev.ipc[1] > 0) {
+          const isC1 = prev.c1Ipc[1] > 0
+          const parents = [cx - P.ipcGen2Dx, cx + P.ipcGen2Dx]
+          if (pMove <= 0.02) {
+            for (const px of parents) {
+              drawIPC(pen, px, P.ipcGen2Y, P.ipcR, { c1: isC1, divProgress: pDiv, glow: divGlow })
+            }
+          } else {
+            const flankAmp = P.narrow ? 6.5 : 10
+            for (let p = 0; p < 2; p++) {
+              for (let j = 0; j < 2; j++) {
+                const idx = p * 2 + j
+                const dir = p === 0 ? -1 : 1
+                const sx = parents[p] + (j === 0 ? -7 : 7)
+                const [tx, ty] = nbSlotPos(m, prev.nb + idx)
+                // 좌우 2세대 IPC에서 나온 딸세포가 서로 겹치지 않게 시간차와 양쪽 경로로 상승
+                const delay = j * 0.2 + p * 0.07
+                const subT = clamp((pMove - delay) / (1 - delay))
+                const flank = dir * (flankAmp + j * (P.narrow ? 5 : 8))
+                const [mx, my] = migratePos(sx, P.ipcGen2Y, cx, tx, ty, subT, flank)
+                drawNeuroblast(pen, mx, my, { c1: isC1, scale: mix(0.78, 1, clamp(pMove * 2.5)) })
+              }
+            }
+          }
+        }
+        // 기존 1세대 IPC가 있으면 분열 -> 새 2세대 IPC 2개로 상부 SVZ 이동
+        if (prev.ipc[0] > 0) {
+          const isC1 = prev.c1Ipc[0] > 0
+          if (pMove <= 0.02) {
+            drawIPC(pen, cx, P.ipcGen1Y, P.ipcR, { c1: isC1, divProgress: pDiv, glow: divGlow })
+          } else {
+            for (const dir of [-1, 1]) {
+              const mx = mix(cx + dir * 6, cx + dir * P.ipcGen2Dx, pMove)
+              const my = mix(P.ipcGen1Y, P.ipcGen2Y, pMove)
+              drawIPC(pen, mx, my, P.ipcR * mix(0.82, 1, clamp(pMove * 2.2)), { c1: isC1 })
+            }
+          }
+        }
+        // RG에서 새 1세대 IPC 1개가 하부 SVZ 자리로 이동
+        if (pMove > 0) {
+          const ny = mix(P.rgSomaY - 12, P.ipcGen1Y, pMove)
+          drawIPC(pen, cx, ny, P.ipcR * mix(0.72, 1, clamp(pMove * 2.2)), { c1: k === 1, alpha: clamp(pMove * 3) })
+        }
+      }
+    }
+
+    // 4) 칸 안의 실시간 수 표지 (정지 화면 자립성 확보, 그래프 격자점 도달과 동기화)
+    const graphDone = k > 0 && state.pMove >= 0.88
+    const shownNb = k > 0 && !graphDone ? prev.nb : cur.nb
+    const shownIpc = k > 0 && state.pMove < 0.35 ? prev.ipcTotal : cur.ipcTotal
+    const nbLabel = P.narrow ? `${shownNb}` : `neuroblast ${shownNb}`
+    const ipcLabel = `IPC ${shownIpc}`
+    drawCountBadge(pen, x + w - 5, P.yPia + 16, nbLabel)
+    drawCountBadge(pen, x + w - 5, P.yIzEnd + 16, ipcLabel)
+  }
+
+  /* ---- 가운데 범례 ---- */
+
+  function drawLegend(pen) {
+    const drawRgIcon = (x, y) => {
+      pen.save()
+      pen.strokeStyle = RG_BODY
+      pen.lineWidth = 1.6
+      pen.beginPath()
+      pen.moveTo(x, y - 8)
+      pen.lineTo(x, y + 8)
+      pen.moveTo(x - 3.5, y + 8)
+      pen.lineTo(x + 3.5, y + 8)
+      pen.stroke()
+      pen.fillStyle = RG_BODY
+      pen.strokeStyle = rgba(INK, 0.9)
+      pen.lineWidth = 0.9
+      pen.beginPath()
+      pen.ellipse(x, y + 1, 3.8, 5.5, 0, 0, TAU)
+      pen.fill()
+      pen.stroke()
+      pen.fillStyle = RG_NUC
+      pen.beginPath()
+      pen.ellipse(x, y + 1, 1.7, 2.6, 0, 0, TAU)
+      pen.fill()
+      pen.restore()
+    }
+    const drawIpcIcon = (x, y) => {
+      pen.save()
+      pen.fillStyle = IPC_BODY
+      pen.strokeStyle = rgba(INK, 0.9)
+      pen.lineWidth = 0.9
+      pen.beginPath()
+      pen.arc(x, y, 5.2, 0, TAU)
+      pen.fill()
+      pen.stroke()
+      pen.fillStyle = IPC_NUC
+      pen.beginPath()
+      pen.arc(x, y, 2.3, 0, TAU)
+      pen.fill()
+      pen.restore()
+    }
+    const drawNbIcon = (x, y) => {
+      pen.save()
+      pen.strokeStyle = NB_BODY
+      pen.lineWidth = 1.3
+      pen.beginPath()
+      pen.moveTo(x, y - 8)
+      pen.lineTo(x, y + 8)
+      pen.stroke()
+      pen.fillStyle = NB_BODY
+      pen.strokeStyle = rgba(INK, 0.9)
+      pen.lineWidth = 0.9
+      pen.beginPath()
+      pen.ellipse(x, y, 3.2, 5.0, 0, 0, TAU)
+      pen.fill()
+      pen.stroke()
+      pen.restore()
+    }
+    const drawRingIcon = (x, y) => {
+      dashedRing(pen, x, y, 6.2, 6.2, 1)
+    }
+
+    const sz = P.narrow ? 11 : 11.5
+    pen.save()
+    pen.font = `600 ${sz}px ${P.font}`
+
+    if (P.narrow) {
+      // 1줄: 세포 세 종류
+      const items1 = [
+        [drawRgIcon, 'Radial glia'],
+        [drawIpcIcon, 'IPC'],
+        [drawNbIcon, 'Neuroblast'],
+      ]
+      const widths = items1.map(([, t]) => 16 + pen.measureText(t).width)
+      const gap = 16
+      const total = widths.reduce((a, b) => a + b, 0) + gap * (items1.length - 1)
+      let cx = (P.W - total) / 2
+      items1.forEach(([fn, label], i) => {
+        fn(cx + 6, P.legendY1 - 4)
+        text(pen, cx + 16, P.legendY1, label, { size: sz, weight: 600 })
+        cx += widths[i] + gap
+      })
+
+      // 2줄: 점선 고리
+      const ringLabel = '주기 1 딸세포와 그 자손(점선 고리)'
+      const rw = 18 + pen.measureText(ringLabel).width
+      const rx = (P.W - rw) / 2
+      drawRingIcon(rx + 6, P.legendY2 - 4)
+      text(pen, rx + 18, P.legendY2, ringLabel, { size: sz, weight: 600 })
+    } else {
+      const items = [
+        [drawRgIcon, 'Radial glia'],
+        [drawIpcIcon, 'IPC'],
+        [drawNbIcon, 'Neuroblast'],
+        [drawRingIcon, '주기 1 딸세포와 그 자손(점선 고리)'],
+      ]
+      const widths = items.map(([, t]) => 18 + pen.measureText(t).width)
+      const gap = 20
+      const total = widths.reduce((a, b) => a + b, 0) + gap * (items.length - 1)
+      let cx = (P.W - total) / 2
+      items.forEach(([fn, label], i) => {
+        fn(cx + 6, P.legendY1 - 4)
+        text(pen, cx + 18, P.legendY1, label, { size: sz, weight: 600 })
+        cx += widths[i] + gap
+      })
+    }
+    pen.restore()
+  }
+
+  /* ---- 하단 누적 neuroblast 수 그래프 카드 ---- */
+
+  function drawGraph(pen, time, state) {
+    const { card, plot, narrow } = P
+    const xAt = (c) => plot.x0 + ((plot.x1 - plot.x0) * c) / MAX_CYCLES
+    const yAt = (v) => plot.y1 - ((plot.y1 - plot.y0) * v) / MAX_Y
+
+    // 그림자 있는 흰 카드
+    pen.save()
+    pen.shadowColor = 'rgba(38, 56, 58, 0.11)'
+    pen.shadowBlur = 9
+    pen.shadowOffsetY = 2
+    pen.fillStyle = '#ffffff'
+    roundRect(pen, card.x, card.y, card.w, card.h, 6)
+    pen.fill()
+    pen.restore()
+
+    pen.save()
+    pen.strokeStyle = rgba(INK, 0.14)
+    pen.lineWidth = 1
+    roundRect(pen, card.x + 0.5, card.y + 0.5, card.w - 1, card.h - 1, 6)
+    pen.stroke()
+    pen.restore()
+
+    // 수평 세로축 제목 (회전 금지)
+    text(pen, plot.x0, card.y + (narrow ? 18 : 16), '누적 neuroblast 수', { size: narrow ? 11 : 11.5, weight: 700 })
+
+    // 초기 지연 구간 음영 (주기 0~2): 주기 2가 끝나고 역전이 드러날 때 자연스럽게 나타남
+    const delayAlpha = phase(time, 16.0, 17.5)
+    if (delayAlpha > 0) {
+      const x0 = xAt(0)
+      const x2 = xAt(2)
+      pen.save()
+      pen.fillStyle = rgba(INK, 0.06 * delayAlpha)
+      pen.fillRect(x0, plot.y0, x2 - x0, plot.y1 - plot.y0)
+      pen.strokeStyle = `rgba(159, 176, 178, ${delayAlpha})`
+      pen.lineWidth = 1.1
+      pen.setLineDash([4, 3])
+      pen.beginPath()
+      pen.moveTo(x2, plot.y0)
+      pen.lineTo(x2, plot.y1)
+      pen.stroke()
+      pen.setLineDash([])
+      pen.restore()
+
+      if (narrow) {
+        text(pen, (x0 + x2) / 2, plot.y0 + 16, '지연', { size: 11, weight: 600, align: 'center', alpha: delayAlpha })
+        text(pen, (x0 + x2) / 2, plot.y0 + 30, '(주기 1~2)', { size: 11, weight: 400, align: 'center', alpha: delayAlpha })
+      } else {
+        text(pen, (x0 + x2) / 2, plot.y0 + 18, '초기 지연 구간(주기 1~2)', { size: 11, weight: 600, align: 'center', alpha: delayAlpha })
+      }
+    }
+
+    // 가로 격자선과 y축 눈금 (0, 4, 8, 12, 16)
+    pen.save()
+    for (const v of [0, 4, 8, 12, 16]) {
+      const y = yAt(v)
+      pen.strokeStyle = rgba(INK, v === 0 ? 0.55 : 0.11)
+      pen.lineWidth = v === 0 ? 1.2 : 1
+      pen.beginPath()
+      pen.moveTo(plot.x0, y + 0.5)
+      pen.lineTo(plot.x1, y + 0.5)
+      pen.stroke()
+      text(pen, plot.x0 - 7, y + 4, `${v}`, { size: 11, weight: 400, align: 'right' })
+    }
+    // 왼쪽 y축 세로선
+    pen.strokeStyle = rgba(INK, 0.55)
+    pen.lineWidth = 1.2
+    pen.beginPath()
+    pen.moveTo(plot.x0 + 0.5, plot.y0)
+    pen.lineTo(plot.x0 + 0.5, plot.y1 + 0.5)
+    pen.stroke()
+    pen.restore()
+
+    // 현재 진행 중인 cell cycle 안내선과 가로축 배지 (잉크색, 노란색 미사용)
+    const activeCycle = state.active
+    if (activeCycle > 0) {
+      const ax = xAt(activeCycle)
+      pen.save()
+      pen.strokeStyle = rgba(INK, 0.24)
+      pen.lineWidth = 1.1
+      pen.beginPath()
+      pen.moveTo(ax, plot.y0)
+      pen.lineTo(ax, plot.y1)
+      pen.stroke()
+      pen.restore()
+    }
+
+    // x축 눈금 (0~6)
+    const tickY = plot.y1 + (narrow ? 16 : 15)
+    for (let c = 0; c <= MAX_CYCLES; c++) {
+      const cx = xAt(c)
+      pen.save()
+      pen.strokeStyle = rgba(INK, 0.45)
+      pen.lineWidth = 1
+      pen.beginPath()
+      pen.moveTo(cx, plot.y1)
+      pen.lineTo(cx, plot.y1 + 4)
+      pen.stroke()
+      pen.restore()
+
+      if (c === activeCycle && activeCycle > 0) {
+        pen.save()
+        pen.fillStyle = rgba(INK, 1)
+        roundRect(pen, cx - 10, tickY - 12, 20, 16, 8)
+        pen.fill()
+        pen.restore()
+        text(pen, cx, tickY, `${c}`, { size: 11, weight: 700, align: 'center', color: [255, 255, 255] })
+      } else {
+        text(pen, cx, tickY, `${c}`, { size: 11, weight: 400, align: 'center' })
+      }
+    }
+    text(pen, (plot.x0 + plot.x1) / 2, card.y + card.h - (narrow ? 9 : 8), 'Cell cycle 수', { size: 11, weight: 600, align: 'center' })
+
+    // 세 곡선 그리기 (순서 고정: IPC 2회 -> IPC 1회 -> 직접 분열)
+    const drawOrder = [2, 1, 0]
+    const k = state.active
+    const completed = state.completed
+    const frac = k > 0 ? clamp(state.pMove / 0.88) : 0
+    const reached = k > 0 && frac >= 1
+
+    for (const m of drawOrder) {
+      const mode = MODES[m]
+      const hist = SIM[m]
+
+      // 꺾은선
+      pen.save()
+      pen.strokeStyle = rgba(mode.color, 1)
+      pen.lineWidth = mode.width
+      pen.lineJoin = 'round'
+      pen.lineCap = 'round'
+      pen.setLineDash(mode.dash)
+      pen.beginPath()
+      pen.moveTo(xAt(0), yAt(hist[0].nb))
+      for (let c = 1; c <= completed; c++) {
+        pen.lineTo(xAt(c), yAt(hist[c].nb))
+      }
+      if (k > 0 && frac > 0) {
+        const xEnd = mix(xAt(k - 1), xAt(k), frac)
+        const yEnd = mix(yAt(hist[k - 1].nb), yAt(hist[k].nb), frac)
+        pen.lineTo(xEnd, yEnd)
+      }
+      pen.stroke()
+      pen.setLineDash([])
+      pen.restore()
+    }
+
+    // 격자점 표지 (같은 순서: IPC 2회 -> IPC 1회 -> 직접 분열, 겹치는 점은 가로 ±2.8 오프셋)
+    for (const m of drawOrder) {
+      const mode = MODES[m]
+      const hist = SIM[m]
+      const maxShown = reached ? k : completed
+      for (let c = 0; c <= maxShown; c++) {
+        const px = xAt(c) + POINT_OFFSET[c][m]
+        const py = yAt(hist[c].nb)
+        if (k > 0 && c === k && state.plotGlow > 0.01) {
+          activeGlow(pen, px, py, 8.5, state.plotGlow * 0.85)
+        }
+        drawMarker(pen, px, py, mode, 1)
+      }
+    }
+
+    // 오른쪽 끝 이름표 (모두 #26383A 글자 + 곡선 표지, 실시간 수치 반영)
+    const shownCycle = reached ? k : completed
+    // 주기 0~5에는 최종 높이 자리(16, 10, 6)에 고정해 겹치지 않게 표시하고 현재 누적 수를 갱신
+    for (const m of drawOrder) {
+      const mode = MODES[m]
+      const finalVal = SIM[m][MAX_CYCLES].nb
+      const curVal = SIM[m][shownCycle].nb
+      const ly = yAt(finalVal)
+      const labelPrefix = narrow ? mode.narrowEnd : mode.wideEnd
+      const symW = narrow ? 15 : 22
+      seriesSymbol(pen, P.endLabelX + symW / 2, ly, mode, { lineW: symW })
+      text(pen, P.endLabelX + symW + 6, ly + 4, `${labelPrefix} ${curVal}`, { size: narrow ? 11 : 11.5, weight: 600 })
+    }
+  }
+
+  /* ---- 메인 페인트 ---- */
+
+  function paint(pen, time) {
+    const state = cycleState(time)
+    pen.globalAlpha = 1
+    pen.setLineDash([])
+    pen.fillStyle = BG
+    pen.fillRect(0, 0, P.W, P.H)
+
+    drawTopBar(pen, state)
+    drawLayerLabels(pen)
+    for (let m = 0; m < 3; m++) drawPanel(pen, m, state)
+    drawLegend(pen)
+    drawGraph(pen, time, state)
+  }
+
+  conceptAnimation({
+    seconds: END_TIME,
+    size: ({ narrow }) => (narrow ? [350, 650] : [722, 540]),
+    setup,
+    paint,
+    caption(time) {
+      if (time < 5.0) return '세 칸 모두 VZ의 radial glia 1개에서 시작한다. IPC 분열 횟수만 달리한 모의 모형이다.'
+      if (time < 10.8) return '주기 1에 세 radial glia가 분열해 첫 딸세포에 점선 고리가 켜진다. 왼쪽만 neuroblast 1개가 된다.'
+      if (time < 17.2) return '주기 2에 가운데 점선 고리 IPC는 neuroblast 2개로 바뀐다. 오른쪽은 IPC 2개로 늘어 neuroblast는 0개다.'
+      if (time < 23.2) return '주기 3에 오른쪽 점선 고리 IPC 2개가 neuroblast 4개로 바뀐다. 주기 1 분열의 산물은 1, 2, 4개다.'
+      if (time < 29.8) return '주기 4~6에 매 주기 1, 2, 4개씩 더해진다. SVZ의 IPC가 매 주기 새로 공급되어 유지되며 오른쪽이 가운데를 앞지른다.'
+      return '6주기 끝에 누적 neuroblast는 6, 10, 16개다. IPC 증폭은 첫 출현을 늦추지만 총 생산량을 늘린다.'
+    },
+    alt: () => 'VZ의 radial glia 1개에서 시작해 IPC 분열 횟수가 0회, 1회, 2회일 때 6주기 동안 쌓이는 neuroblast 수를 비교한다. IPC를 거치면 초기 1~2주기 지연이 생기지만 SVZ에 IPC가 유지되며 6주기 끝에 누적 neuroblast가 6개, 10개, 16개로 크게 달라진다. 모의 데이터.',
+  })
+})()
+</script>
+</body>
+</html>
