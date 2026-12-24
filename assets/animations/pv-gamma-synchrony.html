@@ -1,0 +1,1251 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PV+ basket cell의 공통 억제가 pyramidal neuron 발화를 동기화해 gamma oscillation을 만드는 과정</title>
+</head>
+<body>
+<noscript><img src="pv-gamma-synchrony.png" alt="마우스 대뇌 피질 모의 회로에서 PV+ basket cell이 작동할 때 pyramidal neuron 10개의 발화가 약 25 ms 간격으로 모여 30~80 Hz gamma oscillation이 생긴다" style="width:100%"></noscript>
+<script src="player.js"></script>
+<script>
+/*
+ * 11장. PV+ basket cell의 perisomatic 억제가 여러 pyramidal neuron의 발화를 동기화해 gamma oscillation을 만드는 과정.
+ *
+ * 마우스 대뇌 피질의 pyramidal neuron 10개와 PV+ basket cell 1개를 가정한 모의 회로다.
+ * 각 pyramidal neuron에 서로 독립적인 불규칙 Poisson excitatory 입력(평균 500 Hz)을 전 구간에 동일하게 주면서
+ * PV+ basket cell의 상태만 PV 억제(0~200 ms), PV 작동(200~420 ms), PV 다시 억제(420~620 ms)로 바꾼다.
+ * 모든 발화 시각, GABA 전도도, Gaussian 평활화 집단 발화율, 구간 평균, 원자료 1 ms Hann 창 DFT 파워 스펙트럼은
+ * 아래의 leaky integrate-and-fire(LIF) 미분방정식과 푸리에 변환으로 직접 계산한다.
+ */
+(() => {
+  const { clamp, mix, phase, seeded } = motion
+  const TAU = Math.PI * 2
+  const INK = [38, 56, 58]
+  const TEAL = [45, 106, 106]
+  const MARK = [255, 205, 72]
+  const PYR = [230, 75, 53]      // #E64B35 cell:excitatory_neuron
+  const PYR_DK = [178, 48, 32]
+  const PV = [140, 86, 75]       // #8C564B origin:mge
+  const PV_DK = [104, 58, 49]
+  const GRAY = [138, 138, 138]   // #8A8A8A 억제 상태
+  const INBAR = [154, 165, 168]  // #9AA5A8 입력 막대
+  const CORTEX = [243, 227, 211] // #F3E3D3 tissue:cortex
+  const rgba = ([r, g, b], a = 1) => `rgba(${r},${g},${b},${a})`
+  const lerpColor = (c1, c2, t) => c1.map((v, i) => Math.round(mix(v, c2[i], t)))
+
+  /* ---- LIF 회로 시뮬레이션 (고정 씨앗 3) ---- */
+
+  const N = 10
+  const DT = 0.5
+  const TOTAL_MS = 620
+  const STEPS = TOTAL_MS / DT
+  const ON_START = 200
+  const ON_END = 420
+
+  const sim = (() => {
+    const r = seeded(3)
+    const Vrest = -70
+    const Vth = -50
+    const Vreset = -72
+    const Eexc = 0
+    const Einh = -75
+    const tauE = 15
+    const tauI = 5
+    const refStepsE = Math.round(5.0 / DT)
+    const refStepsI = Math.round(1.5 / DT)
+    const pExt = 500 * (DT / 1000)
+    const wExt = 0.75
+    const wEI = 1.15
+    const wIE = 8.5
+    const wII = 6.0
+    const delayEI = Math.round(2.0 / DT)
+    const delayIE = Math.round(1.5 / DT)
+    const decAmpaE = Math.exp(-DT / 2.0)
+    const decAmpaI = Math.exp(-DT / 1.5)
+    const decGaba = Math.exp(-DT / 5.5)
+
+    const Ve = new Float64Array(N).fill(Vrest)
+    const gExcE = new Float64Array(N)
+    const refE = new Int32Array(N)
+    let gInhE = 0
+    let Vi = Vrest
+    let gExcI = 0
+    let gInhI = 0
+    let refI = 0
+
+    const qEI = new Int32Array(STEPS + delayEI + 4)
+    const qIE = new Int32Array(STEPS + delayIE + 4)
+
+    const eSpikes = Array.from({ length: N }, () => [])
+    const pvSpikes = []
+    const gabaTrace = new Float32Array(STEPS + 1)
+    const rawIn = Array.from({ length: N }, () => new Float32Array(STEPS + 1))
+
+    for (let s = 0; s < STEPS; s++) {
+      const tMs = s * DT
+      const active = tMs >= ON_START && tMs < ON_END
+
+      for (let i = 0; i < N; i++) {
+        gExcE[i] = (gExcE[i] + (r() < pExt ? wExt : 0)) * decAmpaE
+        rawIn[i][s] = gExcE[i]
+      }
+      gExcI = (gExcI + qEI[s] * wEI) * decAmpaI
+      gInhE = (gInhE + qIE[s] * wIE) * decGaba
+      gInhI = (gInhI + qIE[s] * wII) * decGaba
+      gabaTrace[s] = gInhE
+
+      for (let i = 0; i < N; i++) {
+        if (refE[i] > 0) {
+          refE[i]--
+          Ve[i] = Vreset
+        } else {
+          Ve[i] += (-(Ve[i] - Vrest) + gExcE[i] * (Eexc - Ve[i]) + gInhE * (Einh - Ve[i])) * (DT / tauE)
+          if (Ve[i] >= Vth) {
+            Ve[i] = Vreset
+            refE[i] = refStepsE
+            eSpikes[i].push(tMs)
+            if (active) qEI[s + delayEI]++
+          }
+        }
+      }
+
+      if (!active) {
+        Vi = Vrest
+        gExcI = 0
+        gInhI = 0
+        refI = 0
+      } else if (refI > 0) {
+        refI--
+        Vi = Vreset
+      } else {
+        Vi += (-(Vi - Vrest) + gExcI * (Eexc - Vi) + gInhI * (Einh - Vi)) * (DT / tauI)
+        if (Vi >= Vth) {
+          Vi = Vreset
+          refI = refStepsI
+          pvSpikes.push(tMs)
+          qIE[s + delayIE]++
+        }
+      }
+    }
+    gabaTrace[STEPS] = gabaTrace[STEPS - 1]
+
+    // 입력 막대 표시용 6 ms 이동 평균 (계산 원값은 변경하지 않음)
+    const winSteps = Math.round(6.0 / DT)
+    const smoothIn = Array.from({ length: N }, (_, i) => {
+      const out = new Float32Array(STEPS + 1)
+      let acc = 0
+      for (let s = 0; s < STEPS; s++) {
+        acc += rawIn[i][s]
+        if (s >= winSteps) acc -= rawIn[i][s - winSteps]
+        out[s] = acc / Math.min(s + 1, winSteps)
+      }
+      out[STEPS] = out[STEPS - 1]
+      return out
+    })
+
+    // 1 ms 구간 원자료 집단 발화율 (Hz/neuron)
+    const bins1ms = new Float64Array(TOTAL_MS)
+    for (let i = 0; i < N; i++) {
+      for (const t of eSpikes[i]) {
+        const b = Math.floor(t)
+        if (b >= 0 && b < TOTAL_MS) bins1ms[b] += 1000 / N
+      }
+    }
+
+    // 표시용 집단 발화율: Gaussian 커널 (sigma = 2.5 ms)
+    const sigma = 2.5
+    const rad = Math.ceil(sigma * 3.5)
+    const kernel = []
+    let kSum = 0
+    for (let d = -rad; d <= rad; d++) {
+      const w = Math.exp(-0.5 * (d / sigma) * (d / sigma))
+      kernel.push([d, w])
+      kSum += w
+    }
+    const popRate = new Float32Array(TOTAL_MS + 1)
+    let popMax = 1
+    for (let t = 0; t < TOTAL_MS; t++) {
+      let acc = 0
+      let wTot = 0
+      for (const [d, w] of kernel) {
+        const j = t + d
+        if (j >= 0 && j < TOTAL_MS) {
+          acc += bins1ms[j] * w
+          wTot += w
+        }
+      }
+      popRate[t] = acc / wTot
+      if (popRate[t] > popMax) popMax = popRate[t]
+    }
+    popRate[TOTAL_MS] = popRate[TOTAL_MS - 1]
+
+    const meanRate = (a, b) => {
+      let count = 0
+      for (let i = 0; i < N; i++) {
+        for (const t of eSpikes[i]) if (t >= a && t < b) count++
+      }
+      return (count / N) / ((b - a) / 1000)
+    }
+    const segMeans = [meanRate(20, 200), meanRate(240, 420), meanRate(440, 620)]
+
+    // 원자료 1 ms 집단 발화율에서 창 평균(DC)을 빼고 Hann 창 DFT로 0~100 Hz 파워 |X(f)|^2 계산
+    function dftSpectrum(startMs, lenMs) {
+      let mean = 0
+      for (let k = 0; k < lenMs; k++) mean += bins1ms[startMs + k]
+      mean /= lenMs
+      const power = new Float64Array(101)
+      for (let f = 0; f <= 100; f++) {
+        let re = 0
+        let im = 0
+        for (let k = 0; k < lenMs; k++) {
+          const hann = 0.5 * (1 - Math.cos((TAU * k) / (lenMs - 1)))
+          const x = (bins1ms[startMs + k] - mean) * hann
+          const ang = (TAU * f * k) / 1000
+          re += x * Math.cos(ang)
+          im -= x * Math.sin(ang)
+        }
+        power[f] = (re * re + im * im) / (lenMs * lenMs)
+      }
+      return power
+    }
+
+    const specOff1 = dftSpectrum(20, 180)
+    const specOn = dftSpectrum(240, 180)
+    const specOff2 = dftSpectrum(440, 180)
+    let specMax = 0
+    let peakFreq = 40
+    for (let f = 0; f <= 100; f++) {
+      if (specOn[f] > specMax) {
+        specMax = specOn[f]
+        peakFreq = f
+      }
+    }
+
+    // 대표 한 주기 (PV@249.5 -> PV@274.5, 주기 25.0 ms, 확대 창 245.5~277.5 ms = 32.0 ms)
+    const zPv1 = pvSpikes[2] // 249.5 ms
+    const zPv2 = pvSpikes[3] // 274.5 ms
+    const zStart = zPv1 - 4.0 // 245.5 ms
+    const zEnd = zStart + 32.0 // 277.5 ms
+    const zGabaOn = zPv1 + 1.5 // 251.0 ms
+    let firstPostE = zPv2
+    for (let i = 0; i < N; i++) {
+      for (const t of eSpikes[i]) {
+        if (t > zGabaOn && t < firstPostE) firstPostE = t
+      }
+    }
+    const zSilenceMs = firstPostE - zGabaOn // 15.5 ms
+    const zPeriodMs = zPv2 - zPv1 // 25.0 ms
+    const stillSnapMs = zGabaOn + 1.0 // 252.0 ms: 대표 주기 GABA 억제 절정
+
+    return {
+      eSpikes,
+      pvSpikes,
+      gabaTrace,
+      smoothIn,
+      popRate,
+      popMax,
+      segMeans,
+      specOff1,
+      specOn,
+      specOff2,
+      specMax,
+      peakFreq,
+      zStart,
+      zEnd,
+      zPv1,
+      zPv2,
+      zGabaOn,
+      firstPostE,
+      zSilenceMs,
+      zPeriodMs,
+      stillSnapMs,
+    }
+  })()
+
+  /* ---- 재생 시각(초) -> 모의 시각(ms) 매핑 (세 구간 정상 속도 모두 40.0 ms/s, 구간 끝 정지 여백에서 평균선과 스펙트럼 공개) ---- */
+
+  const T = {
+    introEnd: 3.0,
+    off1PlayEnd: 8.0,                                 // 0 -> 200 ms (5.0 s, 40.0 ms/s)
+    off1HoldEnd: 8.8,                                 // 200 ms 정지 (0.8 s): PV 억제 평균선 및 스펙트럼 공개
+    zoomIn: 8.8 + (sim.zStart - 200) / 40,            // 200 -> 245.5 ms (1.1375 s, 40.0 ms/s) = 9.9375
+    step2: 12.7,                                      // 245.5 -> 249.5 ms (느린 배속)
+    step3: 15.8,                                      // 249.5 -> 266.0 ms (느린 배속)
+    zoomOut: 18.7,                                    // 266.0 -> 277.5 ms (느린 배속)
+    onPlayEnd: 18.7 + (420 - sim.zEnd) / 40,          // 277.5 -> 420 ms (3.5625 s, 40.0 ms/s) = 22.2625
+    onHoldEnd: 18.7 + (420 - sim.zEnd) / 40 + 1.2,    // 420 ms 정지 (1.2 s): PV 작동 평균선 및 42 Hz 봉우리 공개 = 23.4625
+    off2PlayEnd: 18.7 + (420 - sim.zEnd) / 40 + 6.2,  // 420 -> 620 ms (5.0 s, 40.0 ms/s) = 28.4625
+    off2HoldEnd: 18.7 + (420 - sim.zEnd) / 40 + 7.0,  // 620 ms 정지 (0.8 s): PV 다시 억제 평균선 및 스펙트럼 공개 = 29.2625
+    end: 32.0,                                        // 29.2625 ~ 32.0 s 완성 정지 화면
+  }
+
+  function simTimeAt(time) {
+    if (time <= T.introEnd) return 0
+    if (time <= T.off1PlayEnd) return mix(0, 200, (time - T.introEnd) / (T.off1PlayEnd - T.introEnd))
+    if (time <= T.off1HoldEnd) return 200
+    if (time <= T.zoomIn) return mix(200, sim.zStart, (time - T.off1HoldEnd) / (T.zoomIn - T.off1HoldEnd))
+    if (time <= T.step2) return mix(sim.zStart, sim.zPv1, (time - T.zoomIn) / (T.step2 - T.zoomIn))
+    if (time <= T.step3) return mix(sim.zPv1, sim.firstPostE - 0.5, (time - T.step2) / (T.step3 - T.step2))
+    if (time <= T.zoomOut) return mix(sim.firstPostE - 0.5, sim.zEnd, (time - T.step3) / (T.zoomOut - T.step3))
+    if (time <= T.onPlayEnd) return mix(sim.zEnd, 420, (time - T.zoomOut) / (T.onPlayEnd - T.zoomOut))
+    if (time <= T.onHoldEnd) return 420
+    if (time <= T.off2PlayEnd) return mix(420, TOTAL_MS, (time - T.onHoldEnd) / (T.off2PlayEnd - T.onHoldEnd))
+    return TOTAL_MS
+  }
+
+  function gabaAt(ms) {
+    const idx = Math.max(0, Math.min(STEPS, Math.round(ms / DT)))
+    return sim.gabaTrace[idx]
+  }
+  function inputBarAt(i, ms) {
+    const idx = Math.max(0, Math.min(STEPS, Math.round(ms / DT)))
+    return sim.smoothIn[i][idx]
+  }
+
+  /* ---- 배치 계산 ---- */
+
+  let P
+  function setup({ narrow, font }) {
+    if (narrow) {
+      P = {
+        narrow: true,
+        font,
+        W: 350,
+        H: 874,
+        circ: { x: 10, y: 34, w: 330, h: 192 },
+        time: { x: 10, y: 234, w: 330, h: 314, px: 20, pw: 310 },
+        zoom: { x: 10, y: 556, w: 330, h: 148, px: 22, pw: 306 },
+        spec: { x: 10, y: 712, w: 330, h: 152, px: 24, pw: 302 },
+      }
+    } else {
+      P = {
+        narrow: false,
+        font,
+        W: 722,
+        H: 534,
+        circ: { x: 12, y: 34, w: 698, h: 178 },
+        time: { x: 12, y: 220, w: 458, h: 302, px: 24, pw: 432 },
+        zoom: { x: 478, y: 220, w: 232, h: 142, px: 492, pw: 204 },
+        spec: { x: 478, y: 370, w: 232, h: 152, px: 494, pw: 202 },
+      }
+    }
+  }
+
+  /* ---- 공용 그리기 도구 ---- */
+
+  function roundRect(pen, x, y, w, h, r) {
+    pen.beginPath()
+    pen.moveTo(x + r, y)
+    pen.arcTo(x + w, y, x + w, y + h, r)
+    pen.arcTo(x + w, y + h, x, y + h, r)
+    pen.arcTo(x, y + h, x, y, r)
+    pen.arcTo(x, y, x + w, y, r)
+    pen.closePath()
+  }
+
+  function card(pen, box, { borderColor = rgba(INK, 0.14), borderWidth = 1 } = {}) {
+    pen.save()
+    pen.shadowColor = 'rgba(38,56,58,0.09)'
+    pen.shadowBlur = 7
+    pen.shadowOffsetY = 2
+    pen.fillStyle = '#ffffff'
+    roundRect(pen, box.x, box.y, box.w, box.h, 8)
+    pen.fill()
+    pen.restore()
+    pen.strokeStyle = borderColor
+    pen.lineWidth = borderWidth
+    roundRect(pen, box.x, box.y, box.w, box.h, 8)
+    pen.stroke()
+  }
+
+  function txt(pen, x, y, str, alpha = 1, { size = 12, weight = 600, align = 'left', color = INK, baseline = 'alphabetic' } = {}) {
+    if (alpha <= 0) return
+    pen.font = `${weight} ${size}px ${P.font}`
+    pen.textAlign = align
+    pen.textBaseline = baseline
+    pen.fillStyle = rgba(color, alpha)
+    pen.fillText(str, x, y)
+  }
+
+  /** 최근 발화 여운 (0~1) */
+  function spikeGlow(spikes, nowMs, halfLife = 2.6) {
+    let best = 0
+    for (let k = spikes.length - 1; k >= 0; k--) {
+      const dt = nowMs - spikes[k]
+      if (dt < 0) continue
+      if (dt > halfLife * 4) break
+      const g = Math.exp(-dt / halfLife)
+      if (g > best) best = g
+    }
+    return best
+  }
+
+  /** 상단 표시줄 */
+  function drawHeader(pen, time, finalMode) {
+    const { W, narrow } = P
+    const y = 21
+    txt(pen, narrow ? 12 : 14, y, '마우스 대뇌 피질(모의 데이터)', 1, { size: narrow ? 11.5 : 13, weight: 700 })
+
+    let label = 'PV 억제'
+    let active = false
+    if (finalMode) {
+      label = '대표 주기(PV 작동)'
+      active = true
+    } else if (time >= T.off1HoldEnd && time < T.onHoldEnd) {
+      label = 'PV 작동'
+      active = true
+    } else if (time >= T.onHoldEnd) {
+      label = 'PV 다시 억제'
+      active = false
+    }
+
+    const fSize = narrow ? 11 : 12
+    pen.font = `600 ${fSize}px ${P.font}`
+    const tw = pen.measureText(label).width
+    const pw = tw + 24
+    const ph = 22
+    const px = W - (narrow ? 10 : 12) - pw
+    const py = 7
+
+    pen.fillStyle = active ? '#f5ebe8' : '#ecefef'
+    pen.strokeStyle = active ? rgba(PV, 0.7) : rgba(INK, 0.25)
+    pen.lineWidth = 1
+    roundRect(pen, px, py, pw, ph, 11)
+    pen.fill()
+    pen.stroke()
+
+    pen.fillStyle = rgba(active ? PV : GRAY, 1)
+    pen.beginPath()
+    pen.arc(px + 10, py + ph / 2, 3.6, 0, TAU)
+    pen.fill()
+
+    txt(pen, px + 18, py + ph / 2 + 4, label, 1, { size: fSize, weight: 600, color: active ? PV_DK : INK })
+  }
+
+  /** 위쪽 회로 카드 */
+  function drawCircuit(pen, time, simMs, finalMode) {
+    const c = P.circ
+    const narrow = P.narrow
+    card(pen, c)
+
+    // 완성 정지 구간(29.26~32.0 s)에서는 대표 주기의 GABA 억제 순간(252.0 ms)으로 복원
+    const circMs = finalMode ? sim.stillSnapMs : simMs
+    const pvOn = finalMode || (time >= T.off1HoldEnd && time < T.onHoldEnd) ? 1 : 0
+    const pvColor = lerpColor(GRAY, PV, pvOn)
+    const pvDark = lerpColor([96, 96, 96], PV_DK, pvOn)
+    const gabaVal = finalMode ? gabaAt(sim.stillSnapMs) : (pvOn > 0.5 ? gabaAt(simMs) : 0)
+    const gabaNorm = clamp(gabaVal / 7.2)
+
+    // 기하 좌표
+    const nx0 = narrow ? c.x + 22 : c.x + 164
+    const pitch = narrow ? 31.8 : 55.2
+    const xs = Array.from({ length: N }, (_, i) => nx0 + i * pitch)
+    const pvX = (xs[0] + xs[N - 1]) / 2
+
+    const barTop = narrow ? c.y + 24 : c.y + 13
+    const barMaxH = narrow ? 13 : 16
+    const dendTop = narrow ? c.y + 42 : c.y + 34
+    const somaY = narrow ? c.y + 68 : c.y + 64
+    const somaW = narrow ? 12 : 18
+    const somaH = narrow ? 15 : 21
+    const excBusY = narrow ? c.y + 94 : c.y + 95
+    const gabaBusY = narrow ? c.y + 110 : c.y + 114
+    const pvY = narrow ? c.y + 146 : c.y + 147
+    const pvR = narrow ? 9.5 : 12
+
+    // 피질 배경 띠 (#F3E3D3)
+    const bandX = xs[0] - (narrow ? 14 : 22)
+    const bandW = xs[N - 1] - xs[0] + (narrow ? 28 : 44)
+    const bandY = dendTop - 4
+    const bandH = somaY + somaH * 0.65 - bandY
+    pen.fillStyle = rgba(CORTEX, 0.55)
+    pen.strokeStyle = 'rgba(186,158,132,0.45)'
+    pen.lineWidth = 1
+    roundRect(pen, bandX, bandY, bandW, bandH, 6)
+    pen.fill()
+    pen.stroke()
+
+    // 이름표 (넓은 배치: 왼쪽 열에 분리 / 좁은 배치: 위쪽과 PV 양옆에 분리)
+    if (narrow) {
+      txt(pen, c.x + 10, c.y + 16, '불규칙한 excitatory 입력', 1, { size: 11, weight: 600, color: [84, 102, 104] })
+      txt(pen, c.x + c.w - 10, c.y + 16, 'Pyramidal neuron 10개', 1, { size: 11, weight: 600, align: 'right', color: PYR_DK })
+    } else {
+      txt(pen, c.x + 14, barTop + 12, '불규칙한', 1, { size: 11.5, weight: 600, color: [84, 102, 104] })
+      txt(pen, c.x + 14, barTop + 26, 'excitatory 입력', 1, { size: 11.5, weight: 600, color: [84, 102, 104] })
+      txt(pen, c.x + 14, somaY - 1, 'Pyramidal neuron', 1, { size: 11.5, weight: 600, color: PYR_DK })
+      txt(pen, c.x + 14, somaY + 14, '10개', 1, { size: 11.5, weight: 600, color: PYR_DK })
+      txt(pen, c.x + 14, excBusY + 4, 'Excitatory 시냅스', 1, { size: 11.5, weight: 600, color: PYR_DK })
+      txt(pen, c.x + 14, gabaBusY + 4, 'Soma GABA 억제', 1, { size: 11.5, weight: 600, color: pvDark })
+    }
+
+    // 1) 불규칙한 excitatory 입력 막대 (6 ms 이동 평균, 절제된 회색)
+    const barW = narrow ? 5.5 : 7.5
+    for (let i = 0; i < N; i++) {
+      const val = inputBarAt(i, circMs)
+      const h = Math.max(2, Math.min(barMaxH, (val / 1.35) * barMaxH))
+      const bx = xs[i] - barW / 2
+      const by = barTop + barMaxH - h
+      pen.fillStyle = rgba(INBAR, 0.25)
+      pen.fillRect(bx, barTop, barW, barMaxH)
+      pen.fillStyle = rgba(INBAR, 0.92)
+      pen.fillRect(bx, by, barW, h)
+    }
+
+    // 2) Excitatory 공통 수평 간선 (pyramidal axon -> PV soma)
+    const busAlpha = mix(0.28, 0.65, pvOn)
+    const eOffset = narrow ? -3.5 : -5.5
+    pen.strokeStyle = rgba(PYR, busAlpha)
+    pen.lineWidth = 1.4
+    pen.beginPath()
+    pen.moveTo(xs[0] + eOffset, excBusY)
+    pen.lineTo(xs[N - 1] + eOffset, excBusY)
+    for (let i = 0; i < N; i++) {
+      pen.moveTo(xs[i] + eOffset, somaY + somaH * 0.45)
+      pen.lineTo(xs[i] + eOffset, excBusY)
+    }
+    pen.moveTo(pvX, excBusY)
+    pen.lineTo(pvX, pvY - pvR - 3)
+    pen.stroke()
+
+    // Excitatory 시냅스 진입 화살촉 (PV soma 위쪽)
+    pen.fillStyle = rgba(PYR, mix(0.4, 0.85, pvOn))
+    pen.beginPath()
+    pen.moveTo(pvX, pvY - pvR - 1)
+    pen.lineTo(pvX - 4, pvY - pvR - 7)
+    pen.lineTo(pvX + 4, pvY - pvR - 7)
+    pen.closePath()
+    pen.fill()
+
+    // E -> PV 지연 신호 펄스 (2.0 ms 시냅스 지연 시각화)
+    if (pvOn > 0.5 && !finalMode) {
+      for (let i = 0; i < N; i++) {
+        for (const sp of sim.eSpikes[i]) {
+          const dt = circMs - sp
+          if (dt < 0 || dt > 2.2) continue
+          const u = clamp(dt / 2.0)
+          const sx = xs[i] + eOffset
+          let px
+          let py
+          if (u < 0.25) {
+            px = sx
+            py = mix(somaY + somaH * 0.45, excBusY, u / 0.25)
+          } else if (u < 0.8) {
+            px = mix(sx, pvX, (u - 0.25) / 0.55)
+            py = excBusY
+          } else {
+            px = pvX
+            py = mix(excBusY, pvY - pvR - 3, (u - 0.8) / 0.2)
+          }
+          pen.fillStyle = rgba(PYR, 0.95)
+          pen.beginPath()
+          pen.arc(px, py, narrow ? 2.6 : 3.4, 0, TAU)
+          pen.fill()
+        }
+      }
+    }
+
+    // 3) Perisomatic GABA 공통 수평 간선 (PV axon -> 모든 soma 옆 둥근 혹)
+    const gOffset = narrow ? 6.5 : 10.5
+    pen.strokeStyle = rgba(pvColor, mix(0.32, 0.82, pvOn))
+    pen.lineWidth = narrow ? 1.3 : 1.6
+    pen.beginPath()
+    // PV 좌우에서 gabaBusY로 연결
+    pen.moveTo(pvX - pvR * 0.85, pvY - pvR * 0.35)
+    pen.quadraticCurveTo(pvX - pvR * 2.2, gabaBusY + 12, pvX - pvR * 2.6, gabaBusY)
+    pen.moveTo(pvX + pvR * 0.85, pvY - pvR * 0.35)
+    pen.quadraticCurveTo(pvX + pvR * 2.2, gabaBusY + 12, pvX + pvR * 2.6, gabaBusY)
+    pen.moveTo(xs[0] + gOffset, gabaBusY)
+    pen.lineTo(xs[N - 1] + gOffset, gabaBusY)
+    for (let i = 0; i < N; i++) {
+      pen.moveTo(xs[i] + gOffset, gabaBusY)
+      pen.lineTo(xs[i] + gOffset, somaY + 2)
+      pen.lineTo(xs[i] + somaW * 0.42, somaY + 2)
+    }
+    pen.stroke()
+
+    // PV -> soma 지연 억제 신호 파동 (1.5 ms 시냅스 지연 시각화)
+    if (pvOn > 0.5 && !finalMode) {
+      for (const sp of sim.pvSpikes) {
+        const dt = circMs - sp
+        if (dt < 0 || dt > 1.7) continue
+        const u = clamp(dt / 1.5)
+        for (const dir of [-1, 1]) {
+          const tipX = mix(pvX, dir < 0 ? xs[0] + gOffset : xs[N - 1] + gOffset, u)
+          pen.fillStyle = rgba(PV, 0.95)
+          pen.beginPath()
+          pen.arc(tipX, gabaBusY, narrow ? 2.6 : 3.5, 0, TAU)
+          pen.fill()
+        }
+      }
+    }
+
+    // 4) Pyramidal neuron 10개 + 동시 GABA 억제 고리 + 둥근 inhibitory 시냅스 혹
+    for (let i = 0; i < N; i++) {
+      const x = xs[i]
+      const glow = finalMode ? 0 : spikeGlow(sim.eSpikes[i], circMs, 2.6)
+
+      // 반투명 갈색 GABA 억제 고리 (10개 soma 동시)
+      if (gabaNorm > 0.03) {
+        const rRing = narrow ? 10.5 : 15.5
+        pen.fillStyle = rgba(PV, 0.24 * gabaNorm)
+        pen.strokeStyle = rgba(PV, 0.82 * gabaNorm)
+        pen.lineWidth = narrow ? 1.8 : 2.3
+        pen.beginPath()
+        pen.arc(x, somaY + 1, rRing, 0, TAU)
+        pen.fill()
+        pen.stroke()
+      }
+
+      // 발화 여운 (붉은 코럴 펄스)
+      if (glow > 0.05) {
+        pen.fillStyle = rgba(PYR, 0.28 * glow)
+        pen.beginPath()
+        pen.arc(x, somaY, (narrow ? 11 : 16) * (0.9 + 0.25 * glow), 0, TAU)
+        pen.fill()
+      }
+
+      // Apical dendrite + 작은 tuft + basal dendrites
+      pen.strokeStyle = rgba(PYR, 0.95)
+      pen.lineCap = 'round'
+      pen.lineWidth = narrow ? 1.5 : 2.0
+      pen.beginPath()
+      pen.moveTo(x, somaY - somaH * 0.45)
+      pen.lineTo(x, dendTop + 3)
+      pen.moveTo(x, dendTop + 8)
+      pen.lineTo(x - (narrow ? 4.5 : 7), dendTop + 1)
+      pen.moveTo(x, dendTop + 8)
+      pen.lineTo(x + (narrow ? 4.5 : 7), dendTop + 1)
+      // Basal stubs
+      pen.lineWidth = narrow ? 1.1 : 1.4
+      pen.moveTo(x - somaW * 0.45, somaY + somaH * 0.4)
+      pen.lineTo(x - somaW * 0.82, somaY + somaH * 0.6)
+      pen.moveTo(x + somaW * 0.45, somaY + somaH * 0.4)
+      pen.lineTo(x + somaW * 0.82, somaY + somaH * 0.6)
+      pen.stroke()
+
+      // 세모 pyramidal soma (그림 11-2a 모양 단순화)
+      pen.fillStyle = glow > 0.25 ? '#ff7c66' : rgba(PYR, 1)
+      pen.strokeStyle = '#5c2018'
+      pen.lineWidth = 0.9
+      pen.beginPath()
+      pen.moveTo(x, somaY - somaH * 0.55)
+      pen.lineTo(x + somaW * 0.56, somaY + somaH * 0.45)
+      pen.quadraticCurveTo(x, somaY + somaH * 0.64, x - somaW * 0.56, somaY + somaH * 0.45)
+      pen.closePath()
+      pen.fill()
+      pen.stroke()
+
+      // 핵 점
+      pen.fillStyle = '#f8c9c2'
+      pen.beginPath()
+      pen.arc(x, somaY + 1.5, narrow ? 2.1 : 3.0, 0, TAU)
+      pen.fill()
+
+      // Perisomatic inhibitory 시냅스 둥근 혹 (화살촉 없음, 그림 11-2a 방식)
+      pen.fillStyle = rgba(pvColor, mix(0.55, 1, pvOn))
+      pen.strokeStyle = rgba(INK, 0.7)
+      pen.lineWidth = 0.7
+      for (const dy of [-2, 3]) {
+        pen.beginPath()
+        pen.arc(x + somaW * 0.46, somaY + dy, narrow ? 1.9 : 2.5, 0, TAU)
+        pen.fill()
+        pen.stroke()
+      }
+    }
+
+    // 5) PV+ basket cell (multipolar soma + 방사형 dendrite)
+    const pvGlow = finalMode ? 0.35 : (pvOn > 0.5 ? spikeGlow(sim.pvSpikes, circMs, 3.0) : 0)
+    if (pvGlow > 0.05) {
+      pen.fillStyle = rgba(PV, 0.26 * pvGlow)
+      pen.beginPath()
+      pen.arc(pvX, pvY, pvR * (1.55 + 0.3 * pvGlow), 0, TAU)
+      pen.fill()
+    }
+    pen.strokeStyle = rgba(pvColor, 0.95)
+    pen.lineWidth = narrow ? 1.4 : 1.8
+    pen.lineCap = 'round'
+    const angles = [-2.78, -3.1, 2.58, 2.02, 1.12, 0.56, 0.04, -0.36]
+    for (const a of angles) {
+      const len = pvR * (narrow ? 1.82 : 1.9)
+      const x1 = pvX + Math.cos(a) * pvR * 0.75
+      const y1 = pvY + Math.sin(a) * pvR * 0.75
+      const x2 = pvX + Math.cos(a) * len
+      const y2 = pvY + Math.sin(a) * len
+      pen.beginPath()
+      pen.moveTo(x1, y1)
+      pen.lineTo(x2, y2)
+      pen.moveTo(x2, y2)
+      pen.lineTo(x2 + Math.cos(a + 0.45) * 3.8, y2 + Math.sin(a + 0.45) * 3.8)
+      pen.moveTo(x2, y2)
+      pen.lineTo(x2 + Math.cos(a - 0.45) * 3.8, y2 + Math.sin(a - 0.45) * 3.8)
+      pen.stroke()
+    }
+    pen.fillStyle = rgba(pvColor, 1)
+    pen.strokeStyle = rgba(INK, 0.85)
+    pen.lineWidth = 1
+    pen.beginPath()
+    pen.arc(pvX, pvY, pvR, 0, TAU)
+    pen.fill()
+    pen.stroke()
+    pen.fillStyle = pvOn > 0.5 ? '#d6c0bb' : '#dadada'
+    pen.beginPath()
+    pen.arc(pvX, pvY, pvR * 0.36, 0, TAU)
+    pen.fill()
+
+    // PV+ basket cell 및 좁은 배치 간선 이름표
+    if (narrow) {
+      txt(pen, c.x + 12, pvY - 12, 'Excitatory 시냅스', 1, { size: 11, weight: 600, color: PYR_DK })
+      txt(pen, c.x + c.w - 12, pvY - 12, 'Soma GABA 억제', 1, { size: 11, weight: 600, align: 'right', color: pvDark })
+      txt(pen, pvX, c.y + c.h - 10, 'PV+ basket cell', 1, { size: 11.5, weight: 700, align: 'center', color: pvDark })
+    } else {
+      txt(pen, pvX + pvR * 2.5 + 8, pvY + 4, 'PV+ basket cell', 1, { size: 12, weight: 700, color: pvDark })
+    }
+  }
+
+  /** 아래 왼쪽(좁은 배치 둘째) 0~620 ms 시간축 기록 카드 */
+  function drawTimeline(pen, time, simMs, yellowZoom, finalMode) {
+    const b = P.time
+    const narrow = P.narrow
+    card(pen, b)
+
+    const px = b.px
+    const pw = b.pw
+    const xOf = (ms) => px + (ms / TOTAL_MS) * pw
+    const x200 = xOf(ON_START)
+    const x420 = xOf(ON_END)
+
+    // 트랙 좌표
+    const headY = b.y + 17
+    const t1LabelY = b.y + 36
+    const t1Top = b.y + 44
+    const t1H = narrow ? 34 : 36
+    const t2LabelY = t1Top + t1H + 17
+    const t2Top = t2LabelY + (narrow ? 19 : 6)
+    const t2H = narrow ? 78 : 80
+    const t3LabelY = t2Top + t2H + 18
+    const t3Top = t3LabelY + 6
+    const t3H = narrow ? 51 : 51
+    const axisY = t3Top + t3H
+
+    // 구간 배경 음영
+    pen.fillStyle = 'rgba(138,138,138,0.07)'
+    pen.fillRect(px, t1Top - 16, x200 - px, axisY - (t1Top - 16))
+    pen.fillRect(x420, t1Top - 16, px + pw - x420, axisY - (t1Top - 16))
+    pen.fillStyle = 'rgba(140,86,75,0.06)'
+    pen.fillRect(x200, t1Top - 16, x420 - x200, axisY - (t1Top - 16))
+
+    // 구간 경계선
+    pen.strokeStyle = rgba(INK, 0.25)
+    pen.lineWidth = 1
+    pen.setLineDash([3, 3])
+    for (const bx of [x200, x420]) {
+      pen.beginPath()
+      pen.moveTo(bx, b.y + 6)
+      pen.lineTo(bx, axisY + 2)
+      pen.stroke()
+    }
+    pen.setLineDash([])
+
+    // 구간 머리글
+    txt(pen, (px + x200) / 2, headY, 'PV 억제', 1, { size: 11.5, weight: 700, align: 'center', color: [88, 98, 100] })
+    txt(pen, (x200 + x420) / 2, headY, 'PV 작동', 1, { size: 11.5, weight: 700, align: 'center', color: PV_DK })
+    txt(pen, (x420 + px + pw) / 2, headY, 'PV 다시 억제', 1, { size: 11.5, weight: 700, align: 'center', color: [88, 98, 100] })
+
+    // 트랙 1: PV 발화와 soma GABA 억제
+    txt(pen, px, t1LabelY, 'PV 발화와 soma GABA 억제', 1, { size: 11.5, weight: 600, color: PV_DK })
+    pen.strokeStyle = rgba(INK, 0.22)
+    pen.lineWidth = 1
+    pen.beginPath()
+    pen.moveTo(px, t1Top + t1H)
+    pen.lineTo(px + pw, t1Top + t1H)
+    pen.stroke()
+
+    if (simMs > ON_START) {
+      const maxS = Math.min(STEPS, Math.floor(simMs / DT))
+      const gMax = 8.6
+      pen.beginPath()
+      pen.moveTo(xOf(0), t1Top + t1H)
+      for (let s = 0; s <= maxS; s++) {
+        const gx = xOf(s * DT)
+        const gy = t1Top + t1H - (sim.gabaTrace[s] / gMax) * (t1H - 11)
+        pen.lineTo(gx, gy)
+      }
+      pen.lineTo(xOf(maxS * DT), t1Top + t1H)
+      pen.closePath()
+      pen.fillStyle = rgba(PV, 0.25)
+      pen.fill()
+
+      pen.beginPath()
+      for (let s = 0; s <= maxS; s++) {
+        const gx = xOf(s * DT)
+        const gy = t1Top + t1H - (sim.gabaTrace[s] / gMax) * (t1H - 11)
+        if (s === 0) pen.moveTo(gx, gy)
+        else pen.lineTo(gx, gy)
+      }
+      pen.strokeStyle = rgba(PV, 0.9)
+      pen.lineWidth = 1.25
+      pen.stroke()
+
+      // PV action potential 눈금
+      pen.strokeStyle = rgba(PV_DK, 0.95)
+      pen.lineWidth = 1.6
+      pen.beginPath()
+      for (const sp of sim.pvSpikes) {
+        if (sp > simMs) break
+        const sx = xOf(sp)
+        pen.moveTo(sx, t1Top + 1)
+        pen.lineTo(sx, t1Top + 10)
+      }
+      pen.stroke()
+    }
+
+    // 트랙 2: Pyramidal neuron 10개의 발화
+    txt(pen, px, t2LabelY, 'Pyramidal neuron 10개의 발화', 1, { size: 11.5, weight: 600, color: PYR_DK })
+    if (narrow) {
+      txt(pen, px, t2LabelY + 13, '세로 눈금 하나가 action potential 하나', 1, { size: 11, weight: 400, color: [84, 102, 104] })
+    } else {
+      txt(pen, px + pw, t2LabelY, '세로 눈금 하나가 action potential 하나', 1, { size: 11, weight: 400, align: 'right', color: [84, 102, 104] })
+    }
+
+    const rowH = t2H / N
+    for (let i = 0; i < N; i++) {
+      if (i % 2 === 0) {
+        pen.fillStyle = 'rgba(38,56,58,0.032)'
+        pen.fillRect(px, t2Top + i * rowH, pw, rowH)
+      }
+    }
+    pen.strokeStyle = rgba(INK, 0.22)
+    pen.lineWidth = 1
+    pen.strokeRect(px, t2Top, pw, t2H)
+
+    pen.strokeStyle = rgba(PYR, 0.95)
+    pen.lineWidth = narrow ? 1.25 : 1.45
+    pen.beginPath()
+    for (let i = 0; i < N; i++) {
+      const y0 = t2Top + i * rowH + 1.1
+      const y1 = t2Top + (i + 1) * rowH - 1.1
+      for (const sp of sim.eSpikes[i]) {
+        if (sp > simMs) break
+        const sx = xOf(sp)
+        pen.moveTo(sx, y0)
+        pen.lineTo(sx, y1)
+      }
+    }
+    pen.stroke()
+
+    // 대표 한 주기 테두리 (트랙 1과 트랙 2를 각각 감싸 트랙 2 제목을 가리지 않음)
+    const boxVis = phase(time, T.zoomIn, T.zoomIn + 0.35)
+    if (boxVis > 0) {
+      const zx0 = xOf(sim.zStart)
+      const zx1 = xOf(sim.zEnd)
+      const boxCol = lerpColor(TEAL, MARK, yellowZoom)
+      const fillSt = rgba(boxCol, mix(0.08, 0.16, yellowZoom) * boxVis)
+      const strokeSt = rgba(boxCol, mix(0.88, 1, yellowZoom) * boxVis)
+      const lw = mix(1.6, 2.4, yellowZoom)
+
+      for (const [ry0, ry1] of [[t1Top - 1, t1Top + t1H + 1], [t2Top - 1, t2Top + t2H + 1]]) {
+        pen.fillStyle = fillSt
+        pen.fillRect(zx0, ry0, zx1 - zx0, ry1 - ry0)
+        pen.strokeStyle = strokeSt
+        pen.lineWidth = lw
+        pen.strokeRect(zx0, ry0, zx1 - zx0, ry1 - ry0)
+      }
+
+      // 넓은 배치에서 트랙 1 위 빈 통로를 따라 오른쪽 한 주기 확대 카드로 이어지는 연결 점선
+      if (!narrow) {
+        const zMidX = (zx0 + zx1) / 2
+        const railY = t1Top - 9
+        pen.save()
+        pen.strokeStyle = rgba(boxCol, mix(0.7, 0.95, yellowZoom) * boxVis)
+        pen.lineWidth = 1.3
+        pen.setLineDash([4, 3])
+        pen.beginPath()
+        pen.moveTo(zMidX, t1Top - 1)
+        pen.lineTo(zMidX, railY)
+        pen.lineTo(P.zoom.x, railY)
+        pen.stroke()
+        pen.restore()
+      }
+    }
+
+    // 트랙 3: 집단 발화율 + 구간 평균 점선
+    txt(pen, px, t3LabelY, '집단 발화율', 1, { size: 11.5, weight: 600, color: PYR_DK })
+    txt(pen, px + pw, t3LabelY, '점선: 구간 평균', 1, { size: 11, weight: 400, align: 'right', color: [84, 102, 104] })
+
+    const rScale = (t3H - 6) / (sim.popMax * 1.06)
+    const yRate = (v) => axisY - v * rScale
+
+    pen.strokeStyle = rgba(INK, 0.35)
+    pen.lineWidth = 1
+    pen.beginPath()
+    pen.moveTo(px, axisY)
+    pen.lineTo(px + pw, axisY)
+    pen.stroke()
+
+    if (simMs > 0.5) {
+      const maxT = Math.min(TOTAL_MS, Math.floor(simMs))
+      pen.beginPath()
+      pen.moveTo(xOf(0), axisY)
+      for (let m = 0; m <= maxT; m++) pen.lineTo(xOf(m), yRate(sim.popRate[m]))
+      pen.lineTo(xOf(maxT), axisY)
+      pen.closePath()
+      pen.fillStyle = rgba(PYR, 0.13)
+      pen.fill()
+
+      pen.beginPath()
+      for (let m = 0; m <= maxT; m++) {
+        const gx = xOf(m)
+        const gy = yRate(sim.popRate[m])
+        if (m === 0) pen.moveTo(gx, gy)
+        else pen.lineTo(gx, gy)
+      }
+      pen.strokeStyle = rgba(PYR, 0.95)
+      pen.lineWidth = 1.5
+      pen.stroke()
+    }
+
+    // 구간별 평균 점선 (각 구간 기록 종료 직후 정지 여백에서 켜져 해당 문구와 함께 읽힘)
+    const segDefs = [
+      [0, ON_START, sim.segMeans[0], phase(time, T.off1PlayEnd, T.off1PlayEnd + 0.4), [108, 118, 120]],
+      [ON_START, ON_END, sim.segMeans[1], phase(time, T.onPlayEnd, T.onPlayEnd + 0.4), PYR_DK],
+      [ON_END, TOTAL_MS, sim.segMeans[2], phase(time, T.off2PlayEnd, T.off2PlayEnd + 0.4), [108, 118, 120]],
+    ]
+    pen.save()
+    pen.setLineDash([4, 3])
+    pen.lineWidth = 1.4
+    for (const [a, cEnd, val, al, col] of segDefs) {
+      if (al <= 0) continue
+      const ym = yRate(val)
+      pen.strokeStyle = rgba(col, 0.85 * al)
+      pen.beginPath()
+      pen.moveTo(xOf(a) + 2, ym)
+      pen.lineTo(xOf(cEnd) - 2, ym)
+      pen.stroke()
+    }
+    pen.restore()
+
+    // 현재 재생 시각 커서 (세 트랙 플롯 내부에만 세 토막으로 그려 트랙 제목과 범례 글자를 가리지 않음)
+    if (!finalMode && simMs > 0 && time < T.off2PlayEnd) {
+      const cx = xOf(simMs)
+      pen.strokeStyle = rgba(TEAL, 0.72)
+      pen.lineWidth = 1.3
+      pen.beginPath()
+      for (const [y0, y1] of [[t1Top, t1Top + t1H], [t2Top, t2Top + t2H], [t3Top, axisY]]) {
+        pen.moveTo(cx, y0)
+        pen.lineTo(cx, y1)
+      }
+      pen.stroke()
+    }
+
+    // 가로축 눈금과 제목
+    const tickY = axisY + 13
+    const ticks = [
+      [0, 'left'],
+      [200, 'center'],
+      [420, 'center'],
+      [620, 'right'],
+    ]
+    for (const [val, align] of ticks) {
+      const tx = xOf(val)
+      pen.strokeStyle = rgba(INK, 0.45)
+      pen.lineWidth = 1
+      pen.beginPath()
+      pen.moveTo(tx, axisY)
+      pen.lineTo(tx, axisY + 3.5)
+      pen.stroke()
+      txt(pen, tx, tickY, String(val), 1, { size: 11, weight: 400, align })
+    }
+    txt(pen, px + pw / 2, b.y + b.h - 7, '시간 (ms)', 1, { size: 11.5, weight: 600, align: 'center' })
+  }
+
+  /** 한 주기 확대 카드 (245.5~277.5 ms, 주기 25.0 ms) */
+  function drawZoom(pen, time, simMs, yellowZoom, finalMode) {
+    const b = P.zoom
+    const open = phase(time, T.zoomIn, T.zoomIn + 0.4)
+    const borderCol = open > 0 ? rgba(lerpColor(TEAL, MARK, yellowZoom), mix(0.5, 1, yellowZoom)) : rgba(INK, 0.14)
+    card(pen, b, { borderColor: borderCol, borderWidth: open > 0 ? mix(1.3, 2.3, yellowZoom) : 1 })
+
+    const px = b.px
+    const pw = b.pw
+    const zSpan = sim.zEnd - sim.zStart
+    const xOf = (ms) => px + ((ms - sim.zStart) / zSpan) * pw
+
+    txt(pen, b.x + 12, b.y + 18, `한 주기 확대 (${sim.zPeriodMs.toFixed(1)} ms)`, mix(0.45, 1, open), { size: 11.5, weight: 700 })
+
+    // 단계 표식 1, 2, 3 (느린 배속 중 현재 단계만 노란 형광, 종료 후 청록 통일)
+    const badgeY = b.y + 34
+    const stepPos = [
+      [1, xOf(sim.zStart + 2.4), T.zoomIn, T.step2],
+      [2, xOf((sim.zGabaOn + sim.firstPostE) / 2), T.step2, T.step3],
+      [3, xOf((sim.firstPostE + sim.zPv2) / 2), T.step3, T.zoomOut],
+    ]
+    for (const [num, bx, t0, t1] of stepPos) {
+      const shown = phase(time, t0, t0 + 0.3)
+      if (shown <= 0) continue
+      const isNow = time >= t0 && time < t1 ? 1 : 0
+      const activeY = isNow * yellowZoom
+      const fillCol = activeY > 0.05 ? lerpColor(TEAL, MARK, activeY) : TEAL
+      const textCol = activeY > 0.45 ? INK : [255, 255, 255]
+      pen.fillStyle = rgba(fillCol, (isNow || time >= t1 ? 1 : 0.45) * shown)
+      pen.beginPath()
+      pen.arc(bx, badgeY, 8.5, 0, TAU)
+      pen.fill()
+      txt(pen, bx, badgeY + 4, String(num), shown, { size: 11, weight: 700, align: 'center', color: textCol })
+    }
+
+    const pvTop = b.y + 48
+    const pvH = 26
+    const pyrTop = pvTop + pvH + 5
+    const pyrH = b.y + b.h - 10 - pyrTop
+
+    // 빈 틀 배경
+    pen.fillStyle = 'rgba(140,86,75,0.04)'
+    pen.fillRect(px, pvTop, pw, pvH + 5 + pyrH)
+    pen.strokeStyle = rgba(INK, 0.22)
+    pen.lineWidth = 1
+    pen.beginPath()
+    pen.moveTo(px, pvTop + pvH)
+    pen.lineTo(px + pw, pvTop + pvH)
+    pen.stroke()
+    pen.strokeRect(px, pyrTop, pw, pyrH)
+
+    if (open <= 0) {
+      txt(pen, px + pw / 2, pyrTop + pyrH / 2 + 4, 'PV 작동 시 대표 주기를 확대한다', 0.55, { size: 11, weight: 400, align: 'center' })
+      return
+    }
+
+    const showMs = Math.min(sim.zEnd, Math.max(sim.zStart, simMs))
+
+    // 침묵 창 음영 (251.0~266.5 ms)
+    const silVis = clamp((showMs - sim.zGabaOn) / sim.zSilenceMs)
+    if (silVis > 0.05) {
+      const sx0 = xOf(sim.zGabaOn)
+      const sx1 = xOf(sim.zGabaOn + sim.zSilenceMs * silVis)
+      pen.fillStyle = rgba(PV, 0.1)
+      pen.fillRect(sx0, pyrTop, sx1 - sx0, pyrH)
+      const labelAlpha = phase(showMs, sim.zGabaOn + 9.5, sim.firstPostE - 0.5)
+      txt(pen, (xOf(sim.zGabaOn) + xOf(sim.firstPostE)) / 2, pyrTop + pyrH / 2 + 4, `${sim.zSilenceMs.toFixed(1)} ms 침묵`, labelAlpha, { size: 11.5, weight: 700, align: 'center', color: PV_DK })
+    }
+
+    // 위: PV 발화와 GABA 전도도 곡선
+    const s0 = Math.floor(sim.zStart / DT)
+    const sMax = Math.min(Math.floor(sim.zEnd / DT), Math.floor(showMs / DT))
+    const gMax = 8.6
+    if (sMax > s0) {
+      pen.beginPath()
+      pen.moveTo(xOf(s0 * DT), pvTop + pvH)
+      for (let s = s0; s <= sMax; s++) {
+        pen.lineTo(xOf(s * DT), pvTop + pvH - (sim.gabaTrace[s] / gMax) * (pvH - 8))
+      }
+      pen.lineTo(xOf(sMax * DT), pvTop + pvH)
+      pen.closePath()
+      pen.fillStyle = rgba(PV, 0.28)
+      pen.fill()
+
+      pen.beginPath()
+      for (let s = s0; s <= sMax; s++) {
+        const gx = xOf(s * DT)
+        const gy = pvTop + pvH - (sim.gabaTrace[s] / gMax) * (pvH - 8)
+        if (s === s0) pen.moveTo(gx, gy)
+        else pen.lineTo(gx, gy)
+      }
+      pen.strokeStyle = rgba(PV, 0.92)
+      pen.lineWidth = 1.4
+      pen.stroke()
+    }
+
+    // PV 발화 눈금
+    pen.strokeStyle = rgba(PV_DK, 0.98)
+    pen.lineWidth = 2
+    pen.beginPath()
+    for (const sp of sim.pvSpikes) {
+      if (sp < sim.zStart || sp > showMs) continue
+      const sx = xOf(sp)
+      pen.moveTo(sx, pvTop + 1)
+      pen.lineTo(sx, pvTop + 11)
+    }
+    pen.stroke()
+
+    // 아래: Pyramidal neuron 10개 발화 눈금
+    const rowH = pyrH / N
+    for (let i = 0; i < N; i++) {
+      if (i % 2 === 0) {
+        pen.fillStyle = 'rgba(38,56,58,0.03)'
+        pen.fillRect(px, pyrTop + i * rowH, pw, rowH)
+      }
+    }
+    pen.strokeStyle = rgba(PYR, 0.98)
+    pen.lineWidth = 2.1
+    pen.beginPath()
+    for (let i = 0; i < N; i++) {
+      const y0 = pyrTop + i * rowH + 0.8
+      const y1 = pyrTop + (i + 1) * rowH - 0.8
+      for (const sp of sim.eSpikes[i]) {
+        if (sp < sim.zStart || sp > showMs) continue
+        const sx = xOf(sp)
+        pen.moveTo(sx, y0)
+        pen.lineTo(sx, y1)
+      }
+    }
+    pen.stroke()
+
+    // 느린 배속 진행 커서 (확대 구간 재생 중에만 표시)
+    if (!finalMode && time >= T.zoomIn && time < T.zoomOut) {
+      const cx = xOf(showMs)
+      pen.strokeStyle = rgba(TEAL, 0.78)
+      pen.lineWidth = 1.4
+      pen.beginPath()
+      pen.moveTo(cx, pvTop)
+      pen.lineTo(cx, pyrTop + pyrH)
+      pen.stroke()
+    }
+  }
+
+  /** 주파수별 리듬 세기 카드 (0~100 Hz Hann 창 DFT 파워 스펙트럼) */
+  function drawSpectrum(pen, time) {
+    const b = P.spec
+    const narrow = P.narrow
+    card(pen, b)
+
+    const px = b.px
+    const pw = b.pw
+    const top = b.y + 42
+    const bot = b.y + b.h - 37
+    const ph = bot - top
+    const xOf = (hz) => px + (hz / 100) * pw
+    const yOf = (val) => bot - (val / (sim.specMax * 1.08)) * ph
+
+    txt(pen, b.x + 12, b.y + 18, '주파수별 리듬 세기', 1, { size: 11.5, weight: 700 })
+
+    // 범례 한 줄 배치 (각 구간 기록 종료 직후 정지 여백에서 해당 스펙트럼 곡선 공개)
+    const legY = b.y + 33
+    const aOff1 = phase(time, T.off1PlayEnd, T.off1PlayEnd + 0.45)
+    const aOn = phase(time, T.onPlayEnd, T.onPlayEnd + 0.45)
+    const aOff2 = phase(time, T.off2PlayEnd, T.off2PlayEnd + 0.45)
+
+    const items = narrow
+      ? [
+          [b.x + 12, 'PV 작동', PYR, false, aOn],
+          [b.x + 92, 'PV 억제', GRAY, false, aOff1],
+          [b.x + 172, 'PV 다시 억제', [100, 108, 110], true, aOff2],
+        ]
+      : [
+          [b.x + 12, 'PV 작동', PYR, false, aOn],
+          [b.x + 76, 'PV 억제', GRAY, false, aOff1],
+          [b.x + 138, 'PV 다시 억제', [100, 108, 110], true, aOff2],
+        ]
+    for (const [lx, lbl, col, dashed, vis] of items) {
+      const al = mix(0.28, 1, vis)
+      pen.save()
+      pen.strokeStyle = rgba(col, al)
+      pen.lineWidth = dashed ? 1.5 : 2
+      if (dashed) pen.setLineDash([4, 2.5])
+      pen.beginPath()
+      pen.moveTo(lx, legY - 3.5)
+      pen.lineTo(lx + 12, legY - 3.5)
+      pen.stroke()
+      pen.restore()
+      txt(pen, lx + 15, legY, lbl, al, { size: 11, weight: 600, color: col === PYR ? PYR_DK : INK })
+    }
+
+    // 30~80 Hz Gamma 음영
+    const gx0 = xOf(30)
+    const gx1 = xOf(80)
+    pen.fillStyle = 'rgba(45,106,106,0.14)'
+    pen.fillRect(gx0, top, gx1 - gx0, ph)
+
+    // 음영 안쪽 오른쪽(봉우리 비켜난 자리)에 두 줄 라벨 Gamma / 30~80 Hz
+    const gLabelX = xOf(65)
+    txt(pen, gLabelX, top + 14, 'Gamma', 1, { size: 11, weight: 700, align: 'center', color: TEAL })
+    txt(pen, gLabelX, top + 27, '30~80 Hz', 1, { size: 11, weight: 600, align: 'center', color: TEAL })
+
+    // 축선 (세로축 수치 없음)
+    pen.strokeStyle = rgba(INK, 0.45)
+    pen.lineWidth = 1
+    pen.beginPath()
+    pen.moveTo(px, top)
+    pen.lineTo(px, bot)
+    pen.lineTo(px + pw, bot)
+    pen.stroke()
+
+    // 파워 곡선 3개
+    const drawCurve = (arr, col, width, dashed, al) => {
+      if (al <= 0) return
+      pen.save()
+      pen.strokeStyle = rgba(col, al)
+      pen.lineWidth = width
+      pen.lineJoin = 'round'
+      if (dashed) pen.setLineDash([4, 3])
+      pen.beginPath()
+      for (let f = 0; f <= 100; f++) {
+        const cx = xOf(f)
+        const cy = yOf(arr[f])
+        if (f === 0) pen.moveTo(cx, cy)
+        else pen.lineTo(cx, cy)
+      }
+      pen.stroke()
+      pen.restore()
+    }
+    drawCurve(sim.specOff1, GRAY, 1.5, false, aOff1)
+    drawCurve(sim.specOff2, [100, 108, 110], 1.5, true, aOff2)
+    drawCurve(sim.specOn, PYR, 2.1, false, aOn)
+
+    // 가로축 눈금 (0, 30, 80, 100) 및 제목
+    const tickY = bot + 13
+    for (const [hz, align] of [[0, 'left'], [30, 'center'], [80, 'center'], [100, 'right']]) {
+      const tx = xOf(hz)
+      pen.strokeStyle = rgba(INK, 0.45)
+      pen.lineWidth = 1
+      pen.beginPath()
+      pen.moveTo(tx, bot)
+      pen.lineTo(tx, bot + 3.5)
+      pen.stroke()
+      txt(pen, tx, tickY, String(hz), 1, { size: 11, weight: 400, align })
+    }
+    txt(pen, px + pw / 2, b.y + b.h - 7, '주파수 (Hz)', 1, { size: 11.5, weight: 600, align: 'center' })
+  }
+
+  /* ---- 전체 프레임 그리기 (time만으로 결정) ---- */
+
+  function paint(pen, time) {
+    const { W, H } = P
+    pen.globalAlpha = 1
+    pen.setLineDash([])
+    pen.fillStyle = '#e9eeee'
+    pen.fillRect(0, 0, W, H)
+
+    const simMs = simTimeAt(time)
+    const finalMode = time >= T.off2HoldEnd
+    // 노란 형광(255,205,72)은 느린 배속 활성 탐색 구간(9.94~18.70 s)에만 켜고 이후 완전히 끄며 정지 화면과 PNG에 남기지 않음
+    const yellowZoom = phase(time, T.zoomIn, T.zoomIn + 0.3) * (1 - phase(time, T.zoomOut, T.zoomOut + 0.6))
+
+    drawHeader(pen, time, finalMode)
+    drawCircuit(pen, time, simMs, finalMode)
+    drawTimeline(pen, time, simMs, yellowZoom, finalMode)
+    drawZoom(pen, time, simMs, yellowZoom, finalMode)
+    drawSpectrum(pen, time)
+  }
+
+  conceptAnimation({
+    seconds: T.end,
+    size: ({ narrow }) => (narrow ? [350, 874] : [722, 534]),
+    setup,
+    paint,
+    caption(time) {
+      if (time < T.introEnd) return '마우스 피질의 pyramidal neuron(피질의 대표적인 excitatory neuron) 10개와 PV+ basket cell 1개의 모의 회로다. 이 세포의 axon이 여러 soma에 시냅스를 맺는다.'
+      if (time < T.off1HoldEnd) return 'PV+ basket cell을 억제한 상태에서 서로 독립적인 불규칙 입력을 주면 pyramidal neuron들이 제각각 발화한다. 집단 발화율에는 뚜렷한 리듬이 나타나지 않는다.'
+      if (time < T.zoomIn) return '이제 같은 불규칙 입력 조건에서 PV+ basket cell이 작동한다.'
+      if (time < T.step2) return '먼저 발화한 pyramidal neuron 몇 개가 excitatory 시냅스로 PV+ basket cell을 곧바로 흥분시킨다.'
+      if (time < T.step3) return 'PV+ basket cell이 발화하면 연결된 10개 soma 모두에 동시에 GABA 억제가 걸려 발화가 일제히 멈춘다.'
+      if (time < T.zoomOut) return '억제가 함께 풀리는 짧은 틈에 여러 pyramidal neuron이 한꺼번에 발화하며 약 25 ms 뒤 다음 억제가 이어진다.'
+      if (time < T.onHoldEnd) return '이 순환이 되풀이되면 전체 평균 발화율은 줄어들지만 발화가 한 시점에 모여 약 40 Hz의 gamma oscillation과 30~80 Hz 파워 봉우리가 생긴다.'
+      if (time < T.off2HoldEnd) return 'PV+ basket cell을 다시 억제하면 발화 시점을 맞추던 공통 억제가 사라진다. 발화가 다시 흩어지며 gamma oscillation 세기가 줄어든다.'
+      return '소수의 PV+ basket cell이 여러 pyramidal neuron의 soma를 동시에 억제하고 풀어 주는 과정이 피질 발화의 동기화와 gamma oscillation을 만든다.'
+    },
+    alt: () => '마우스 대뇌 피질의 pyramidal neuron 10개와 PV+ basket cell 1개를 가정한 모의 회로다. PV+ basket cell을 억제하면 불규칙 입력에 각 뉴런이 제각각 발화해 리듬이 생기지 않는다. PV+ basket cell이 작동하면 모든 soma를 동시에 억제했다가 풀어 주며 약 25 ms 간격의 동기화 발화와 30~80 Hz gamma oscillation이 생긴다. 모의 데이터.',
+  })
+})()
+</script>
+</body>
+</html>
