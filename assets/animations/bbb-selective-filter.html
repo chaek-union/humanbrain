@@ -1,0 +1,1489 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>다른 장기 capillary와 뇌 capillary(BBB)의 분자 선택 여과 과정</title>
+</head>
+<body>
+<noscript><img src="bbb-selective-filter.png" alt="마우스의 다른 장기 capillary의 조직 쪽에는 수용성 분자, glucose, 작은 지용성 약물이 함께 쌓이고 뇌 capillary(BBB)의 뇌 쪽에는 이 세 분자 가운데 GLUT1을 지나는 glucose만 쌓인다" style="width:100%"></noscript>
+<script src="player.js"></script>
+<script>
+/*
+ * 15장. 혈관 세포와 blood-brain barrier.
+ *
+ * 마우스의 다른 장기 연속형 capillary와 뇌 capillary(BBB)에 같은 혼합 혈액(수용성 분자 9개, glucose 9개,
+ * P-gp와 BCRP 대상 작은 지용성 약물 9개)이 흐를 때 조직 쪽과 뇌 쪽의 분자 조성이 갈라지는 과정을 보여 준다.
+ * 두 조건은 동일한 씨앗과 유입 일정, lumen 확산 난수를 공유하며 혈관 벽의 국소 판정 규칙만 다르다.
+ * 모든 분자 궤적, 소포 수송, 단백질 작동 광채, 누적 곡선은 아래 이산 시간 시뮬레이션(Δt = 0.05초)에서
+ * 직접 계산하며 모의 데이터다.
+ */
+(() => {
+  const { clamp, mix, phase, seeded } = motion
+
+  const INK = [38, 56, 58]
+  const TEAL_UI = [45, 106, 106]
+  const MARK = [255, 205, 72]
+  const WATER = [92, 126, 178]
+  const GLUCOSE = [58, 142, 128]
+  const DRUG = [214, 106, 84]
+  const GLUT_C = [90, 174, 97]
+  const EFFLUX_C = [77, 77, 77]
+  const TJ_BAR = [201, 138, 30]
+  const ZO1_C = [122, 106, 82]
+  const LUMEN_BG = '#FBE9E7'
+  const CELL_BG = '#F0E2F2'
+  const TAU = Math.PI * 2
+  const rgba = ([r, g, b], a = 1) => `rgba(${r},${g},${b},${a})`
+
+  /* ---- 시뮬레이션 상수 ---- */
+
+  const T_SIM = 30.0
+  const T_END = 34.0
+  const DT = 0.05
+  const STEPS = Math.round(T_SIM / DT) // 600 steps (0..30.0s)
+
+  const CLEFT_U = 0.30
+  // 말초 caveolae 소포 자리: 왼쪽 Endothelial cell 글자(u<0.20)를 피해 0.235, 0.52, 0.66, 0.78에 분산
+  const CAVEOLA_U = [0.235, 0.52, 0.66, 0.78]
+  const GLUT_LUM_U = [0.14, 0.58, 0.86]
+  const GLUT_ABL_U = [0.16, 0.56, 0.84]
+  const EFFLUX_U = [0.22, 0.46, 0.74]
+  const MFSD2A_U = 0.66
+
+  /* ---- 공통 혼합 혈액 유입 일정 (종류별 9개, 총 27개) ---- */
+  // 두 조건에 완전히 같은 entry, type, v0, vx, vy, noise를 적용한다.
+  // 모든 진입 높이는 v0 >= 0.42로 두어 상단 혈액(lumen)과 세포 사이 틈 라벨을 가리지 않는다.
+  // 약물은 MFSD2A 점선 오목(0.66)과 GLUT1(0.14, 0.58, 0.86)을 피한 빈 지질막(0.20, 0.40, 0.79)으로 진입한다.
+  const SCHEDULE = [
+    // [enter, type, v0, vx, vy]
+    // 초기 혼합 파동 (3.0~9.5초)
+    [3.05, 'water',   0.52, 0.145, 0.20], // u~0.30 틈 / TJ 반사
+    [3.55, 'glucose', 0.48, 0.140, 0.22], // u~0.29 틈 / TJ 반사 후 GLUT1(0.58)
+    [4.05, 'drug',    0.58, 0.145, 0.24], // u~0.20 빈 막 확산 / P-gp(0.22)
+    [4.95, 'water',   0.52, 0.142, 0.25], // u~0.235 소포 / 뇌 막 반사
+    [5.35, 'glucose', 0.64, 0.135, 0.30], // u~0.14 상류 막->틈 / GLUT1(0.14)
+    [5.45, 'water',   0.38, 0.200, 0.168], // u~0.66 소포 / MFSD2A 점선 오목 직격 억제(8.8초)
+    [6.50, 'drug',    0.46, 0.150, 0.175], // u~0.40 빈 막 확산 / P-gp(0.46)
+    [7.20, 'water',   0.52, 0.145, 0.20], // u~0.30 틈 / TJ 반사
+    [7.85, 'glucose', 0.42, 0.160, 0.14], // u~0.57 하류(말초 반사) / GLUT1(0.58)
+
+    // 중기 혼합 파동 (9.5~16.0초)
+    [8.55, 'drug',    0.42, 0.165, 0.105], // u~0.79 빈 막 확산 / P-gp(0.74)
+    [9.30, 'glucose', 0.50, 0.145, 0.21], // u~0.30 틈 / TJ 반사 후 GLUT1(0.58)
+    [10.05, 'water',  0.46, 0.155, 0.14], // u~0.52 소포 / 뇌 막 반사
+    [10.80, 'glucose',0.48, 0.140, 0.21], // u~0.30 틈 / TJ 반사 후 GLUT1(0.86)
+    [11.60, 'drug',   0.56, 0.145, 0.22], // u~0.24 빈 막 확산 / P-gp(0.22)
+    [12.35, 'water',  0.42, 0.175, 0.01], // 중상단 혈류로 통과(두 조건 미통과)
+    [13.05, 'glucose',0.62, 0.135, 0.29], // u~0.14 상류 막->틈 / GLUT1(0.14)
+    [13.95, 'drug',   0.46, 0.150, 0.17], // u~0.41 빈 막 확산 / P-gp(0.46)
+
+    // 후기 혼합 파동 (16.0~22.5초)
+    [14.95, 'water',  0.52, 0.145, 0.20], // u~0.30 틈 / TJ 반사
+    [15.80, 'drug',   0.42, 0.165, 0.105], // u~0.79 빈 막 확산 / P-gp(0.74)
+    [16.80, 'glucose',0.50, 0.145, 0.21], // u~0.30 틈 / TJ 반사 후 GLUT1(0.58)
+    [17.85, 'drug',   0.46, 0.150, 0.175], // u~0.40 빈 막 확산 / P-gp(0.46)
+    [18.80, 'water',  0.42, 0.160, 0.125], // u~0.66 소포 / MFSD2A 점선 오목 직격 억제
+    [19.70, 'drug',   0.44, 0.175, 0.01], // 중상단 혈류로 통과(두 조건 미통과)
+    [20.55, 'glucose',0.42, 0.165, 0.10], // u~0.83->0.86 하류(말초 반사) / GLUT1(0.86)
+
+    // 마지막 정리 파동 (22.5~26.3초): 29.5초 전 완료, 정지 화면 자취 남김
+    [21.85, 'drug',   0.42, 0.165, 0.105], // u~0.79 빈 막 확산 / P-gp(0.74) 유출 후 정지 자취
+    [25.25, 'water',  0.52, 0.160, 0.22], // u~0.30 틈(말초 #8) / TJ 반사 후 정지 자취
+    [25.85, 'glucose',0.50, 0.168, 0.24], // u~0.30 틈(말초 #7) / TJ 반사 후 정지 자취
+  ]
+
+  // 공통 확산 난수 미리 생성 (Mulberry32)
+  const rng = seeded(15022026)
+  const NOISE = SCHEDULE.map(() =>
+    Array.from({ length: STEPS + 1 }, () => [(rng() - 0.5) * 0.008, (rng() - 0.5) * 0.016])
+  )
+
+  // 조직 쪽 / 뇌 쪽 안착 슬롯(겹침 없는 3행 유기적 격자)
+  function buildSlots(seedNum, isBrain) {
+    const r = seeded(seedNum)
+    const slots = []
+    const rows = [2.42, 2.66, 2.88]
+    const cols = 10
+    for (let row = 0; row < rows.length; row++) {
+      for (let col = 0; col < cols; col++) {
+        const u = 0.07 + ((col + (row % 2 ? 0.35 : 0)) / (cols - 0.4)) * 0.86
+        const jitterU = (r() - 0.5) * 0.018
+        const jitterV = (r() - 0.5) * 0.032
+        const su = clamp(u + jitterU)
+        const sv = rows[row] + jitterV
+        // 뇌 조건에서 abluminal GLUT1(0.84) 바로 아래 정지 자리(0.84, 2.34) 주변 슬롯은 비워 겹침을 막는다
+        if (isBrain && Math.hypot(su - 0.84, (sv - 2.34) * 0.55) < 0.11) continue
+        slots.push({ u: su, v: sv, taken: false })
+      }
+    }
+    return slots
+  }
+
+  function pickSlot(slots, nearU) {
+    let best = -1
+    let bestD = 1e9
+    for (let i = 0; i < slots.length; i++) {
+      if (slots[i].taken) continue
+      const d = Math.abs(slots[i].u - nearU) + (slots[i].v - 2.42) * 0.22
+      if (d < bestD) {
+        bestD = d
+        best = i
+      }
+    }
+    if (best >= 0) {
+      slots[best].taken = true
+      return slots[best]
+    }
+    return { u: clamp(nearU), v: 2.75 }
+  }
+
+  /* ---- 이산 시간 시뮬레이션 실행 ---- */
+  function runCondition(isBrain) {
+    const slots = buildSlots(isBrain ? 915 : 415, isBrain)
+    const glutLumBusy = [0, 0, 0]
+    const glutAblBusy = [0, 0, 0]
+    const effluxBusy = [0, 0, 0]
+    const cavBusy = [0, 0, 0, 0]
+
+    const glutLumGlow = Array.from({ length: STEPS + 1 }, () => [0, 0, 0])
+    const glutAblGlow = Array.from({ length: STEPS + 1 }, () => [0, 0, 0])
+    const effluxGlow = Array.from({ length: STEPS + 1 }, () => [0, 0, 0])
+    const mfsdPulse = new Float32Array(STEPS + 1)
+    const vesicles = Array.from({ length: STEPS + 1 }, () => [])
+    const arrivals = { water: [], glucose: [], drug: [] }
+    const trails = []
+
+    const mols = SCHEDULE.map(([enter, type, v0, vx, vy], id) => ({
+      id,
+      type,
+      enter,
+      state: 'wait',
+      u: -0.04,
+      v: v0,
+      vx,
+      vy,
+      timer: 0,
+      dur: 0,
+      fromU: 0,
+      fromV: 0,
+      ctrlU: 0,
+      ctrlV: 0,
+      toU: 0,
+      toV: 0,
+      siteIdx: -1,
+      bouncedTJ: false,
+      rebounding: false,
+      freezeAfter: false,
+      slot: null,
+      hist: new Array(STEPS + 1),
+    }))
+
+    // 정지 화면에서 자취를 남길 마지막 대표 분자 (뇌 조건)
+    if (isBrain) {
+      mols[24].freezeAfter = true // 마지막 약물: P-gp/BCRP(0.74) 유출 후 정지
+      mols[25].freezeAfter = true // 마지막 수용성 분자: TJ 반사 후 정지
+      mols[26].freezeAfter = true // 마지막 glucose: TJ 반사 후 정지
+    }
+
+    for (let s = 0; s <= STEPS; s++) {
+      const t = s * DT
+
+      for (const m of mols) {
+        const [nu, nv] = NOISE[m.id][s]
+
+        if (m.state === 'wait') {
+          if (t >= m.enter) {
+            m.state = 'lumen'
+            m.u = -0.02
+          }
+        } else if (m.state === 'lumen') {
+          m.u += (m.vx + nu) * DT
+          m.v += (m.vy + nv) * DT
+          // 부드러운 상향 반사 중이면 감쇠하여 중층 혈류에 합류(순간이동 없음)
+          if (m.rebounding) {
+            m.vy = Math.min(0.015, m.vy + 0.17 * DT)
+            if (m.vy >= 0) m.rebounding = false
+          }
+          // 상단 혈액(lumen) 및 세포 사이 틈 라벨(v ~ 0.22)과 겹치지 않도록 v >= 0.36 유지
+          if (m.v < 0.36) {
+            m.v = 0.36
+            if (m.vy < 0) m.vy = 0
+          }
+
+          if (m.u > 1.06) {
+            m.state = 'gone'
+          } else if (m.type === 'glucose' && isBrain && m.v >= 0.84 && m.u > CLEFT_U + 0.04) {
+            // 뇌 조건에서 TJ 통과 뒤 하류 glucose는 점선 caveolae 오목(v=1.0) 위를 살짝 띄워(v=0.84) 흐르다가 빈 GLUT1에 결합
+            let pick = -1
+            let bestD = 0.055
+            for (let k = 0; k < GLUT_LUM_U.length; k++) {
+              const d = Math.abs(m.u - GLUT_LUM_U[k])
+              if (d < bestD && t >= glutLumBusy[k]) {
+                bestD = d
+                pick = k
+              }
+            }
+            if (pick >= 0) {
+              m.state = 'glut_lum'
+              m.siteIdx = pick
+              m.timer = 0
+              m.dur = 0.72
+              m.fromU = m.u
+              m.fromV = m.v
+              m.toU = GLUT_LUM_U[pick]
+              m.toV = 1.20
+              glutLumBusy[pick] = t + 0.76
+            } else {
+              m.v = 0.84
+            }
+          } else if (m.v >= 0.92) {
+            m.v = 0.92
+            if (m.type === 'water') {
+              if (Math.abs(m.u - CLEFT_U) < 0.048) {
+                if (!isBrain) {
+                  m.state = 'cleft'
+                  m.timer = 0
+                  m.dur = 1.45
+                  m.fromU = m.u
+                  m.fromV = m.v
+                  m.toU = CLEFT_U
+                  m.toV = 2.18
+                } else {
+                  // Tight junction 반사: 현재 위치 m.u에서 연속적으로 반사 시작 (순간이동 없음)
+                  m.state = 'tj_bounce'
+                  m.timer = 0
+                  m.dur = m.freezeAfter ? 1.55 : 0.88
+                  m.fromU = m.u
+                  m.fromV = m.v
+                  m.toU = m.freezeAfter ? 0.24 : clamp(m.u + 0.13)
+                  m.toV = m.freezeAfter ? 0.46 : 0.48
+                  m.ctrlU = m.freezeAfter ? m.u - 0.015 : m.u + 0.045
+                  m.ctrlV = 0.58
+                  m.bouncedTJ = true
+                  trails.push({
+                    kind: 'tj_bounce',
+                    type: 'water',
+                    tStart: t,
+                    tEnd: t + m.dur,
+                    fromU: m.fromU,
+                    fromV: m.fromV,
+                    ctrlU: m.ctrlU,
+                    ctrlV: m.ctrlV,
+                    toU: m.toU,
+                    toV: m.toV,
+                    freeze: m.freezeAfter,
+                  })
+                }
+              } else if (!isBrain) {
+                // 말초 caveolae 소포
+                let pick = -1
+                let bestD = 0.08
+                for (let k = 0; k < CAVEOLA_U.length; k++) {
+                  const d = Math.abs(m.u - CAVEOLA_U[k])
+                  if (d < bestD && t >= cavBusy[k]) {
+                    bestD = d
+                    pick = k
+                  }
+                }
+                if (pick >= 0) {
+                  m.state = 'cav_in'
+                  m.siteIdx = pick
+                  m.timer = 0
+                  m.dur = 0.48
+                  m.fromU = m.u
+                  m.fromV = m.v
+                  m.toU = CAVEOLA_U[pick]
+                  m.toV = 1.14
+                  cavBusy[pick] = t + 1.5
+                } else {
+                  // 빈 소포 자리가 없으면 부드럽게 상향 반사
+                  m.vy = -0.14
+                  m.rebounding = true
+                }
+              } else {
+                // 뇌 capillary: MFSD2A 점선 오목 바로 위(|u - 0.66| < 0.065)에 닿을 때만 억제 펄스 발생
+                if (Math.abs(m.u - MFSD2A_U) < 0.065) {
+                  for (let k = 0; k <= 24 && s + k <= STEPS; k++) {
+                    const p = Math.sin((k / 24) * Math.PI)
+                    if (p > mfsdPulse[s + k]) mfsdPulse[s + k] = p
+                  }
+                }
+                // 순간이동 없이 부드러운 상향 반사
+                m.vy = -0.22
+                m.rebounding = true
+              }
+            } else if (m.type === 'glucose') {
+              if (!isBrain) {
+                if (m.u <= CLEFT_U + 0.025) {
+                  if (m.u >= CLEFT_U - 0.025) {
+                    m.state = 'cleft'
+                    m.timer = 0
+                    m.dur = 1.45
+                    m.fromU = m.u
+                    m.fromV = m.v
+                    m.toU = CLEFT_U
+                    m.toV = 2.18
+                  } else {
+                    // 이음새 상류: 순수 지질 막을 지나지 못하고 혈류를 따라 틈까지 미끄러짐
+                    m.v = 0.92
+                  }
+                } else {
+                  // 이음새 하류: 지질 막을 지나지 못해 부드럽게 위로 반사되어 Luminal membrane 라벨 위를 피해 흘러감
+                  m.vy = -0.26
+                  m.rebounding = true
+                }
+              } else {
+                // 뇌 capillary: 상류 GLUT1(0.14) 결합 또는 이음새 Tight junction 반사
+                if (Math.abs(m.u - CLEFT_U) < 0.038 && !m.bouncedTJ) {
+                  m.state = 'tj_bounce'
+                  m.timer = 0
+                  m.dur = m.freezeAfter ? 1.55 : 0.78
+                  m.fromU = m.u
+                  m.fromV = m.v
+                  m.toU = m.freezeAfter ? 0.365 : clamp(m.u + 0.11)
+                  m.toV = m.freezeAfter ? 0.44 : 0.56
+                  m.ctrlU = m.freezeAfter ? m.u + 0.025 : m.u + 0.04
+                  m.ctrlV = 0.54
+                  m.bouncedTJ = true
+                  trails.push({
+                    kind: 'tj_bounce',
+                    type: 'glucose',
+                    tStart: t,
+                    tEnd: t + m.dur,
+                    fromU: m.fromU,
+                    fromV: m.fromV,
+                    ctrlU: m.ctrlU,
+                    ctrlV: m.ctrlV,
+                    toU: m.toU,
+                    toV: m.toV,
+                    freeze: m.freezeAfter,
+                  })
+                } else {
+                  let pick = -1
+                  let bestD = 0.055
+                  for (let k = 0; k < GLUT_LUM_U.length; k++) {
+                    const d = Math.abs(m.u - GLUT_LUM_U[k])
+                    if (d < bestD && t >= glutLumBusy[k]) {
+                      bestD = d
+                      pick = k
+                    }
+                  }
+                  if (pick >= 0) {
+                    m.state = 'glut_lum'
+                    m.siteIdx = pick
+                    m.timer = 0
+                    m.dur = 0.70
+                    m.fromU = m.u
+                    m.fromV = m.v
+                    m.toU = GLUT_LUM_U[pick]
+                    m.toV = 1.20
+                    glutLumBusy[pick] = t + 0.75
+                  } else {
+                    m.v = 0.92
+                  }
+                }
+              }
+            } else if (m.type === 'drug') {
+              // 두 조건 모두 같은 빈 지질막 위치에서 직접 진입
+              if (!isBrain) {
+                m.state = 'diffuse'
+                m.timer = 0
+                m.dur = 1.60
+                m.fromU = m.u
+                m.fromV = m.v
+                m.toU = clamp(m.u + 0.01)
+                m.toV = 2.18
+              } else {
+                m.state = 'drug_enter'
+                m.timer = 0
+                m.dur = 0.45
+                m.fromU = m.u
+                m.fromV = m.v
+                m.toU = m.u
+                m.toV = 1.07
+              }
+            }
+          }
+        } else if (m.state === 'tj_bounce') {
+          m.timer += DT
+          const p = clamp(m.timer / m.dur)
+          const e = p * (2 - p)
+          m.u = (1 - e) * (1 - e) * m.fromU + 2 * (1 - e) * e * m.ctrlU + e * e * m.toU
+          m.v = (1 - e) * (1 - e) * m.fromV + 2 * (1 - e) * e * m.ctrlV + e * e * m.toV
+          if (p >= 1) {
+            if (m.freezeAfter) {
+              m.state = 'frozen_lumen'
+            } else {
+              m.state = 'lumen'
+              m.vy = m.type === 'glucose' ? 0.22 : 0.02
+            }
+          }
+        } else if (m.state === 'cleft' || m.state === 'diffuse') {
+          m.timer += DT
+          const p = clamp(m.timer / m.dur)
+          const e = p * p * (3 - 2 * p)
+          m.u = mix(m.fromU, m.toU, e)
+          m.v = mix(m.fromV, m.toV, e)
+          if (p >= 1) {
+            arrivals[m.type].push(t)
+            m.slot = pickSlot(slots, m.u)
+            m.state = 'settle'
+            m.timer = 0
+            m.dur = 0.55
+            m.fromU = m.u
+            m.fromV = m.v
+            m.toU = m.slot.u
+            m.toV = m.slot.v
+          }
+        } else if (m.state === 'cav_in') {
+          m.timer += DT
+          const p = clamp(m.timer / m.dur)
+          m.u = mix(m.fromU, m.toU, p)
+          m.v = mix(m.fromV, m.toV, p)
+          vesicles[s].push({ u: m.toU, v: mix(1.0, 1.14, p), stage: 'in', p, molId: m.id })
+          if (p >= 1) {
+            m.state = 'cav_cross'
+            m.timer = 0
+            m.dur = 1.10
+            m.fromU = m.toU
+            m.fromV = 1.14
+            m.toU = m.toU
+            m.toV = 1.88
+          }
+        } else if (m.state === 'cav_cross') {
+          m.timer += DT
+          const p = clamp(m.timer / m.dur)
+          const e = p * p * (3 - 2 * p)
+          m.u = m.fromU
+          m.v = mix(m.fromV, m.toV, e)
+          vesicles[s].push({ u: m.u, v: m.v, stage: 'mid', p, molId: m.id })
+          if (p >= 1) {
+            m.state = 'cav_out'
+            m.timer = 0
+            m.dur = 0.35
+            m.fromU = m.u
+            m.fromV = 1.88
+            m.toU = m.u
+            m.toV = 2.18
+          }
+        } else if (m.state === 'cav_out') {
+          m.timer += DT
+          const p = clamp(m.timer / m.dur)
+          m.u = m.fromU
+          m.v = mix(m.fromV, m.toV, p)
+          vesicles[s].push({ u: m.fromU, v: mix(1.88, 2.0, p), stage: 'out', p, molId: m.id })
+          if (p >= 1) {
+            arrivals[m.type].push(t)
+            m.slot = pickSlot(slots, m.u)
+            m.state = 'settle'
+            m.timer = 0
+            m.dur = 0.55
+            m.fromU = m.u
+            m.fromV = m.v
+            m.toU = m.slot.u
+            m.toV = m.slot.v
+          }
+        } else if (m.state === 'glut_lum') {
+          m.timer += DT
+          const p = clamp(m.timer / m.dur)
+          const e = p * p * (3 - 2 * p)
+          m.u = mix(m.fromU, m.toU, e)
+          m.v = mix(m.fromV, m.toV, e)
+          const glow = Math.sin(p * Math.PI)
+          if (glow > glutLumGlow[s][m.siteIdx]) glutLumGlow[s][m.siteIdx] = glow
+          if (p >= 1) {
+            let bestK = 0
+            let bestD = 1e9
+            for (let k = 0; k < GLUT_ABL_U.length; k++) {
+              const d = Math.abs(m.u - GLUT_ABL_U[k])
+              if (d < bestD) {
+                bestD = d
+                bestK = k
+              }
+            }
+            m.state = 'cyto_glut'
+            m.siteIdx = bestK
+            m.timer = 0
+            m.dur = 0.65
+            m.fromU = m.u
+            m.fromV = m.v
+            m.toU = GLUT_ABL_U[bestK]
+            m.toV = 1.84
+          }
+        } else if (m.state === 'cyto_glut') {
+          m.timer += DT
+          const p = clamp(m.timer / m.dur)
+          const e = p * p * (3 - 2 * p)
+          m.u = mix(m.fromU, m.toU, e)
+          m.v = mix(m.fromV, m.toV, e)
+          if (p >= 1 && t >= glutAblBusy[m.siteIdx]) {
+            m.state = 'glut_abl'
+            m.timer = 0
+            m.dur = 0.70
+            m.fromU = m.u
+            m.fromV = m.v
+            m.toU = GLUT_ABL_U[m.siteIdx]
+            m.toV = 2.18
+            glutAblBusy[m.siteIdx] = t + 0.75
+          }
+        } else if (m.state === 'glut_abl') {
+          m.timer += DT
+          const p = clamp(m.timer / m.dur)
+          const e = p * p * (3 - 2 * p)
+          m.u = mix(m.fromU, m.toU, e)
+          m.v = mix(m.fromV, m.toV, e)
+          const glow = Math.sin(p * Math.PI)
+          if (glow > glutAblGlow[s][m.siteIdx]) glutAblGlow[s][m.siteIdx] = glow
+          if (p >= 1) {
+            arrivals[m.type].push(t)
+            if (isBrain && m.id === 23) {
+              m.slot = { u: GLUT_ABL_U[m.siteIdx], v: 2.34, taken: true }
+            } else {
+              m.slot = pickSlot(slots, m.u)
+            }
+            m.state = 'settle'
+            m.timer = 0
+            m.dur = 0.55
+            m.fromU = m.u
+            m.fromV = m.v
+            m.toU = m.slot.u
+            m.toV = m.slot.v
+          }
+        } else if (m.state === 'drug_enter') {
+          m.timer += DT
+          const p = clamp(m.timer / m.dur)
+          const e = p * p * (3 - 2 * p)
+          m.v = mix(m.fromV, m.toV, e)
+          if (p >= 1) {
+            let bestK = 0
+            let bestD = 1e9
+            for (let k = 0; k < EFFLUX_U.length; k++) {
+              const d = Math.abs(m.u - EFFLUX_U[k])
+              if (d < bestD) {
+                bestD = d
+                bestK = k
+              }
+            }
+            m.state = 'drug_seek'
+            m.siteIdx = bestK
+            m.timer = 0
+            m.dur = 0.35
+            m.fromU = m.u
+            m.fromV = m.v
+            m.toU = EFFLUX_U[bestK]
+            m.toV = 1.04
+          }
+        } else if (m.state === 'drug_seek') {
+          m.timer += DT
+          const p = clamp(m.timer / m.dur)
+          const e = p * p * (3 - 2 * p)
+          m.u = mix(m.fromU, m.toU, e)
+          m.v = mix(m.fromV, m.toV, e)
+          if (p >= 1 && t >= effluxBusy[m.siteIdx]) {
+            m.state = 'efflux'
+            m.timer = 0
+            m.dur = m.freezeAfter ? 0.95 : 0.68
+            m.fromU = EFFLUX_U[m.siteIdx]
+            m.fromV = 1.02
+            m.toU = m.freezeAfter ? EFFLUX_U[m.siteIdx] + 0.085 : EFFLUX_U[m.siteIdx] + 0.09
+            m.toV = m.freezeAfter ? 0.44 : 0.46
+            m.ctrlU = m.fromU + 0.02
+            m.ctrlV = 0.58
+            effluxBusy[m.siteIdx] = t + 0.72
+            trails.push({
+              kind: 'efflux',
+              type: 'drug',
+              tStart: t,
+              tEnd: t + m.dur,
+              fromU: m.fromU,
+              fromV: m.fromV,
+              ctrlU: m.ctrlU,
+              ctrlV: m.ctrlV,
+              toU: m.toU,
+              toV: m.toV,
+              freeze: m.freezeAfter,
+            })
+          }
+        } else if (m.state === 'efflux') {
+          m.timer += DT
+          const p = clamp(m.timer / m.dur)
+          const e = p * (2 - p)
+          m.u = (1 - e) * (1 - e) * m.fromU + 2 * (1 - e) * e * m.ctrlU + e * e * m.toU
+          m.v = (1 - e) * (1 - e) * m.fromV + 2 * (1 - e) * e * m.ctrlV + e * e * m.toV
+          const glow = p < 0.85 ? Math.sin((p / 0.85) * Math.PI) : 0
+          if (glow > effluxGlow[s][m.siteIdx]) effluxGlow[s][m.siteIdx] = glow
+          if (p >= 1) {
+            if (m.freezeAfter) {
+              m.state = 'frozen_lumen'
+            } else {
+              m.state = 'lumen'
+              m.vy = -0.02
+            }
+          }
+        } else if (m.state === 'settle') {
+          m.timer += DT
+          const p = clamp(m.timer / m.dur)
+          const e = p * p * (3 - 2 * p)
+          m.u = mix(m.fromU, m.toU, e)
+          m.v = mix(m.fromV, m.toV, e)
+          if (p >= 1) m.state = 'settled'
+        }
+
+        const visible = m.state !== 'wait' && m.state !== 'gone'
+        m.hist[s] = visible ? [m.u, m.v, m.state] : null
+      }
+    }
+
+    // 29.5초 이후 모든 노란 형광 0 보장
+    const zeroFrom = Math.round(29.5 / DT)
+    for (let s = zeroFrom; s <= STEPS; s++) {
+      glutLumGlow[s] = [0, 0, 0]
+      glutAblGlow[s] = [0, 0, 0]
+      effluxGlow[s] = [0, 0, 0]
+    }
+
+    return { mols, glutLumGlow, glutAblGlow, effluxGlow, mfsdPulse, vesicles, arrivals, trails }
+  }
+
+  const SIM = {
+    periph: runCondition(false),
+    brain: runCondition(true),
+  }
+
+  /* ---- 배치 ---- */
+
+  let P
+  function setup({ narrow, font }) {
+    if (narrow) {
+      P = {
+        W: 350,
+        H: 820,
+        narrow: true,
+        font,
+        cards: [
+          { key: 'periph', title: '다른 장기 capillary', bottomLabel: '조직 쪽', x: 10, y: 30, w: 330, h: 364 },
+          { key: 'brain', title: '뇌 capillary(BBB)', bottomLabel: '뇌 쪽', x: 10, y: 402, w: 330, h: 364 },
+        ],
+        vessel: { dx: 8, dy: 26, w: 314, h: 208, lumenH: 52, cellH: 74, bmH: 6, tissueH: 76 },
+        graph: { dx: 34, dy: 256, w: 284, h: 80 },
+        legendY: 786,
+      }
+    } else {
+      P = {
+        W: 722,
+        H: 504,
+        narrow: false,
+        font,
+        cards: [
+          { key: 'periph', title: '다른 장기 capillary', bottomLabel: '조직 쪽', x: 10, y: 32, w: 344, h: 422 },
+          { key: 'brain', title: '뇌 capillary(BBB)', bottomLabel: '뇌 쪽', x: 368, y: 32, w: 344, h: 422 },
+        ],
+        vessel: { dx: 10, dy: 28, w: 324, h: 236, lumenH: 60, cellH: 82, bmH: 6, tissueH: 88 },
+        graph: { dx: 36, dy: 292, w: 292, h: 98 },
+        legendY: 482,
+      }
+    }
+  }
+
+  /* ---- 좌표 변환 ---- */
+
+  function vToY(v, vy, V) {
+    const lumY = vy + V.lumenH
+    const ablY = lumY + V.cellH
+    const bmEndY = ablY + V.bmH
+    if (v <= 1) return vy + v * V.lumenH
+    if (v <= 2) return lumY + (v - 1) * V.cellH
+    if (v <= 2.12) return ablY + ((v - 2) / 0.12) * V.bmH
+    return bmEndY + ((v - 2.12) / 0.88) * V.tissueH
+  }
+
+  /* ---- 기본 도형 도구 ---- */
+
+  function roundRectPath(pen, x, y, w, h, r) {
+    pen.beginPath()
+    pen.moveTo(x + r, y)
+    pen.arcTo(x + w, y, x + w, y + h, r)
+    pen.arcTo(x + w, y + h, x, y + h, r)
+    pen.arcTo(x, y + h, x, y, r)
+    pen.arcTo(x, y, x + w, y, r)
+    pen.closePath()
+  }
+
+  function label(pen, x, y, str, { size = 11.5, weight = 600, align = 'left', color = INK, alpha = 1, halo = null } = {}) {
+    if (alpha <= 0) return
+    pen.save()
+    pen.font = `${weight} ${size}px ${P.font}`
+    pen.textAlign = align
+    pen.textBaseline = 'middle'
+    if (halo) {
+      pen.lineWidth = 3.2
+      pen.lineJoin = 'round'
+      pen.strokeStyle = halo
+      pen.globalAlpha = alpha
+      pen.strokeText(str, x, y)
+    }
+    pen.fillStyle = rgba(color, alpha)
+    pen.fillText(str, x, y)
+    pen.restore()
+  }
+
+  function drawMolecule(pen, type, x, y, scale = 1, alpha = 1) {
+    if (alpha <= 0) return
+    pen.save()
+    pen.globalAlpha *= alpha
+    pen.translate(x, y)
+    pen.scale(scale, scale)
+    pen.lineWidth = 1.1
+    pen.strokeStyle = rgba(INK)
+
+    if (type === 'water') {
+      pen.fillStyle = rgba(WATER)
+      pen.beginPath()
+      pen.arc(0, 0, 4.6, 0, TAU)
+      pen.fill()
+      pen.stroke()
+      pen.fillStyle = 'rgba(255,255,255,0.45)'
+      pen.beginPath()
+      pen.arc(-1.4, -1.4, 1.3, 0, TAU)
+      pen.fill()
+    } else if (type === 'glucose') {
+      pen.fillStyle = rgba(GLUCOSE)
+      pen.beginPath()
+      const r = 5.3
+      for (let i = 0; i < 6; i++) {
+        const a = (i * Math.PI) / 3 - Math.PI / 6
+        const px = Math.cos(a) * r
+        const py = Math.sin(a) * r
+        if (i === 0) pen.moveTo(px, py)
+        else pen.lineTo(px, py)
+      }
+      pen.closePath()
+      pen.fill()
+      pen.stroke()
+    } else {
+      const w = 11.2
+      const h = 6.2
+      roundRectPath(pen, -w / 2, -h / 2, w, h, h / 2)
+      pen.fillStyle = rgba(DRUG)
+      pen.fill()
+      pen.stroke()
+      pen.beginPath()
+      pen.moveTo(0, -h / 2 + 0.6)
+      pen.lineTo(0, h / 2 - 0.6)
+      pen.strokeStyle = rgba(INK, 0.55)
+      pen.lineWidth = 0.8
+      pen.stroke()
+    }
+    pen.restore()
+  }
+
+  function drawArrowHead(pen, x, y, angle, size, color, alpha) {
+    pen.save()
+    pen.translate(x, y)
+    pen.rotate(angle)
+    pen.fillStyle = rgba(color, alpha)
+    pen.beginPath()
+    pen.moveTo(0, 0)
+    pen.lineTo(-size, -size * 0.52)
+    pen.lineTo(-size * 0.72, 0)
+    pen.lineTo(-size, size * 0.52)
+    pen.closePath()
+    pen.fill()
+    pen.restore()
+  }
+
+  function drawTaperedCurve(pen, x0, y0, cx, cy, x1, y1, color, alpha, head = true) {
+    if (alpha <= 0) return
+    pen.save()
+    const segs = 12
+    for (let i = 0; i < segs; i++) {
+      const t0 = i / segs
+      const t1 = (i + 1) / segs
+      const pt = (t) => [
+        (1 - t) * (1 - t) * x0 + 2 * (1 - t) * t * cx + t * t * x1,
+        (1 - t) * (1 - t) * y0 + 2 * (1 - t) * t * cy + t * t * y1,
+      ]
+      const [ax, ay] = pt(t0)
+      const [bx, by] = pt(t1)
+      pen.strokeStyle = rgba(color, alpha * (0.2 + 0.75 * t1))
+      pen.lineWidth = 0.9 + 1.4 * t1
+      pen.lineCap = 'round'
+      pen.beginPath()
+      pen.moveTo(ax, ay)
+      pen.lineTo(bx, by)
+      pen.stroke()
+    }
+    if (head) {
+      const ang = Math.atan2(y1 - cy, x1 - cx)
+      drawArrowHead(pen, x1, y1, ang, 6.2, color, alpha * 0.95)
+    }
+    pen.restore()
+  }
+
+  /* ---- 단백질 그리기 (그림 15-2b 형태 기준) ---- */
+
+  function drawYellowHalo(pen, x, y, rx, ry, glow) {
+    if (glow <= 0.01) return
+    pen.save()
+    const g = pen.createRadialGradient(x, y, Math.min(rx, ry) * 0.4, x, y, Math.max(rx, ry) * 1.45)
+    g.addColorStop(0, rgba(MARK, 0.85 * glow))
+    g.addColorStop(0.55, rgba(MARK, 0.48 * glow))
+    g.addColorStop(1, rgba(MARK, 0))
+    pen.fillStyle = g
+    pen.beginPath()
+    pen.ellipse(x, y, rx * 1.45, ry * 1.45, 0, 0, TAU)
+    pen.fill()
+    pen.strokeStyle = rgba(MARK, 0.92 * glow)
+    pen.lineWidth = 2.0
+    roundRectPath(pen, x - rx, y - ry, rx * 2, ry * 2, 5)
+    pen.stroke()
+    pen.restore()
+  }
+
+  function drawGLUT1(pen, x, y, glow) {
+    drawYellowHalo(pen, x, y, 9.5, 11.5, glow)
+    const open = 1.4 + glow * 1.2
+    const w = 4.5
+    const h = 16
+    pen.save()
+    pen.fillStyle = rgba(GLUT_C)
+    pen.strokeStyle = rgba(INK)
+    pen.lineWidth = 1.0
+    roundRectPath(pen, x - open - w, y - h / 2, w, h, 2.2)
+    pen.fill()
+    pen.stroke()
+    roundRectPath(pen, x + open, y - h / 2, w, h, 2.2)
+    pen.fill()
+    pen.stroke()
+    pen.restore()
+  }
+
+  function drawEffluxPump(pen, x, y, glow) {
+    drawYellowHalo(pen, x, y, 10, 11.5, glow)
+    const w = 4.6
+    const h = 15.5
+    const gap = 1.3 + glow * 0.9
+    pen.save()
+    pen.fillStyle = rgba(EFFLUX_C)
+    pen.strokeStyle = rgba(INK)
+    pen.lineWidth = 1.0
+    roundRectPath(pen, x - gap - w, y - h / 2, w, h, 2.3)
+    pen.fill()
+    pen.stroke()
+    roundRectPath(pen, x + gap, y - h / 2, w, h, 2.3)
+    pen.fill()
+    pen.stroke()
+    pen.fillStyle = 'rgba(255,255,255,0.22)'
+    pen.fillRect(x - gap - w + 1.2, y - 3, 1.5, 6)
+    pen.fillRect(x + gap + 1.2, y - 3, 1.5, 6)
+    pen.restore()
+  }
+
+  function drawTightJunction(pen, x, lumY, ablY) {
+    pen.save()
+    const seamHalf = 2.0
+    pen.fillStyle = '#FFFFFF'
+    pen.fillRect(x - seamHalf, lumY + 2, seamHalf * 2, ablY - lumY - 4)
+    pen.strokeStyle = rgba(INK, 0.85)
+    pen.lineWidth = 1.1
+    pen.beginPath()
+    pen.moveTo(x - seamHalf, lumY + 1.5)
+    pen.lineTo(x - seamHalf, ablY - 1.5)
+    pen.moveTo(x + seamHalf, lumY + 1.5)
+    pen.lineTo(x + seamHalf, ablY - 1.5)
+    pen.stroke()
+
+    const ys = [lumY + 10, lumY + 18, lumY + 26]
+    pen.fillStyle = rgba(TJ_BAR)
+    pen.strokeStyle = rgba(INK)
+    pen.lineWidth = 0.9
+    for (const barY of ys) {
+      roundRectPath(pen, x - 5.8, barY - 2.3, 11.6, 4.6, 2.0)
+      pen.fill()
+      pen.stroke()
+    }
+    pen.fillStyle = rgba(ZO1_C)
+    for (const dotY of [lumY + 13.5, lumY + 22.5]) {
+      for (const side of [-1, 1]) {
+        pen.beginPath()
+        pen.arc(x + side * 8.2, dotY, 2.3, 0, TAU)
+        pen.fill()
+        pen.stroke()
+      }
+    }
+    pen.restore()
+  }
+
+  /* ---- 혈관 단면 그리기 ---- */
+
+  function drawVessel(pen, card, sim, time) {
+    const V = P.vessel
+    const vx = card.x + V.dx
+    const vy = card.y + V.dy
+    const vw = V.w
+    const vh = V.h
+    const isBrain = card.key === 'brain'
+    const lumY = vy + V.lumenH
+    const ablY = lumY + V.cellH
+    const bmEndY = ablY + V.bmH
+    const cleftX = vx + vw * CLEFT_U
+
+    const tSim = Math.min(time, T_SIM)
+    const fStep = tSim / DT
+    const s0 = Math.min(STEPS, Math.floor(fStep))
+    const s1 = Math.min(STEPS, s0 + 1)
+    const frac = fStep - s0
+    const stillCue = phase(time, 28.8, 29.8)
+
+    pen.save()
+    roundRectPath(pen, vx, vy, vw, vh, 5)
+    pen.clip()
+
+    // 1. 배경 4개 층
+    pen.fillStyle = LUMEN_BG
+    pen.fillRect(vx, vy, vw, V.lumenH)
+    pen.fillStyle = CELL_BG
+    pen.fillRect(vx, lumY, vw, V.cellH)
+    pen.fillStyle = '#FFFFFF'
+    pen.fillRect(vx, ablY, vw, V.bmH + V.tissueH)
+
+    // 2. 혈류 방향 꺾쇠 (>) — 위쪽 라벨(혈액, 세포 사이 틈) 오른쪽 여백에 표시
+    pen.save()
+    pen.strokeStyle = rgba(INK, 0.22)
+    pen.lineWidth = 1.3
+    pen.lineCap = 'round'
+    pen.lineJoin = 'round'
+    const shift = ((tSim * 18) % 36)
+    const chevY = vy + 12
+    const chevStart = isBrain ? vx + 104 : vx + 158
+    for (let cx = chevStart + shift; cx < vx + vw - 14; cx += 36) {
+      pen.beginPath()
+      pen.moveTo(cx - 3.5, chevY - 3.5)
+      pen.lineTo(cx + 1.5, chevY)
+      pen.lineTo(cx - 3.5, chevY + 3.5)
+      pen.stroke()
+    }
+    pen.restore()
+
+    // 3. 세포 사이 틈 (다른 장기 capillary)
+    const gapHalf = 6.2
+    if (!isBrain) {
+      pen.fillStyle = '#FCF4F3'
+      pen.fillRect(cleftX - gapHalf, lumY - 1, gapHalf * 2, V.cellH + 2)
+    }
+
+    // 4. Luminal membrane & Abluminal membrane 이중선
+    const drawMembraneBand = (xStart, xEnd, yCenter) => {
+      if (xEnd <= xStart) return
+      pen.fillStyle = '#FBF7FB'
+      pen.fillRect(xStart, yCenter - 1.8, xEnd - xStart, 3.6)
+      pen.strokeStyle = rgba(INK, 0.9)
+      pen.lineWidth = 1.0
+      pen.beginPath()
+      pen.moveTo(xStart, yCenter - 1.8)
+      pen.lineTo(xEnd, yCenter - 1.8)
+      pen.moveTo(xStart, yCenter + 1.8)
+      pen.lineTo(xEnd, yCenter + 1.8)
+      pen.stroke()
+    }
+
+    if (!isBrain) {
+      drawMembraneBand(vx, cleftX - gapHalf, lumY)
+      drawMembraneBand(cleftX + gapHalf, vx + vw, lumY)
+      drawMembraneBand(vx, cleftX - gapHalf, ablY)
+      drawMembraneBand(cleftX + gapHalf, vx + vw, ablY)
+      pen.strokeStyle = rgba(INK, 0.85)
+      pen.lineWidth = 1.1
+      for (const sx of [cleftX - gapHalf, cleftX + gapHalf]) {
+        pen.beginPath()
+        pen.moveTo(sx, lumY + 1.5)
+        pen.lineTo(sx, ablY - 1.5)
+        pen.stroke()
+      }
+    } else {
+      drawMembraneBand(vx, vx + vw, lumY)
+      drawMembraneBand(vx, vx + vw, ablY)
+    }
+
+    // 5. Basement membrane (흰 띠 + 위아래 가는 선)
+    pen.fillStyle = '#FFFFFF'
+    pen.fillRect(vx, ablY + 1.8, vw, V.bmH)
+    pen.strokeStyle = rgba(INK, 0.65)
+    pen.lineWidth = 0.85
+    pen.beginPath()
+    pen.moveTo(vx, ablY + V.bmH + 1.2)
+    pen.lineTo(vx + vw, ablY + V.bmH + 1.2)
+    pen.stroke()
+
+    // 6. 말초 capillary의 caveolae 소포 & 정지 그림 자취
+    if (!isBrain) {
+      if (stillCue > 0) {
+        // 틈 통과 자취 (파란 수용성 + 청록 glucose)
+        drawTaperedCurve(pen, cleftX - 16, lumY - 14, cleftX - 2, lumY + 18, cleftX - 2, ablY + 12, WATER, 0.58 * stillCue, true)
+        drawTaperedCurve(pen, cleftX - 34, lumY - 6, cleftX + 2, lumY + 14, cleftX + 2.5, ablY + 12, GLUCOSE, 0.58 * stillCue, true)
+        // Caveolae 소포 통과 자취 (x = 52%: luminal 진입선 + 빈 소포 윤곽 + abluminal 방출 화살표)
+        const cavX = vx + vw * CAVEOLA_U[1]
+        const cavY = lumY + V.cellH * 0.42
+        drawTaperedCurve(pen, cavX, lumY - 12, cavX, lumY + 4, cavX, cavY - 8.5, WATER, 0.52 * stillCue, false)
+        pen.save()
+        pen.globalAlpha = 0.75 * stillCue
+        pen.fillStyle = LUMEN_BG
+        pen.strokeStyle = rgba(INK, 0.85)
+        pen.lineWidth = 1.15
+        pen.beginPath()
+        pen.arc(cavX, cavY, 7.2, 0, TAU)
+        pen.fill()
+        pen.stroke()
+        pen.restore()
+        drawTaperedCurve(pen, cavX, cavY + 9, cavX, lumY + V.cellH * 0.78, cavX, ablY + 12, WATER, 0.58 * stillCue, true)
+        // 막 확산 자취 (x = 60.5%: 350px에서도 오른쪽 세 막 라벨과 넉넉히 띄움)
+        const diffX = vx + vw * 0.605
+        drawTaperedCurve(pen, diffX, lumY - 14, diffX, lumY + V.cellH * 0.5, diffX, ablY + 12, DRUG, 0.62 * stillCue, true)
+      }
+
+      // 활성 caveolae 소포 그리기
+      const vList = sim.vesicles[s0]
+      for (const ves of vList) {
+        const cx = vx + ves.u * vw
+        const cy = vToY(ves.v, vy, V)
+        pen.save()
+        if (ves.stage === 'in') {
+          const depth = mix(5, 13, ves.p)
+          pen.fillStyle = LUMEN_BG
+          pen.strokeStyle = rgba(INK)
+          pen.lineWidth = 1.15
+          pen.beginPath()
+          pen.arc(cx, lumY + depth * 0.65, 6.8, -0.35 * Math.PI, 1.35 * Math.PI)
+          pen.fill()
+          pen.stroke()
+        } else if (ves.stage === 'mid') {
+          pen.fillStyle = LUMEN_BG
+          pen.strokeStyle = rgba(INK)
+          pen.lineWidth = 1.2
+          pen.beginPath()
+          pen.arc(cx, cy, 7.8, 0, TAU)
+          pen.fill()
+          pen.stroke()
+        } else {
+          pen.fillStyle = LUMEN_BG
+          pen.strokeStyle = rgba(INK, 1 - ves.p * 0.6)
+          pen.lineWidth = 1.1
+          pen.beginPath()
+          pen.arc(cx, ablY - 6 * (1 - ves.p), 7.2, 0.65 * Math.PI, 2.35 * Math.PI)
+          pen.fill()
+          pen.stroke()
+        }
+        pen.restore()
+      }
+    }
+
+    // 7. 뇌 capillary(BBB) 구조
+    if (isBrain) {
+      drawTightJunction(pen, cleftX, lumY, ablY)
+
+      // 점선 Caveolae 오목 (x = 66%) + 아래 세포질 MFSD2A 억제 표시(⊥ 위로 향함)
+      const mfsX = vx + vw * MFSD2A_U
+      const pulse = mix(sim.mfsdPulse[s0], sim.mfsdPulse[s1], frac)
+      const pitR = 6.2 + pulse * 1.8
+      const pitCy = lumY + 6.5 + pulse * 2.4
+      pen.save()
+      pen.fillStyle = LUMEN_BG
+      pen.fillRect(mfsX - 3.2, lumY - 2.2, 6.4, 4.4)
+      pen.fillStyle = 'rgba(251,233,231,0.72)'
+      pen.strokeStyle = rgba(INK, 0.85)
+      pen.lineWidth = 1.1
+      pen.setLineDash([2.4, 2.0])
+      pen.beginPath()
+      pen.arc(mfsX, pitCy, pitR, -0.32 * Math.PI, 1.32 * Math.PI)
+      pen.fill()
+      pen.stroke()
+      pen.setLineDash([])
+      const stopY = pitCy + pitR + 3.5
+      const mfsLabelY = lumY + V.cellH * (P.narrow ? 0.66 : 0.65)
+      pen.strokeStyle = rgba(INK, 0.9)
+      pen.lineWidth = 1.3
+      pen.beginPath()
+      pen.moveTo(mfsX, mfsLabelY - 9)
+      pen.lineTo(mfsX, stopY)
+      pen.moveTo(mfsX - 5.5, stopY)
+      pen.lineTo(mfsX + 5.5, stopY)
+      pen.stroke()
+      pen.restore()
+
+      // GLUT1 정지 그림 통과 자취 (오른쪽 쌍 0.86 -> 0.84)
+      if (stillCue > 0) {
+        const gx1 = vx + vw * GLUT_LUM_U[2]
+        const gx2 = vx + vw * GLUT_ABL_U[2]
+        drawTaperedCurve(pen, gx1, lumY - 12, (gx1 + gx2) / 2, (lumY + ablY) / 2, gx2, ablY + 15, GLUCOSE, 0.62 * stillCue, true)
+      }
+
+      for (let k = 0; k < GLUT_LUM_U.length; k++) {
+        const gLum = mix(sim.glutLumGlow[s0][k], sim.glutLumGlow[s1][k], frac)
+        const gAbl = mix(sim.glutAblGlow[s0][k], sim.glutAblGlow[s1][k], frac)
+        drawGLUT1(pen, vx + vw * GLUT_LUM_U[k], lumY, gLum)
+        drawGLUT1(pen, vx + vw * GLUT_ABL_U[k], ablY, gAbl)
+      }
+
+      for (let k = 0; k < EFFLUX_U.length; k++) {
+        const gEff = mix(sim.effluxGlow[s0][k], sim.effluxGlow[s1][k], frac)
+        drawEffluxPump(pen, vx + vw * EFFLUX_U[k], lumY, gEff)
+      }
+
+      for (const tr of sim.trails) {
+        if (tSim < tr.tStart) continue
+        let alpha = 0
+        if (tr.freeze) {
+          alpha = clamp((tSim - tr.tStart) / Math.max(0.2, tr.tEnd - tr.tStart)) * 0.88
+        } else {
+          const age = tSim - tr.tEnd
+          if (age < 0) alpha = 0.65
+          else if (age < 0.8) alpha = 0.65 * (1 - age / 0.8)
+        }
+        if (alpha <= 0.01) continue
+        const col = tr.type === 'water' ? WATER : tr.type === 'glucose' ? GLUCOSE : DRUG
+        const x0 = vx + tr.fromU * vw
+        const y0 = vToY(tr.fromV, vy, V)
+        const cx = vx + tr.ctrlU * vw
+        const cy = vToY(tr.ctrlV, vy, V)
+        const x1 = vx + tr.toU * vw
+        const y1 = vToY(tr.toV, vy, V)
+        const dx = x1 - cx
+        const dy = y1 - cy
+        const dLen = Math.hypot(dx, dy) || 1
+        const stopX = x1 - (dx / dLen) * 6.5
+        const stopY = y1 - (dy / dLen) * 6.5
+        drawTaperedCurve(pen, x0, y0, cx, cy, stopX, stopY, col, alpha, true)
+      }
+    }
+
+    // 8. 공간 라벨과 구조 라벨 (모두 11단위 이상)
+    const fSpace = 11
+    const fStruct = 11
+    label(pen, vx + 6, vy + 12, '혈액(lumen)', { size: fSpace, weight: 600, halo: LUMEN_BG })
+    const ecY = lumY + V.cellH * 0.44
+    label(pen, vx + 6, ecY, 'Endothelial', { size: fSpace, weight: 600, halo: CELL_BG })
+    label(pen, vx + 6, ecY + 13, 'cell', { size: fSpace, weight: 600, halo: CELL_BG })
+    label(pen, vx + 6, bmEndY + 12, card.bottomLabel, { size: fSpace, weight: 600, halo: '#FFFFFF' })
+
+    if (!isBrain) {
+      // 막 층위 라벨 3개 (오른쪽 가장자리, 세로 16단위 이상 간격)
+      label(pen, vx + vw - 5, lumY - 9, 'Luminal membrane', { size: 11, weight: 400, align: 'right', halo: LUMEN_BG })
+      label(pen, vx + vw - 5, ablY - 10, 'Abluminal membrane', { size: 11, weight: 400, align: 'right', halo: CELL_BG })
+      const bmLblY = bmEndY + 14
+      pen.strokeStyle = rgba(INK, 0.7)
+      pen.lineWidth = 0.9
+      pen.beginPath()
+      pen.moveTo(vx + vw - 52, bmEndY + 1)
+      pen.lineTo(vx + vw - 52, bmLblY - 7)
+      pen.stroke()
+      label(pen, vx + vw - 5, bmLblY, 'Basement membrane', { size: 11, weight: 400, align: 'right', halo: '#FFFFFF' })
+
+      // 세포 사이 틈 라벨은 상단 여백(vy + 12)에 두어 혈류 분자와 겹치지 않게 함
+      const gapLblX = cleftX + 16
+      label(pen, gapLblX, vy + 12, '세포 사이 틈', { size: fStruct, weight: 600, align: 'center', halo: LUMEN_BG })
+      pen.strokeStyle = rgba(INK, 0.45)
+      pen.lineWidth = 0.85
+      pen.beginPath()
+      pen.moveTo(gapLblX - 10, vy + 18)
+      pen.lineTo(cleftX + 1, vy + 24)
+      pen.stroke()
+
+      label(pen, vx + vw * 0.41, lumY + V.cellH * 0.36, 'Caveolae', { size: fStruct, weight: 600, align: 'center', halo: CELL_BG })
+      label(pen, vx + vw * 0.41, lumY + V.cellH * 0.36 + 13, '소포', { size: fStruct, weight: 600, align: 'center', halo: CELL_BG })
+      label(pen, vx + vw * 0.65, lumY + V.cellH * 0.38, '막 확산', { size: fStruct, weight: 600, align: 'left', halo: CELL_BG })
+    } else {
+      label(pen, cleftX + 12, lumY + V.cellH * 0.60, 'Tight junction', { size: fStruct, weight: 600, align: 'left', color: [138, 92, 12], halo: CELL_BG })
+      label(pen, vx + vw * EFFLUX_U[1], lumY + (P.narrow ? 20 : 22), 'P-gp, BCRP', { size: fStruct, weight: 600, align: 'center', color: [52, 52, 52], halo: CELL_BG })
+      label(pen, vx + vw * MFSD2A_U, lumY + V.cellH * (P.narrow ? 0.66 : 0.65), 'MFSD2A', { size: fStruct, weight: 600, align: 'center', halo: CELL_BG })
+      label(pen, vx + vw * GLUT_LUM_U[2] - 10, lumY + V.cellH * 0.40, 'GLUT1', { size: fStruct, weight: 600, align: 'right', color: [40, 114, 48], halo: CELL_BG })
+    }
+
+    // 9. 모든 분자 그리기
+    for (const m of sim.mols) {
+      const a = m.hist[s0]
+      const b = m.hist[s1]
+      if (!a) continue
+      const u = b ? mix(a[0], b[0], frac) : a[0]
+      const v = b ? mix(a[1], b[1], frac) : a[1]
+      const x = vx + u * vw
+      const y = vToY(v, vy, V)
+      const inCav = a[2] === 'cav_in' || a[2] === 'cav_cross' || a[2] === 'cav_out'
+      drawMolecule(pen, m.type, x, y, inCav ? 0.8 : 1, 1)
+    }
+
+    pen.restore()
+
+    pen.strokeStyle = rgba(INK, 0.28)
+    pen.lineWidth = 1
+    roundRectPath(pen, vx, vy, vw, vh, 5)
+    pen.stroke()
+  }
+
+  /* ---- 누적 곡선 그래프 그리기 ---- */
+
+  function drawGraph(pen, card, sim, time) {
+    const G = P.graph
+    const gx = card.x + G.dx
+    const gy = card.y + G.dy
+    const gw = G.w
+    const gh = G.h
+    const tSim = Math.min(time, T_SIM)
+    const isBrain = card.key === 'brain'
+
+    label(pen, card.x + 12, gy - 14, '건너온 분자 수', { size: 11.5, weight: 600 })
+
+    // 오른쪽 끝 마커가 격자선 안쪽에 온전히 들어가도록 8단위 안쪽까지 매핑
+    const maxY = 9
+    const plotW = gw - 8
+    const yOf = (val) => gy + gh - (val / maxY) * gh
+    const xOf = (t) => gx + (t / T_SIM) * plotW
+
+    pen.save()
+    for (const tick of [0, 3, 6, 9]) {
+      const ty = yOf(tick)
+      pen.strokeStyle = tick === 0 ? rgba(INK, 0.55) : rgba(INK, 0.12)
+      pen.lineWidth = tick === 0 ? 1.1 : 0.8
+      pen.beginPath()
+      pen.moveTo(gx, ty)
+      pen.lineTo(gx + gw, ty)
+      pen.stroke()
+      label(pen, gx - 6, ty, String(tick), { size: 11, weight: 400, align: 'right', color: [72, 90, 92] })
+    }
+    pen.strokeStyle = rgba(INK, 0.55)
+    pen.lineWidth = 1.1
+    pen.beginPath()
+    pen.moveTo(gx, gy)
+    pen.lineTo(gx, gy + gh)
+    pen.stroke()
+
+    // 3.0초 유입 시작 기준선
+    const startX = xOf(3.0)
+    pen.strokeStyle = rgba(TEAL_UI, 0.45)
+    pen.lineWidth = 1
+    pen.setLineDash([3, 3])
+    pen.beginPath()
+    pen.moveTo(startX, gy)
+    pen.lineTo(startX, gy + gh)
+    pen.stroke()
+    pen.setLineDash([])
+    label(pen, startX + 3, gy + 7, '유입 시작', { size: 11, weight: 400, color: TEAL_UI })
+
+    label(pen, gx + gw / 2, gy + gh + 16, '시간 →', { size: 11.5, weight: 600, align: 'center' })
+
+    // 0~3.0초(구조 안내 구간)에서는 그래프를 비워 둔다
+    if (tSim < 3.0) {
+      pen.restore()
+      return
+    }
+
+    const series = [
+      { key: 'water', color: WATER, dash: [], zeroOff: -1.6, lineOff: -1.1 },
+      { key: 'glucose', color: GLUCOSE, dash: [], zeroOff: 0, lineOff: 0 },
+      { key: 'drug', color: DRUG, dash: [5, 3], zeroOff: 1.6, lineOff: 1.1 },
+    ]
+
+    const countAt = (arr, t) => {
+      let c = 0
+      for (let i = 0; i < arr.length; i++) if (arr[i] <= t) c++
+      return c
+    }
+
+    const tips = []
+    for (const s of series) {
+      const arr = sim.arrivals[s.key]
+      const endCount = countAt(arr, tSim)
+      pen.save()
+      pen.strokeStyle = rgba(s.color)
+      pen.lineWidth = 2.1
+      pen.lineJoin = 'round'
+      pen.lineCap = 'round'
+      pen.setLineDash(s.dash)
+      pen.beginPath()
+
+      let curC = 0
+      const startOff = isBrain && s.key !== 'glucose' ? s.zeroOff : 0
+      pen.moveTo(xOf(3.0), yOf(0) + startOff)
+      for (let i = 0; i < arr.length; i++) {
+        const at = arr[i]
+        if (at > tSim) break
+        const prevOff = isBrain && curC === 0 && s.key !== 'glucose' ? s.zeroOff : !isBrain && curC > 0 ? s.lineOff : 0
+        pen.lineTo(xOf(at), yOf(curC) + prevOff)
+        curC++
+        const nextAt = i + 1 < arr.length ? arr[i + 1] : T_SIM
+        const rampEnd = Math.min(tSim, at + 0.14, nextAt)
+        const nextOff = !isBrain ? s.lineOff : 0
+        pen.lineTo(xOf(rampEnd), yOf(curC) + nextOff)
+      }
+      const endOff = isBrain && endCount === 0 && s.key !== 'glucose' ? s.zeroOff : !isBrain && endCount > 0 ? s.lineOff : 0
+      const tipX = xOf(tSim)
+      const tipY = yOf(endCount) + endOff
+      pen.lineTo(tipX, tipY)
+      pen.stroke()
+      pen.restore()
+      tips.push({ key: s.key, x: tipX, y: tipY, baseY: yOf(endCount), count: endCount })
+    }
+
+    // 동점 계열끼리 묶어 세 계열 모두 서로 가리지 않고 격자선 안쪽(gx+gw 이하)에 들어오게 배치
+    const byCount = new Map()
+    for (const tp of tips) {
+      if (!byCount.has(tp.count)) byCount.set(tp.count, [])
+      byCount.get(tp.count).push(tp)
+    }
+    for (const [cnt, group] of byCount) {
+      if (group.length === 1) {
+        const tp = group[0]
+        drawMolecule(pen, tp.key, tp.x, tp.y, 0.72, 1)
+      } else if (group.length === 2) {
+        // 뇌 조건 0선 두 개(수용성, 약물)는 위아래 분리, 나머지는 가로로 안쪽 분리해 인접 정수 눈금과 안 겹치게 함
+        if (isBrain && cnt === 0) {
+          for (const tp of group) {
+            const dy = tp.key === 'water' ? -2.6 : 2.8
+            drawMolecule(pen, tp.key, tp.x, tp.baseY + dy, 0.72, 1)
+          }
+        } else {
+          const leftX = Math.max(startX + 4, group[0].x - 10)
+          const rightX = group[1].x
+          drawMolecule(pen, group[0].key, leftX, group[0].baseY - 1.2, 0.72, 1)
+          drawMolecule(pen, group[1].key, rightX, group[1].baseY + 1.2, 0.72, 1)
+        }
+      } else {
+        // 3개 모두 동점(예: 초기 모두 0)일 때 세로 3단 미세 분리
+        const offsets = [-4.2, 0, 4.2]
+        group.forEach((tp, idx) => {
+          drawMolecule(pen, tp.key, tp.x, tp.baseY + offsets[idx], 0.66, 1)
+        })
+      }
+    }
+
+    pen.restore()
+  }
+
+  /* ---- 하단 공통 범례 ---- */
+
+  function drawLegend(pen, time) {
+    // 노란 형광 범례는 활성 수송과 유출이 진행되는 3.0~29.6초에만 보이고 마지막 정지 화면(30.0~34.0)과 PNG에는 남기지 않는다.
+    const activeAlpha = phase(time, 3.0, 3.5) * (1 - phase(time, 29.1, 29.6))
+
+    const drawGlowLegendIcon = (x, y, alpha) => {
+      if (alpha <= 0.01) return
+      pen.save()
+      pen.globalAlpha *= alpha
+      drawYellowHalo(pen, x, y, 7.5, 7.5, 0.95)
+      pen.fillStyle = rgba(GLUT_C)
+      pen.strokeStyle = rgba(INK)
+      pen.lineWidth = 0.9
+      roundRectPath(pen, x - 4.8, y - 5.5, 3.4, 11, 1.5)
+      pen.fill()
+      pen.stroke()
+      roundRectPath(pen, x + 1.4, y - 5.5, 3.4, 11, 1.5)
+      pen.fill()
+      pen.stroke()
+      pen.restore()
+    }
+
+    if (P.narrow) {
+      const y1 = P.legendY
+      const y2 = P.legendY + 21
+      drawMolecule(pen, 'water', 22, y1, 0.95, 1)
+      label(pen, 33, y1, '수용성 분자', { size: 11.5, weight: 600 })
+      drawMolecule(pen, 'glucose', 186, y1, 0.95, 1)
+      label(pen, 198, y1, 'Glucose', { size: 11.5, weight: 600 })
+
+      drawMolecule(pen, 'drug', 22, y2, 0.95, 1)
+      label(pen, 33, y2, '약물(P-gp, BCRP 대상)', { size: 11.5, weight: 600 })
+
+      if (activeAlpha > 0.01) {
+        drawGlowLegendIcon(186, y2, activeAlpha)
+        label(pen, 198, y2, '수송과 유출 작동 중', { size: 11.5, weight: 600, alpha: activeAlpha })
+      }
+    } else {
+      const y = P.legendY
+      const shift = mix(94, 0, activeAlpha)
+      const x1 = 44 + shift
+      const x2 = 170 + shift
+      const x3 = 286 + shift
+      const x4 = 516
+
+      drawMolecule(pen, 'water', x1, y, 1, 1)
+      label(pen, x1 + 12, y, '수용성 분자', { size: 12, weight: 600 })
+
+      drawMolecule(pen, 'glucose', x2, y, 1, 1)
+      label(pen, x2 + 12, y, 'Glucose', { size: 12, weight: 600 })
+
+      drawMolecule(pen, 'drug', x3, y, 1, 1)
+      label(pen, x3 + 13, y, '약물(P-gp, BCRP 대상)', { size: 12, weight: 600 })
+
+      if (activeAlpha > 0.01) {
+        drawGlowLegendIcon(x4, y, activeAlpha)
+        label(pen, x4 + 14, y, '수송과 유출 작동 중', { size: 12, weight: 600, alpha: activeAlpha })
+      }
+    }
+  }
+
+  /* ---- 전체 그리기 ---- */
+
+  function paint(pen, time) {
+    const { W, H, narrow } = P
+    pen.globalAlpha = 1
+    pen.setLineDash([])
+    pen.fillStyle = '#e9eeee'
+    pen.fillRect(0, 0, W, H)
+
+    label(pen, narrow ? 10 : 12, narrow ? 17 : 18, '마우스 capillary 모형', { size: narrow ? 12 : 12.5, weight: 700 })
+    label(pen, W - (narrow ? 10 : 12), narrow ? 17 : 18, '모의 데이터', { size: narrow ? 11.5 : 12, weight: 400, align: 'right' })
+
+    for (const card of P.cards) {
+      pen.save()
+      pen.shadowColor = 'rgba(38,56,58,0.09)'
+      pen.shadowBlur = 8
+      pen.shadowOffsetY = 2
+      roundRectPath(pen, card.x, card.y, card.w, card.h, 8)
+      pen.fillStyle = '#FFFFFF'
+      pen.fill()
+      pen.restore()
+
+      pen.strokeStyle = 'rgba(38,56,58,0.12)'
+      pen.lineWidth = 1
+      roundRectPath(pen, card.x, card.y, card.w, card.h, 8)
+      pen.stroke()
+
+      label(pen, card.x + 12, card.y + (narrow ? 14 : 16), card.title, { size: narrow ? 12.5 : 13.5, weight: 700 })
+      const sim = SIM[card.key]
+      drawVessel(pen, card, sim, time)
+      drawGraph(pen, card, sim, time)
+    }
+
+    drawLegend(pen, time)
+  }
+
+  conceptAnimation({
+    seconds: T_END,
+    size: ({ narrow }) => (narrow ? [350, 820] : [722, 504]),
+    setup,
+    paint,
+    caption(time, view) {
+      if (time < 3.0) {
+        const pos = view.narrow ? '위아래로' : '나란히'
+        return `마우스의 다른 장기 capillary와 뇌 capillary(BBB) 벽을 ${pos} 두었다. 잠시 뒤 두 혈관의 lumen으로 세 종류 분자가 섞인 같은 혈액이 흐른다.`
+      }
+      if (time < 9.5) {
+        return '다른 장기 capillary에서는 수용성 분자가 세포 사이 틈과 비특이적 caveolae 소포를 거쳐 조직 쪽으로 넘어간다. 뇌 capillary에서는 tight junction이 틈을 막고 MFSD2A가 caveolae 형성을 억제해 수용성 분자가 통과하지 못한다.'
+      }
+      if (time < 16.0) {
+        return 'Tight junction은 수용성 영양분인 glucose도 세포 사이로 지나가지 못하게 막는다. 뇌 capillary에서는 glucose가 혈액 쪽 막(luminal membrane)과 뇌 쪽 막(abluminal membrane)의 GLUT1을 차례로 거쳐야만 뇌 쪽으로 들어간다.'
+      }
+      if (time < 22.5) {
+        return '작은 지용성 약물은 세포 사이 틈을 거치지 않고 cell membrane으로 직접 들어간다. 다른 장기 capillary에서는 세포를 건너 조직 쪽으로 넘어가지만 뇌 capillary에서는 혈액 쪽 막의 P-gp와 BCRP가 인식하는 약물을 다시 혈액으로 되돌려 보낸다.'
+      }
+      if (time < 30.0) {
+        return '세 분자가 섞인 혈액이 계속 흐르면 두 조직의 조성이 뚜렷하게 갈라진다. 다른 장기 capillary의 조직 쪽에는 세 분자가 함께 쌓이지만 뇌 capillary의 뇌 쪽에는 이 세 분자 가운데 정해진 transporter를 지나는 glucose만 쌓인다.'
+      }
+      return 'BBB는 비특이적 통과를 막고 필요한 물질은 정해진 경로로 들이며 efflux transporter 대상 약물은 혈액으로 되돌려 보내 뇌의 분자 환경을 혈액과 다르게 유지한다.'
+    },
+    alt: () => '마우스의 다른 장기 capillary와 뇌 capillary(BBB)에 수용성 분자, glucose, 작은 지용성 약물이 섞인 같은 혈액이 흐른다. 다른 장기 capillary의 조직 쪽에는 세 분자가 세포 사이 틈, caveolae 소포, 막 확산으로 함께 쌓이고 뇌 capillary의 뇌 쪽에는 tight junction과 MFSD2A, P-gp와 BCRP가 통과를 막은 채 GLUT1이 glucose를 선택적으로 들여보내는 모의 데이터다.',
+  })
+})()
+</script>
+</body>
+</html>
