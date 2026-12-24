@@ -1,0 +1,1737 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>상행 감각 경로 어셈블로이드(hASA)의 표적 선택적 axon 성장과 시냅스 전달</title>
+</head>
+<body>
+<noscript><img src="sensory-assembloid-relay.png" alt="인간 iPSC 유래 네 오가노이드(hSeO, hdSpO, hDiO, hCO)가 순서대로 융합해 표적 방향으로 axon을 뻗고, 성숙기 자극이 세 시냅스를 ms 단위로 차례로 건너 네 영역의 초 단위 칼슘 곡선을 함께 올리는 과정과 hSeO-hCO 직접 부착 대조. 모의 데이터." style="width:100%"></noscript>
+<script src="player.js"></script>
+<script>
+/*
+ * 26장. 인간 상행 somatosensory 경로 어셈블로이드(hASA)의 표적 선택적 axon 성장과 polysynaptic 전달.
+ *
+ * 위쪽 배양 조직 카드에서 인간 iPSC 유래 네 오가노이드(hSeO, hdSpO, hDiO, hCO)의 순서 조립과
+ * 융합 후 28일 동안의 axon 성장(hdSpO의 hDiO 선호와 hSeO-hCO 직접 부착 정체 대조)을 보여 준 뒤,
+ * 성숙기(융합 후 74~99일) 기능 비교로 전환해 따로 키운 비융합 대조군 + αβ-MeATP,
+ * 융합 hASA + αβ-MeATP, 융합 hASA + hSeO 405 nm glutamate uncaging의 초 단위 칼슘 기록(0~25 s)과
+ * 첫 전달 사건의 ms 단위 LIF 막전위 확대(0~150 ms)를 같은 미분방정식 모형으로 계산해 나란히 보여 준다.
+ */
+(() => {
+  const { clamp, mix, phase, seeded } = motion
+  const TAU = Math.PI * 2
+
+  /* ---- 색 (colors.tsv 및 교과서 애니메이션 규칙) ---- */
+
+  const BG = '#e9eeee'
+  const INK = [38, 56, 58]
+  const TEAL = [45, 106, 106]
+  const MEDIUM = [237, 245, 250] // colors.tsv: medium #EDF5FA
+  const LIGHT405 = [92, 126, 178] // 405 nm glutamate uncaging 청남색 #5C7EB2
+  const TRACK = '#F4F6F6'
+
+  const REGIONS = [
+    {
+      id: 'hSeO',
+      sub: '감각',
+      tint: [252, 242, 210], // #FCF2D2
+      color: [242, 201, 76], // #F2C94C
+      outline: [156, 122, 20], // #9C7A14 (막전위 고대비 보조)
+      badgeText: '#26383A',
+      badgeStroke: '#26383A',
+    },
+    {
+      id: 'hdSpO',
+      sub: '척수',
+      tint: [226, 204, 242], // #E2CCF2
+      color: [140, 51, 204], // #8C33CC
+      outline: [96, 30, 146],
+      badgeText: '#FFFFFF',
+      badgeStroke: null,
+    },
+    {
+      id: 'hDiO',
+      sub: 'thalamus',
+      tint: [223, 242, 223], // #DFF2DF
+      color: [127, 201, 127], // #7FC97F
+      outline: [58, 138, 71], // #3A8A47 (막전위 고대비 보조)
+      badgeText: '#26383A',
+      badgeStroke: '#26383A',
+    },
+    {
+      id: 'hCO',
+      sub: '피질',
+      tint: [249, 210, 204], // #F9D2CC
+      color: [230, 75, 53], // #E64B35
+      outline: [164, 46, 30],
+      badgeText: '#FFFFFF',
+      badgeStroke: null,
+    },
+  ]
+
+  const rgba = ([r, g, b], a = 1) => `rgba(${r},${g},${b},${a})`
+
+  /* ---- 1. Axon 성장 수식 (융합 후 0~28일) ---- */
+
+  const logistic = (d) => 1 / (1 + Math.exp(-0.22 * (d - 12)))
+  const L0 = logistic(0)
+  const L28 = logistic(28)
+  const growTarget = (d) => clamp((logistic(d) - L0) / (L28 - L0))
+  const growBack = (d) => 0.22 * growTarget(d)
+  const growDirect = (d) => {
+    if (d <= 0) return 0
+    if (d >= 14) return 0.16
+    return 0.16 * (1 - Math.exp(-d / 4.5)) / (1 - Math.exp(-14 / 4.5))
+  }
+
+  /* ---- 2. 4영역 연쇄 LIF 막전위 및 칼슘 ODE 사전 계산 ---- */
+
+  const SIM_T = 25.0
+  const ZOOM_SPAN = 0.150 // 150 ms
+
+  function runSimulation(seed, mode) {
+    const rand = seeded(seed)
+    const randn = () => {
+      const u1 = Math.max(1e-12, rand())
+      const u2 = rand()
+      return Math.sqrt(-2 * Math.log(u1)) * Math.cos(TAU * u2)
+    }
+    const dt = 0.0005 // 0.5 ms
+    const steps = Math.round(SIM_T / dt)
+    const Vrest = -70
+    const Vth = -50
+    const Vreset = -72
+    const Eexc = 0
+    const tauM = 0.015
+    const tref = 0.130
+    const sigmaNoise = 1.2
+    const noiseScale = sigmaNoise * Math.sqrt(dt / tauM)
+    const tauSyn = 0.010
+    const tauCa = 2.6
+    const w = mode === 'sep' ? [0, 0, 0] : [1.55, 1.42, 1.32]
+    const prel = [0.92, 0.88, 0.85]
+    const frameStep = 0.436 // 2.3 fps (Kim et al. 2025)
+
+    const V = [-70, -70, -70, -70]
+    const ref = [0, 0, 0, 0]
+    const gsyn = [0, 0, 0, 0]
+    const ca = [0, 0, 0, 0]
+    const spikes = [[], [], [], []]
+    const arrivals = [[], [], [], []]
+    const synEvents = [[], [], []] // 경계별 전달 사건 { depart, arrive }
+    const caRaw = [[], [], [], []]
+    const vTrace = mode === 'uncage' ? [[], [], [], []] : null
+    const vStart = 5.04
+    const vEnd = 5.26
+
+    // 촬영 위상을 t = 5.000 s에 정확히 맞춰 자극 전 비인과적 상승 기울기를 막는다(간격 0.436 s = 2.3 fps 유지).
+    const firstFrame = 5.0 - Math.floor(5.0 / frameStep) * frameStep // 0.204 s -> 5.000 s, 5.436 s ...
+    let nextFrame = firstFrame
+    for (let i = 0; i < 4; i++) caRaw[i].push([0, 0])
+    for (let s = 0; s <= steps; s++) {
+      const t = s * dt
+      if (t + 1e-9 >= nextFrame) {
+        for (let i = 0; i < 4; i++) caRaw[i].push([t, ca[i]])
+        nextFrame += frameStep
+      }
+
+      let gstim = 0
+      if (t >= 5.0) {
+        if (mode === 'uncage') {
+          if (t <= 6.3) gstim = 0.90 * (1 - Math.exp(-(t - 5.0) / 0.12))
+          else gstim = 0.90 * (1 - Math.exp(-1.3 / 0.12)) * Math.exp(-(t - 6.3) / 1.9)
+        } else {
+          gstim = 0.92 * (1 - Math.exp(-(t - 5.0) / 0.55)) * Math.exp(-(t - 5.0) / 4.2)
+        }
+      }
+
+      for (let i = 0; i < 4; i++) {
+        for (let k = arrivals[i].length - 1; k >= 0; k--) {
+          if (t >= arrivals[i][k]) {
+            gsyn[i] += w[i - 1]
+            arrivals[i].splice(k, 1)
+          }
+        }
+
+        let vRecord = V[i]
+        if (ref[i] > 0) {
+          ref[i] -= dt
+          V[i] = Vreset
+          vRecord = Vreset
+        } else {
+          const g = (i === 0 ? gstim : 0) + gsyn[i]
+          V[i] += ((-(V[i] - Vrest) + g * (Eexc - V[i])) / tauM) * dt + noiseScale * randn()
+          vRecord = V[i]
+          if (V[i] >= Vth) {
+            spikes[i].push(t)
+            vRecord = 20 // action potential 첨두 표시
+            V[i] = Vreset
+            ref[i] = tref
+            ca[i] += 0.090
+            if (i < 3 && w[i] > 0 && rand() < prel[i]) {
+              const delay = 0.028 + (rand() * 2 - 1) * 0.0015
+              const arrive = t + delay
+              arrivals[i + 1].push(arrive)
+              synEvents[i].push({ depart: t, arrive })
+            }
+          }
+        }
+
+        if (vTrace && t >= vStart && t <= vEnd) {
+          vTrace[i].push([t, vRecord])
+        }
+
+        gsyn[i] *= 1 - dt / tauSyn
+        ca[i] *= 1 - dt / tauCa
+      }
+    }
+
+    const caFrames = caRaw.map((arr) =>
+      arr.map(([t, val]) => [t, Math.max(0, val + 0.018 * randn())])
+    )
+    const caMax = Math.max(...caFrames.flatMap((a) => a.map((p) => p[1])))
+    return { spikes, synEvents, caFrames, caMax, vTrace }
+  }
+
+  const SIM = {
+    sep: runSimulation(26, 'sep'),
+    atp: runSimulation(33, 'atp'),
+    uncage: runSimulation(29, 'uncage'),
+  }
+  const CA_SCALE = Math.max(SIM.sep.caMax, SIM.atp.caMax, SIM.uncage.caMax) * 1.08
+  const ZOOM_T0 = SIM.uncage.spikes[0][0] - 0.015 // hSeO 첫 발화 15.0 ms 전 (약 5.0655 s)
+  const ZOOM_T1 = ZOOM_T0 + ZOOM_SPAN
+  const ZOOM_SPIKES = SIM.uncage.spikes.map((list) => {
+    const t = list.find((s) => s >= ZOOM_T0 && s <= ZOOM_T1)
+    return t !== undefined ? (t - ZOOM_T0) * 1000 : null
+  })
+  const ZOOM_SYN = SIM.uncage.synEvents.map((list) =>
+    list.find((e) => e.depart >= ZOOM_T0 && e.depart <= ZOOM_T1) || null
+  )
+
+  // 배양액 입자와 caged glutamate 입자 위치(고정 씨앗)
+  const BATH_DOTS = (() => {
+    const r = seeded(71)
+    return Array.from({ length: 34 }, () => [r(), r(), 0.7 + 0.6 * r()])
+  })()
+  const UNCAGE_DOTS = (() => {
+    const r = seeded(97)
+    return Array.from({ length: 14 }, () => {
+      const a = r() * TAU
+      const d = 0.16 + 0.72 * Math.sqrt(r())
+      return [Math.cos(a) * d, Math.sin(a) * d, r()]
+    })
+  })()
+
+  /* ---- 3. 장면 시각표 (총 34.0초) ---- */
+
+  const T = {
+    grow: 3.5,
+    mature1: 10.5,
+    mature2: 16.5,
+    mature3: 22.0,
+    zoom: 23.8,
+    resume: 28.0,
+    still: 30.8,
+    end: 34.0,
+  }
+
+  /* ---- 4. 배치 ---- */
+
+  let P
+  function setup({ narrow, font }) {
+    if (narrow) {
+      const colW = 78
+      const colGap = 14
+      const colX0 = 65
+      P = {
+        narrow: true,
+        font,
+        W: 350,
+        H: 916,
+        // 카드 1: 배양 조직
+        c1: { x: 10, y: 36, w: 330, h: 262 },
+        bath: { x: 20, y: 82, w: 310, h: 128 },
+        org: { cx: 175, y: 138, r: 31, dxFused: 56, dxSep: 73, dxStart: 68 },
+        cmp: { x: 20, y: 222, w: 310, h: 68, cx: 83, yOrg: 247, r: 21, dxFused: 36, dxStart: 46, textX: 146 },
+        // 카드 2: 칼슘 기록
+        c2: { x: 10, y: 308, w: 330, h: 290 },
+        ca: {
+          labelX: 60,
+          swatchX: 13,
+          cols: [colX0, colX0 + colW + colGap, colX0 + 2 * (colW + colGap)],
+          colW,
+          headY1: 346,
+          headY2: 360,
+          stimY: 377,
+          rowTop: 386,
+          rowStep: 42,
+          rowH: 33,
+          axisY: 554,
+          tickY: 570,
+          axisTitleY: 589,
+        },
+        // 카드 3: 시냅스 전달 확대
+        c3: { x: 10, y: 620, w: 330, h: 282 },
+        zm: {
+          titleY: 640,
+          subY: 656,
+          labelX: 60,
+          swatchX: 13,
+          plotX: 65,
+          plotW: 261,
+          rowTop: 668,
+          rowStep: 47,
+          rowH: 38,
+          axisY: 856,
+          tickY: 873,
+          axisTitleY: 892,
+        },
+      }
+    } else {
+      const colW = 116
+      const colGap = 14
+      const colX0 = 76
+      P = {
+        narrow: false,
+        font,
+        W: 722,
+        H: 524,
+        // 카드 1: 배양 조직
+        c1: { x: 12, y: 34, w: 698, h: 204 },
+        divX: 500,
+        bath: { x: 24, y: 66, w: 464, h: 160 },
+        org: { cx: 256, y: 138, r: 42, dxFused: 76, dxSep: 102, dxStart: 94 },
+        cmp: { x: 514, y: 66, w: 184, h: 160, cx: 606, yOrg: 130, r: 32, dxFused: 56, dxStart: 70 },
+        // 카드 2: 칼슘 기록
+        c2: { x: 12, y: 248, w: 452, h: 264 },
+        ca: {
+          labelX: 68,
+          swatchX: 19,
+          cols: [colX0, colX0 + colW + colGap, colX0 + 2 * (colW + colGap)],
+          colW,
+          headY1: 285,
+          headY2: 299,
+          stimY: 316,
+          rowTop: 326,
+          rowStep: 36,
+          rowH: 29,
+          axisY: 470,
+          tickY: 486,
+          axisTitleY: 504,
+        },
+        // 카드 3: 시냅스 전달 확대
+        c3: { x: 478, y: 248, w: 232, h: 264 },
+        zm: {
+          titleY: 268,
+          subY: 286,
+          labelX: 533,
+          swatchX: 484,
+          plotX: 539,
+          plotW: 159,
+          rowTop: 326,
+          rowStep: 36,
+          rowH: 29,
+          axisY: 470,
+          tickY: 486,
+          axisTitleY: 504,
+        },
+      }
+    }
+  }
+
+  /* ---- 5. 그리기 도우미 ---- */
+
+  function roundRect(pen, x, y, w, h, r) {
+    pen.beginPath()
+    pen.roundRect(x, y, w, h, r)
+  }
+
+  function drawCard(pen, box, { border = rgba(INK, 0.14), borderWidth = 1 } = {}) {
+    pen.save()
+    pen.shadowColor = 'rgba(28, 52, 56, 0.11)'
+    pen.shadowBlur = 10
+    pen.shadowOffsetY = 2
+    pen.fillStyle = '#FFFFFF'
+    roundRect(pen, box.x, box.y, box.w, box.h, 8)
+    pen.fill()
+    pen.restore()
+
+    pen.save()
+    pen.strokeStyle = border
+    pen.lineWidth = borderWidth
+    roundRect(pen, box.x, box.y, box.w, box.h, 8)
+    pen.stroke()
+    pen.restore()
+  }
+
+  function text(pen, x, y, str, { size = 12, weight = 400, align = 'left', color = INK, alpha = 1 } = {}) {
+    if (alpha <= 0) return
+    pen.save()
+    pen.font = `${weight} ${size}px ${P.font}`
+    pen.textAlign = align
+    pen.textBaseline = 'alphabetic'
+    pen.fillStyle = typeof color === 'string' ? color : rgba(color, alpha)
+    if (typeof color === 'string' && alpha < 1) pen.globalAlpha *= alpha
+    pen.fillText(str, x, y)
+    pen.restore()
+  }
+
+  function pill(pen, x, y, str, { align = 'left', size = 11, fill = 'rgba(45,106,106,0.11)', stroke = rgba(TEAL, 0.35), color = TEAL, alpha = 1 } = {}) {
+    if (alpha <= 0) return
+    pen.save()
+    pen.globalAlpha *= alpha
+    pen.font = `600 ${size}px ${P.font}`
+    const tw = pen.measureText(str).width
+    const padX = 8
+    const h = size + 7
+    const w = tw + padX * 2
+    const left = align === 'right' ? x - w : align === 'center' ? x - w / 2 : x
+    const top = y - size - 2
+    pen.fillStyle = fill
+    pen.strokeStyle = stroke
+    pen.lineWidth = 1
+    roundRect(pen, left, top, w, h, h / 2)
+    pen.fill()
+    pen.stroke()
+    pen.fillStyle = typeof color === 'string' ? color : rgba(color)
+    pen.textAlign = 'left'
+    pen.fillText(str, left + padX, y)
+    pen.restore()
+  }
+
+  function cubicPt(p0, p1, p2, p3, t) {
+    const s = 1 - t
+    return [
+      s * s * s * p0[0] + 3 * s * s * t * p1[0] + 3 * s * t * t * p2[0] + t * t * t * p3[0],
+      s * s * s * p0[1] + 3 * s * s * t * p1[1] + 3 * s * t * t * p2[1] + t * t * t * p3[1],
+    ]
+  }
+
+  function cubicTan(p0, p1, p2, p3, t) {
+    const s = 1 - t
+    const dx = 3 * s * s * (p1[0] - p0[0]) + 6 * s * t * (p2[0] - p1[0]) + 3 * t * t * (p3[0] - p2[0])
+    const dy = 3 * s * s * (p1[1] - p0[1]) + 6 * s * t * (p2[1] - p1[1]) + 3 * t * t * (p3[1] - p2[1])
+    return Math.atan2(dy, dx)
+  }
+
+  /** 부분 베지어 곡선 그리기 (0 -> frac) */
+  function strokePartialBezier(pen, p0, p1, p2, p3, frac, { color, width, outline = true, alpha = 1 } = {}) {
+    if (frac <= 0.005 || alpha <= 0) return null
+    const steps = Math.max(8, Math.ceil(28 * frac))
+    pen.save()
+    pen.globalAlpha *= alpha
+    pen.lineCap = 'round'
+    pen.lineJoin = 'round'
+    const drawPath = () => {
+      pen.beginPath()
+      pen.moveTo(p0[0], p0[1])
+      for (let i = 1; i <= steps; i++) {
+        const pt = cubicPt(p0, p1, p2, p3, (frac * i) / steps)
+        pen.lineTo(pt[0], pt[1])
+      }
+      pen.stroke()
+    }
+    if (outline) {
+      pen.strokeStyle = rgba(INK, 0.72)
+      pen.lineWidth = width + 1.2
+      drawPath()
+    }
+    pen.strokeStyle = rgba(color)
+    pen.lineWidth = width
+    drawPath()
+    pen.restore()
+    const tip = cubicPt(p0, p1, p2, p3, frac)
+    const ang = cubicTan(p0, p1, p2, p3, frac)
+    return { tip, ang }
+  }
+
+  /** Axon 끝의 growth cone (부채꼴 + filopodia) */
+  function drawGrowthCone(pen, x, y, ang, color, scale = 1, alpha = 1) {
+    if (alpha <= 0) return
+    pen.save()
+    pen.globalAlpha *= alpha
+    pen.translate(x, y)
+    pen.rotate(ang)
+    pen.scale(scale, scale)
+    pen.strokeStyle = rgba(INK, 0.78)
+    pen.fillStyle = rgba(color)
+    pen.lineWidth = 0.85
+    pen.beginPath()
+    pen.moveTo(-1, 0)
+    pen.quadraticCurveTo(2.5, -4.2, 6.2, -3.2)
+    pen.quadraticCurveTo(4.6, 0, 6.2, 3.2)
+    pen.quadraticCurveTo(2.5, 4.2, -1, 0)
+    pen.closePath()
+    pen.fill()
+    pen.stroke()
+    // filopodia 세 가닥
+    pen.strokeStyle = rgba(INK, 0.65)
+    pen.lineWidth = 0.75
+    pen.beginPath()
+    pen.moveTo(5.6, -2.5); pen.lineTo(9.2, -4.4)
+    pen.moveTo(5.4, 0); pen.lineTo(9.6, 0)
+    pen.moveTo(5.6, 2.5); pen.lineTo(9.2, 4.4)
+    pen.stroke()
+    pen.restore()
+  }
+
+  /** 성숙기 시냅스 말단 bouton */
+  function drawBouton(pen, x, y, color, r = 2.6, alpha = 1) {
+    if (alpha <= 0) return
+    pen.save()
+    pen.globalAlpha *= alpha
+    pen.fillStyle = rgba(color)
+    pen.strokeStyle = rgba(INK, 0.85)
+    pen.lineWidth = 0.9
+    pen.beginPath()
+    pen.arc(x, y, r, 0, TAU)
+    pen.fill()
+    pen.stroke()
+    pen.restore()
+  }
+
+  /** 오가노이드 몸체(원) */
+  function drawOrganoidBody(pen, x, y, r, region, alpha = 1) {
+    pen.save()
+    pen.globalAlpha *= alpha
+    const g = pen.createRadialGradient(x - r * 0.28, y - r * 0.28, r * 0.1, x, y, r)
+    g.addColorStop(0, '#FFFFFF')
+    g.addColorStop(0.28, rgba(region.tint, 0.92))
+    g.addColorStop(1, rgba(region.tint, 1))
+    pen.fillStyle = g
+    pen.beginPath()
+    pen.arc(x, y, r, 0, TAU)
+    pen.fill()
+    pen.strokeStyle = rgba(INK, 0.62)
+    pen.lineWidth = 1.25
+    pen.stroke()
+    pen.restore()
+  }
+
+  /** 영역별 대표 뉴런 그리기 (chapter26_figure3 형태 기반) */
+  function drawNeuron(pen, idx, x, y, scale, glow = 0, { showReceptor = false, alpha = 1 } = {}) {
+    const reg = REGIONS[idx]
+    pen.save()
+    pen.globalAlpha *= alpha
+    pen.translate(x, y)
+
+    // 발화 / 칼슘 고유색 후광 (노란 형광 미사용, 각 영역 고유색만 사용)
+    if (glow > 0.01) {
+      const hr = (14 + 9 * glow) * scale
+      const g = pen.createRadialGradient(0, 0, 2 * scale, 0, 0, hr)
+      g.addColorStop(0, rgba(reg.color, 0.52 * glow))
+      g.addColorStop(0.55, rgba(reg.color, 0.26 * glow))
+      g.addColorStop(1, rgba(reg.color, 0))
+      pen.fillStyle = g
+      pen.beginPath()
+      pen.arc(0, 0, hr, 0, TAU)
+      pen.fill()
+    }
+
+    pen.scale(scale, scale)
+    pen.strokeStyle = rgba(INK, 0.85)
+    pen.lineCap = 'round'
+    pen.lineJoin = 'round'
+
+    if (idx === 0) {
+      // hSeO: pseudounipolar sensory neuron (둥근 soma + 줄기 1개 갈라짐)
+      const sx = -8
+      const sy = 5
+      // 줄기와 분지
+      pen.strokeStyle = rgba(INK, 0.8)
+      pen.lineWidth = 2.8
+      pen.beginPath()
+      pen.moveTo(sx + 6, sy - 2)
+      pen.quadraticCurveTo(-1, sy - 4, 2, -2)
+      pen.moveTo(2, -2)
+      pen.quadraticCurveTo(-8, -11, -19, -15) // 말초 가지 (P2X3 receptor 방향)
+      pen.moveTo(2, -2)
+      pen.lineTo(10, -2) // 중추 측 출발
+      pen.stroke()
+
+      pen.strokeStyle = rgba(reg.color)
+      pen.lineWidth = 1.65
+      pen.stroke()
+
+      // P2X3 receptor 표지 (말초 가지 끝과 막 가장자리)
+      if (showReceptor) {
+        pen.fillStyle = rgba(TEAL)
+        pen.strokeStyle = rgba(INK, 0.9)
+        pen.lineWidth = 0.75
+        for (const [rx, ry] of [[-21, -16.5], [-17.5, -19.5]]) {
+          pen.beginPath()
+          pen.arc(rx, ry, 2.3, 0, TAU)
+          pen.fill()
+          pen.stroke()
+        }
+      }
+
+      // 둥근 soma
+      pen.fillStyle = rgba(reg.color)
+      pen.strokeStyle = rgba(INK, 0.88)
+      pen.lineWidth = 1.15
+      pen.beginPath()
+      pen.arc(sx, sy, 6.8, 0, TAU)
+      pen.fill()
+      pen.stroke()
+      // 핵
+      pen.fillStyle = rgba(reg.outline, 0.72)
+      pen.beginPath()
+      pen.arc(sx, sy, 2.6, 0, TAU)
+      pen.fill()
+    } else if (idx === 1 || idx === 2) {
+      // hdSpO / hDiO: multipolar projection neuron (별 모양 soma + 왼쪽 dendrite)
+      const arms = [
+        [-14, -9], [-16, 0], [-14, 9],
+        [-7, -13], [-7, 13], [6, -10], [6, 10],
+      ]
+      pen.strokeStyle = rgba(INK, 0.78)
+      pen.lineWidth = 2.4
+      pen.beginPath()
+      for (const [ax, ay] of arms) {
+        pen.moveTo(0, 0)
+        pen.quadraticCurveTo(ax * 0.55, ay * 0.45, ax, ay)
+      }
+      pen.stroke()
+      pen.strokeStyle = rgba(reg.color)
+      pen.lineWidth = 1.35
+      pen.stroke()
+
+      // 다극성 soma
+      pen.fillStyle = rgba(reg.color)
+      pen.strokeStyle = rgba(INK, 0.88)
+      pen.lineWidth = 1.1
+      pen.beginPath()
+      const pts = 6
+      for (let i = 0; i < pts; i++) {
+        const a0 = (i / pts) * TAU
+        const a1 = ((i + 0.5) / pts) * TAU
+        const p0 = [Math.cos(a0) * 7.8, Math.sin(a0) * 7.8]
+        const p1 = [Math.cos(a1) * 5.0, Math.sin(a1) * 5.0]
+        if (i === 0) pen.moveTo(p0[0], p0[1])
+        else pen.lineTo(p0[0], p0[1])
+        pen.lineTo(p1[0], p1[1])
+      }
+      pen.closePath()
+      pen.fill()
+      pen.stroke()
+
+      pen.fillStyle = '#FFFFFF'
+      pen.globalAlpha *= 0.55
+      pen.beginPath()
+      pen.arc(0, 0, 2.4, 0, TAU)
+      pen.fill()
+    } else {
+      // hCO: cortical pyramidal excitatory neuron (세모 soma + apical dendrite + basal dendrite)
+      const branches = [
+        [[0, -6], [0, -18]],
+        [[0, -14], [-6, -20]],
+        [[0, -14], [6, -20]],
+        [[-5, 6], [-15, 11]],
+        [[-6, 1], [-16, 0]],
+        [[-5, -2], [-14, -8]],
+        [[5, 6], [14, 10]],
+        [[0, 7], [0, 15]],
+      ]
+      pen.strokeStyle = rgba(INK, 0.78)
+      pen.lineWidth = 2.3
+      pen.beginPath()
+      for (const [a, b] of branches) {
+        pen.moveTo(a[0], a[1])
+        pen.lineTo(b[0], b[1])
+      }
+      pen.stroke()
+      pen.strokeStyle = rgba(reg.color)
+      pen.lineWidth = 1.3
+      pen.stroke()
+
+      // 세모 soma
+      pen.fillStyle = rgba(reg.color)
+      pen.strokeStyle = rgba(INK, 0.88)
+      pen.lineWidth = 1.15
+      pen.beginPath()
+      pen.moveTo(0, -9)
+      pen.lineTo(7.5, 7)
+      pen.quadraticCurveTo(0, 9.5, -7.5, 7)
+      pen.closePath()
+      pen.fill()
+      pen.stroke()
+
+      pen.fillStyle = '#FCD9D3'
+      pen.beginPath()
+      pen.arc(0, 2.5, 2.3, 0, TAU)
+      pen.fill()
+    }
+    pen.restore()
+  }
+
+  /** 경계 상단 작은 청록 전달 화살표 (완성 정지 화면용) */
+  function drawBoundaryArrow(pen, x, y, alpha) {
+    if (alpha <= 0) return
+    pen.save()
+    pen.globalAlpha *= alpha
+    pen.strokeStyle = rgba(TEAL)
+    pen.fillStyle = rgba(TEAL)
+    pen.lineWidth = 1.6
+    pen.lineCap = 'round'
+    pen.beginPath()
+    pen.moveTo(x - 7, y)
+    pen.lineTo(x + 4, y)
+    pen.stroke()
+    pen.beginPath()
+    pen.moveTo(x + 8, y)
+    pen.lineTo(x + 2, y - 3.6)
+    pen.lineTo(x + 2, y + 3.6)
+    pen.closePath()
+    pen.fill()
+    pen.restore()
+  }
+
+  /* ---- 6. 카드 1: 배양 조직 카드 ---- */
+
+  function getSimState(time) {
+    // 현재 시각에서 활성화된 칼슘 열과 모의 시각 simT를 계산한다.
+    if (time < T.mature1) {
+      return { stage: 'growth', activeCol: -1, simT: 0, zoomRelMs: -1, isStill: false }
+    }
+    if (time < T.mature2) {
+      const f = clamp((time - T.mature1) / (T.mature2 - T.mature1 - 0.2))
+      return { stage: 'sep', activeCol: 0, simT: f * SIM_T, zoomRelMs: -1, isStill: false }
+    }
+    if (time < T.mature3) {
+      const f = clamp((time - T.mature2) / (T.mature3 - T.mature2 - 0.2))
+      return { stage: 'atp', activeCol: 1, simT: f * SIM_T, zoomRelMs: -1, isStill: false }
+    }
+    if (time < T.zoom) {
+      // 22.0~23.2: 0 -> 5.0 s, 23.2~23.8: 5.0 -> ZOOM_T0 (5.0655 s)
+      const simT =
+        time < 23.2
+          ? 5.0 * clamp((time - T.mature3) / (23.2 - T.mature3))
+          : mix(5.0, ZOOM_T0, clamp((time - 23.2) / (T.zoom - 23.2)))
+      return { stage: 'uncage_pre', activeCol: 2, simT, zoomRelMs: -1, isStill: false }
+    }
+    if (time < T.resume) {
+      const f = clamp((time - T.zoom) / (T.resume - T.zoom))
+      return {
+        stage: 'zoom',
+        activeCol: 2,
+        simT: ZOOM_T0 + f * ZOOM_SPAN,
+        zoomRelMs: f * 150,
+        isStill: false,
+      }
+    }
+    if (time < T.still) {
+      const f = clamp((time - T.resume) / (T.still - T.resume - 0.15))
+      return {
+        stage: 'uncage_post',
+        activeCol: 2,
+        simT: mix(ZOOM_T1, SIM_T, f),
+        zoomRelMs: 150,
+        isStill: false,
+      }
+    }
+    return { stage: 'still', activeCol: -1, simT: SIM_T, zoomRelMs: 150, isStill: true }
+  }
+
+  /** 특정 simT에서의 보간 칼슘 값 */
+  function sampleCa(sim, regionIdx, simT) {
+    const arr = sim.caFrames[regionIdx]
+    if (simT <= arr[0][0]) return arr[0][1]
+    for (let i = 1; i < arr.length; i++) {
+      if (simT <= arr[i][0]) {
+        const f = (simT - arr[i - 1][0]) / (arr[i][0] - arr[i - 1][0])
+        return mix(arr[i - 1][1], arr[i][1], f)
+      }
+    }
+    return arr[arr.length - 1][1]
+  }
+
+  function paintCultureCard(pen, time, st) {
+    const { narrow, c1, bath, org, cmp } = P
+    drawCard(pen, c1)
+
+    // 상태 표시줄 및 배양액/자극 표지
+    const day = time < T.grow ? 0 : time < T.mature1 ? 28 * clamp((time - T.grow) / (T.mature1 - T.grow)) : 28
+    const dayInt = Math.round(day)
+
+    let stageLabel = ''
+    let bathLabel = ''
+    let bathFillAlpha = 0
+    let isCagedBath = false
+
+    if (time < T.grow) {
+      stageLabel = '조립과 axon 성장 (0→28일)'
+      bathLabel = '융합 후 0일'
+    } else if (time < T.mature1) {
+      stageLabel = '조립과 axon 성장 (0→28일)'
+      bathLabel = `융합 후 ${dayInt}일`
+    } else if (time < T.mature2) {
+      stageLabel = '성숙기: 따로 키운 대조 (74~99일)'
+      const stimOn = phase(st.simT, 4.9, 5.8)
+      bathLabel = stimOn > 0.1 ? 'αβ-MeATP (배양액 전체)' : '따로 키운 비융합 대조'
+      bathFillAlpha = stimOn
+    } else if (time < T.mature3) {
+      stageLabel = '성숙기: 융합 hASA (74~99일)'
+      const stimOn = phase(st.simT, 4.9, 5.8)
+      bathLabel = stimOn > 0.1 ? 'αβ-MeATP (배양액 전체)' : '성숙한 융합 hASA'
+      bathFillAlpha = stimOn
+    } else if (time < T.still) {
+      stageLabel = '성숙기: 융합 hASA (74~99일)'
+      bathLabel = 'caged glutamate 배양액'
+      isCagedBath = true
+      bathFillAlpha = 0.55
+    } else {
+      stageLabel = '완성 비교'
+      bathLabel = '성숙한 융합 hASA (경로 순서)'
+    }
+
+    // 상단 표시줄(넓은 배치는 캔버스 헤더에 상태 표지, 좁은 배치는 카드 1 첫 줄에 상태 표지)
+    if (narrow) {
+      pill(pen, c1.x + 10, c1.y + 18, stageLabel, { size: 11 })
+      text(pen, c1.x + 12, c1.y + 39, bathLabel, { size: 11, weight: 600, color: isCagedBath ? [56, 86, 134] : INK })
+      if (time >= T.grow && time < T.mature1) {
+        const bx = c1.x + 110
+        const bw = 110
+        const by = c1.y + 32
+        pen.fillStyle = rgba(INK, 0.12)
+        roundRect(pen, bx, by, bw, 5, 2.5); pen.fill()
+        pen.fillStyle = rgba(TEAL)
+        roundRect(pen, bx, by, bw * (day / 28), 5, 2.5); pen.fill()
+        text(pen, bx + bw + 6, c1.y + 39, '0→28일', { size: 11, color: rgba(INK, 0.72) })
+      }
+    } else {
+      pill(pen, P.W - 76, 22, stageLabel, { align: 'right', size: 11 })
+      // 카드 1 주 구역 상단 줄
+      const leftSub =
+        time < T.mature1
+          ? `융합 후 ${dayInt}일`
+          : time < T.mature2
+          ? '따로 키운 비융합 대조'
+          : time < T.still
+          ? '성숙한 융합 hASA'
+          : '성숙한 융합 hASA (경로 순서)'
+      text(pen, bath.x, 54, leftSub, { size: 12, weight: 700 })
+      if (time >= T.grow && time < T.mature1) {
+        const bx = bath.x + 92
+        const bw = 116
+        const by = 47
+        pen.fillStyle = rgba(INK, 0.12)
+        roundRect(pen, bx, by, bw, 5.5, 3); pen.fill()
+        pen.fillStyle = rgba(TEAL)
+        roundRect(pen, bx, by, bw * (day / 28), 5.5, 3); pen.fill()
+        text(pen, bx + bw + 8, 54, '0→28일', { size: 11, color: rgba(INK, 0.72) })
+      } else if (time >= T.mature1 && time < T.still) {
+        const showPill =
+          (time < T.mature3 && bathFillAlpha > 0.05) || (time >= T.mature3 && time < T.still)
+        if (showPill) {
+          pill(pen, bath.x + bath.w, 54, bathLabel, {
+            align: 'right',
+            size: 11,
+            fill: isCagedBath ? 'rgba(92,126,178,0.14)' : rgba(MEDIUM, 1),
+            stroke: isCagedBath ? rgba(LIGHT405, 0.5) : rgba(TEAL, 0.35),
+            color: isCagedBath ? [56, 86, 134] : TEAL,
+            alpha: isCagedBath ? 1 : bathFillAlpha,
+          })
+        }
+      }
+      // 세로 구분선
+      pen.strokeStyle = rgba(INK, 0.14)
+      pen.lineWidth = 1
+      pen.beginPath()
+      pen.moveTo(P.divX, c1.y + 12)
+      pen.lineTo(P.divX, c1.y + c1.h - 12)
+      pen.stroke()
+    }
+
+    // 배양 챔버 바탕
+    pen.save()
+    pen.fillStyle = '#FAFCFC'
+    roundRect(pen, bath.x, bath.y, bath.w, bath.h, 8)
+    pen.fill()
+    if (bathFillAlpha > 0.01) {
+      pen.fillStyle = rgba(MEDIUM, isCagedBath ? 0.65 : bathFillAlpha)
+      roundRect(pen, bath.x, bath.y, bath.w, bath.h, 8)
+      pen.fill()
+      // 배양액 분자 점 (αβ-MeATP 전체 확산 또는 caged glutamate 균일 분포)
+      pen.fillStyle = isCagedBath ? rgba(LIGHT405, 0.25) : rgba(TEAL, 0.22 * bathFillAlpha)
+      for (const [ux, uy, sr] of BATH_DOTS) {
+        const px = bath.x + 12 + ux * (bath.w - 24)
+        const py = bath.y + 10 + uy * (bath.h - 20)
+        pen.beginPath()
+        pen.arc(px, py, 1.5 * sr, 0, TAU)
+        pen.fill()
+      }
+    }
+    pen.strokeStyle = rgba(INK, 0.16)
+    pen.lineWidth = 1
+    roundRect(pen, bath.x, bath.y, bath.w, bath.h, 8)
+    pen.stroke()
+    pen.restore()
+
+    // 네 오가노이드의 중심 좌표 계산
+    let dx
+    if (time < T.grow) {
+      const f = phase(time, 0.3, 2.9)
+      dx = mix(org.dxStart, org.dxFused, f)
+    } else if (time >= T.mature1 && time < T.mature2) {
+      const sepIn = phase(time, T.mature1, T.mature1 + 0.55)
+      const sepOut = phase(time, T.mature2 - 0.35, T.mature2)
+      dx = mix(org.dxFused, org.dxSep, sepIn * (1 - sepOut))
+    } else {
+      dx = org.dxFused
+    }
+
+    const xs = [-1.5, -0.5, 0.5, 1.5].map((m) => org.cx + m * dx)
+    const oy = org.y
+    const r = org.r
+    const neuronScale = narrow ? 0.72 : 0.94
+
+    // 오가노이드 몸체
+    for (let i = 0; i < 4; i++) {
+      drawOrganoidBody(pen, xs[i], oy, r, REGIONS[i])
+    }
+
+    // 405 nm 빛 원뿔 (3열 자극 구간: simT 5.0~6.3 s)
+    const lightOn =
+      (st.stage === 'uncage_pre' || st.stage === 'zoom' || st.stage === 'uncage_post') &&
+      st.simT >= 5.0 &&
+      st.simT <= 6.35
+    const lightAlpha = lightOn
+      ? phase(st.simT, 5.0, 5.03) * (1 - phase(st.simT, 6.22, 6.35))
+      : 0
+    if (lightAlpha > 0.01) {
+      const bx0 = xs[0]
+      const coneTopY = bath.y + 2
+      pen.save()
+      pen.globalAlpha = lightAlpha
+      pen.fillStyle = rgba(LIGHT405, 0.24)
+      pen.strokeStyle = rgba(LIGHT405, 0.85)
+      pen.lineWidth = 1.2
+      pen.beginPath()
+      pen.moveTo(bx0 - 9, coneTopY)
+      pen.lineTo(bx0 + 9, coneTopY)
+      pen.lineTo(bx0 + r * 0.76, oy + r * 0.35)
+      pen.lineTo(bx0 - r * 0.76, oy + r * 0.35)
+      pen.closePath()
+      pen.fill()
+      pen.stroke()
+
+      // hSeO 내부에서만 풀리는 uncaged glutamate 점
+      pen.fillStyle = rgba(LIGHT405, 0.88)
+      const pulse = st.stage === 'zoom' ? st.zoomRelMs / 150 : (st.simT - 5.0) / 1.3
+      for (const [ux, uy, seedPhase] of UNCAGE_DOTS) {
+        const drift = (pulse * 0.55 + seedPhase) % 1
+        const px = bx0 + ux * r * 0.72
+        const py = oy + uy * r * 0.65 - drift * 4
+        pen.beginPath()
+        pen.arc(px, py, 1.8, 0, TAU)
+        pen.fill()
+      }
+      pen.restore()
+
+      // 직접 이름표: 405 nm 빛 (원 바깥 상단 여백에 배치, 원뿔 오른쪽 테두리와 6~7 px 여유 확보)
+      text(pen, bx0 + 20, bath.y + (narrow ? 14 : 16), '405 nm 빛', {
+        size: 11,
+        weight: 600,
+        color: [56, 86, 134],
+        alpha: lightAlpha,
+      })
+    }
+
+    // 영역 간 axon 다발 계산 및 그리기
+    const showAxons = time >= T.grow && !(time >= T.mature1 && time < T.mature2)
+    const isGrowthPhase = time >= T.grow && time < T.mature1
+    const fwdFrac = isGrowthPhase ? growTarget(day) : 1
+    const backFrac = isGrowthPhase ? growBack(day) : 0.22
+    const matureSyn = time >= T.mature2 ? 1 : 0
+
+    // 각 경계(0: hSeO->hdSpO, 1: hdSpO->hDiO, 2: hDiO->hCO)의 3가닥 경로 저장
+    const fwdPaths = [[], [], []]
+    if (showAxons) {
+      const yOffsets = narrow ? [-7.5, -1, 5.5] : [-10, -2, 6]
+      const endOffsets = narrow ? [-6.5, 0, 6.5] : [-8.5, 0, 8.5]
+      const startOffX = r * 0.22
+      const targetOffX = r * 0.30
+
+      // 1) 반대 방향 짧은 보라 axon 1가닥 (hdSpO -> hSeO, 경계 아래쪽으로 경로 분리)
+      {
+        const yBack = oy + (narrow ? 11.5 : 15.5)
+        const p0 = [xs[1] - r * 0.14, oy + (narrow ? 6 : 8)]
+        const p3 = [xs[0] + r * 0.10, yBack]
+        const p1 = [mix(p0[0], p3[0], 0.35), yBack + 1]
+        const p2 = [mix(p0[0], p3[0], 0.72), yBack + 2]
+        const res = strokePartialBezier(pen, p0, p1, p2, p3, clamp(backFrac / 0.22) * 0.56, {
+          color: REGIONS[1].color,
+          width: narrow ? 1.3 : 1.55,
+          alpha: 0.9,
+        })
+        if (res && isGrowthPhase && backFrac > 0.02) {
+          drawGrowthCone(pen, res.tip[0], res.tip[1], res.ang, REGIONS[1].color, narrow ? 0.52 : 0.65)
+        }
+      }
+
+      // 2) 표적 방향 3가닥 axon 다발 (경계 0, 1, 2)
+      for (let b = 0; b < 3; b++) {
+        const reg = REGIONS[b]
+        for (let k = 0; k < 3; k++) {
+          const p0 = [xs[b] + startOffX, oy + (b === 0 ? -1.5 : 0)]
+          const p3 = [xs[b + 1] - targetOffX, oy + endOffsets[k]]
+          const midX = (xs[b] + xs[b + 1]) / 2
+          const p1 = [mix(p0[0], midX, 0.75), oy + yOffsets[k]]
+          const p2 = [mix(midX, p3[0], 0.35), oy + yOffsets[k]]
+          fwdPaths[b].push([p0, p1, p2, p3])
+
+          const res = strokePartialBezier(pen, p0, p1, p2, p3, fwdFrac, {
+            color: reg.color,
+            width: narrow ? 1.55 : 1.9,
+          })
+          if (res) {
+            if (isGrowthPhase && fwdFrac > 0.03) {
+              drawGrowthCone(pen, res.tip[0], res.tip[1], res.ang, reg.color, narrow ? 0.62 : 0.78)
+            } else if (matureSyn > 0) {
+              drawBouton(pen, res.tip[0], res.tip[1], reg.color, narrow ? 2.1 : 2.6, matureSyn)
+            }
+          }
+        }
+      }
+    }
+
+    // 발화 / 칼슘 후광 세기 계산 (완성 정지 화면에서는 잔류 후광 0)
+    const glows = [0, 0, 0, 0]
+    const stillFade = 1 - phase(time, T.still, T.still + 0.5)
+    if (st.stage === 'sep' || st.stage === 'atp' || st.stage === 'uncage_post') {
+      const sim = st.stage === 'sep' ? SIM.sep : st.stage === 'atp' ? SIM.atp : SIM.uncage
+      for (let i = 0; i < 4; i++) {
+        const caVal = sampleCa(sim, i, st.simT)
+        glows[i] = clamp(caVal / (CA_SCALE * 0.75)) * stillFade
+      }
+    } else if (st.stage === 'zoom') {
+      for (let i = 0; i < 4; i++) {
+        const spMs = ZOOM_SPIKES[i]
+        if (spMs !== null && st.zoomRelMs >= spMs) {
+          const dtMs = st.zoomRelMs - spMs
+          glows[i] = Math.exp(-dtMs / 24)
+        }
+      }
+    }
+
+    // 네 대표 뉴런 그리기
+    const showP2X3 = time >= T.mature1 && time < T.mature3
+    for (let i = 0; i < 4; i++) {
+      drawNeuron(pen, i, xs[i], oy, neuronScale, glows[i], { showReceptor: i === 0 && showP2X3 })
+    }
+
+    // P2X3 receptor 지시선 표지 (1열과 2열에 표시, hSeO 원 바깥 상단 여백)
+    if (showP2X3) {
+      const pAlpha = phase(time, T.mature1 + 0.25, T.mature1 + 0.65) * (1 - phase(time, T.mature3 - 0.25, T.mature3))
+      const rx = xs[0] - 19 * neuronScale
+      const ry = oy - 18 * neuronScale
+      const lx = narrow ? bath.x + 8 : bath.x + 12
+      const ly = bath.y + (narrow ? 14 : 17)
+      pen.save()
+      pen.font = `600 11px ${P.font}`
+      const tw = pen.measureText('P2X3 receptor').width
+      pen.globalAlpha = pAlpha
+      pen.strokeStyle = rgba(TEAL, 0.82)
+      pen.lineWidth = 1.05
+      pen.beginPath()
+      if (rx > lx + tw + 6) {
+        pen.moveTo(lx + tw + 4, ly - 3)
+        pen.lineTo(rx, ly - 3)
+        pen.lineTo(rx, ry - 4)
+      } else {
+        const ax = clamp((rx - lx) / tw) * tw + lx
+        pen.moveTo(ax, ly + 4)
+        pen.lineTo(rx, ry - 4)
+      }
+      pen.stroke()
+      pen.restore()
+      text(pen, lx, ly, 'P2X3 receptor', { size: 11, weight: 600, color: TEAL, alpha: pAlpha })
+    }
+
+    // 시냅스 전달 감속 확대 중 axon을 따라 이동하는 신호 점 (보내는 영역 고유색)
+    if (st.stage === 'zoom') {
+      for (let b = 0; b < 3; b++) {
+        const ev = ZOOM_SYN[b]
+        if (!ev) continue
+        if (st.simT >= ev.depart && st.simT <= ev.arrive + 0.004) {
+          const prog = clamp((st.simT - ev.depart) / (ev.arrive - ev.depart))
+          const reg = REGIONS[b]
+          for (const path of fwdPaths[b]) {
+            const pt = cubicPt(path[0], path[1], path[2], path[3], prog)
+            pen.save()
+            pen.fillStyle = rgba(reg.color, 0.32)
+            pen.beginPath()
+            pen.arc(pt[0], pt[1], narrow ? 5.6 : 6.6, 0, TAU)
+            pen.fill()
+            pen.fillStyle = rgba(reg.color)
+            pen.strokeStyle = rgba(INK, 0.92)
+            pen.lineWidth = 1.1
+            pen.beginPath()
+            pen.arc(pt[0], pt[1], narrow ? 3.1 : 3.7, 0, TAU)
+            pen.fill()
+            pen.stroke()
+            pen.restore()
+          }
+        }
+      }
+    }
+
+    // 완성 정지 화면: 경계 상단 여백에 작은 청록 전달 화살표 3개 (axon과 경로 분리)
+    const arrowAlpha = phase(time, T.still, T.still + 0.5)
+    if (arrowAlpha > 0) {
+      const ay = oy - r + (narrow ? 2 : 3)
+      for (let b = 0; b < 3; b++) {
+        drawBoundaryArrow(pen, (xs[b] + xs[b + 1]) / 2, ay, arrowAlpha)
+      }
+    }
+
+    // 두 줄 영역 이름표 (hSeO / 감각, hdSpO / 척수, hDiO / thalamus, hCO / 피질)
+    const labelY1 = oy + r + (narrow ? 15 : 17)
+    const labelY2 = labelY1 + (narrow ? 14 : 15)
+    for (let i = 0; i < 4; i++) {
+      text(pen, xs[i], labelY1, REGIONS[i].id, { size: narrow ? 11.5 : 12, weight: 700, align: 'center' })
+      text(pen, xs[i], labelY2, REGIONS[i].sub, { size: 11, weight: 400, align: 'center', color: rgba(INK, 0.78) })
+    }
+
+    /* ---- 비교 구역: 직접 부착 대조 (hSeO–hCO) ---- */
+    const cmpAlpha =
+      time < T.mature1
+        ? 1
+        : time < T.still
+        ? mix(1, 0.55, phase(time, T.mature1, T.mature1 + 0.5))
+        : mix(0.55, 1, phase(time, T.still, T.still + 0.5))
+
+    pen.save()
+    pen.globalAlpha = cmpAlpha
+
+    const cmpDx = time < T.grow ? mix(cmp.dxStart, cmp.dxFused, phase(time, 0.3, 2.9)) : cmp.dxFused
+    const cxs = [cmp.cx - cmpDx / 2, cmp.cx + cmpDx / 2]
+    const cr = cmp.r
+    const cy = cmp.yOrg
+    const cmpNeuronScale = narrow ? 0.52 : 0.74
+
+    if (narrow) {
+      // 가로 구분선
+      pen.strokeStyle = rgba(INK, 0.14)
+      pen.lineWidth = 1
+      pen.beginPath()
+      pen.moveTo(c1.x + 12, 217)
+      pen.lineTo(c1.x + c1.w - 12, 217)
+      pen.stroke()
+
+      pen.fillStyle = '#FAFCFC'
+      pen.strokeStyle = rgba(INK, 0.16)
+      roundRect(pen, cmp.x, cmp.y, cmp.w, cmp.h, 7)
+      pen.fill()
+      pen.stroke()
+
+      drawOrganoidBody(pen, cxs[0], cy, cr, REGIONS[0])
+      drawOrganoidBody(pen, cxs[1], cy, cr, REGIONS[3])
+    } else {
+      text(pen, cmp.cx, 54, '직접 부착 대조', { size: 12, weight: 700, align: 'center' })
+      pen.fillStyle = '#FAFCFC'
+      pen.strokeStyle = rgba(INK, 0.16)
+      pen.lineWidth = 1
+      roundRect(pen, cmp.x, cmp.y, cmp.w, cmp.h, 8)
+      pen.fill()
+      pen.stroke()
+
+      drawOrganoidBody(pen, cxs[0], cy, cr, REGIONS[0])
+      drawOrganoidBody(pen, cxs[1], cy, cr, REGIONS[3])
+    }
+
+    // hSeO -> hCO 짧은 axon 1가닥 (14일에서 0.16에 멈추고 28일까지 정체)
+    if (time >= T.grow) {
+      const df = isGrowthPhase ? growDirect(day) : 0.16
+      const p0 = [cxs[0] + cr * 0.22, cy - 1]
+      const p3 = [cxs[1] - cr * 0.24, cy - 1]
+      // 경계를 겨우 넘도록 0.16 -> 전체 거리의 약 0.52 지점(경계에서 조금 넘은 자리)에 정지
+      const span = 0.56 * (df / 0.16)
+      const p1 = [mix(p0[0], p3[0], 0.35), cy - 3]
+      const p2 = [mix(p0[0], p3[0], 0.68), cy + 1]
+      const res = strokePartialBezier(pen, p0, p1, p2, p3, span, {
+        color: REGIONS[0].color,
+        width: narrow ? 1.35 : 1.65,
+      })
+      if (res && isGrowthPhase && df > 0.02) {
+        drawGrowthCone(pen, res.tip[0], res.tip[1], res.ang, REGIONS[0].color, narrow ? 0.5 : 0.65)
+      }
+    }
+
+    drawNeuron(pen, 0, cxs[0], cy, cmpNeuronScale, 0)
+    drawNeuron(pen, 3, cxs[1], cy, cmpNeuronScale, 0)
+
+    const stallNoteAlpha = phase(time, T.grow + 3.2, T.grow + 4.2) // 14일 부근부터 표시
+    if (narrow) {
+      text(pen, cxs[0], cy + cr + 13, 'hSeO', { size: 11, weight: 700, align: 'center' })
+      text(pen, cxs[1], cy + cr + 13, 'hCO', { size: 11, weight: 700, align: 'center' })
+      text(pen, cmp.textX, cmp.y + 26, '직접 부착 대조', { size: 11.5, weight: 700 })
+      text(pen, cmp.textX, cmp.y + 44, 'projection 거의 늘지 않음', {
+        size: 11,
+        weight: 400,
+        color: rgba(INK, 0.8),
+        alpha: stallNoteAlpha,
+      })
+    } else {
+      text(pen, cxs[0], cy + cr + 16, 'hSeO', { size: 11.5, weight: 700, align: 'center' })
+      text(pen, cxs[0], cy + cr + 30, '감각', { size: 11, weight: 400, align: 'center', color: rgba(INK, 0.78) })
+      text(pen, cxs[1], cy + cr + 16, 'hCO', { size: 11.5, weight: 700, align: 'center' })
+      text(pen, cxs[1], cy + cr + 30, '피질', { size: 11, weight: 400, align: 'center', color: rgba(INK, 0.78) })
+      text(pen, cmp.cx, cmp.y + cmp.h - 11, 'projection 거의 늘지 않음', {
+        size: 11,
+        weight: 600,
+        align: 'center',
+        color: rgba(INK, 0.82),
+        alpha: stallNoteAlpha,
+      })
+    }
+
+    pen.restore()
+  }
+
+  /* ---- 7. 카드 2: 초 단위 칼슘 반응 기록 (0~25 s) ---- */
+
+  function paintCalciumCard(pen, time, st) {
+    const { narrow, c2, ca } = P
+    drawCard(pen, c2)
+
+    text(pen, c2.x + (narrow ? 10 : 12), c2.y + 20, '칼슘 반응 기록 (초 단위)', {
+      size: narrow ? 12 : 12.5,
+      weight: 700,
+    })
+
+    const headers = [
+      ['1. 따로 키운', 'αβ-MeATP'],
+      ['2. hASA', 'αβ-MeATP'],
+      ['3. hASA', 'hSeO 405 nm'],
+    ]
+    const sims = [SIM.sep, SIM.atp, SIM.uncage]
+
+    // 행 이름표 (왼쪽)
+    for (let i = 0; i < 4; i++) {
+      const yMid = ca.rowTop + i * ca.rowStep + ca.rowH * 0.56
+      pen.fillStyle = rgba(REGIONS[i].color)
+      pen.strokeStyle = rgba(INK, 0.75)
+      pen.lineWidth = 0.8
+      pen.beginPath()
+      pen.arc(ca.swatchX + 3, yMid - 4, narrow ? 3.1 : 3.5, 0, TAU)
+      pen.fill()
+      pen.stroke()
+      text(pen, ca.labelX, yMid, REGIONS[i].id, { size: narrow ? 11 : 11.5, weight: 600, align: 'right' })
+    }
+
+    // 열별 그리기
+    const plotBottom = ca.rowTop + 3 * ca.rowStep + ca.rowH
+    for (let c = 0; c < 3; c++) {
+      const cx = ca.cols[c]
+      const cw = ca.colW
+      const isActive = st.activeCol === c
+      const isDone =
+        (c === 0 && time >= T.mature2) ||
+        (c === 1 && time >= T.mature3) ||
+        (c === 2 && time >= T.still)
+      const colSimT = isDone ? SIM_T : isActive ? st.simT : -1
+
+      // 열 머리글
+      const headAlpha = colSimT >= 0 || st.isStill ? 1 : 0.72
+      text(pen, cx + cw / 2, ca.headY1, headers[c][0], {
+        size: narrow ? 11 : 11.5,
+        weight: 700,
+        align: 'center',
+        color: isActive ? TEAL : INK,
+        alpha: headAlpha,
+      })
+      text(pen, cx + cw / 2, ca.headY2, headers[c][1], {
+        size: 11,
+        weight: 400,
+        align: 'center',
+        color: isActive ? TEAL : rgba(INK, 0.78),
+        alpha: headAlpha,
+      })
+
+      // 각 행 배경 트랙과 자극 바탕
+      const x5 = cx + (5.0 / SIM_T) * cw
+      const x63 = cx + (6.3 / SIM_T) * cw
+      const stimShown = colSimT >= 5.0 || isDone
+
+      for (let i = 0; i < 4; i++) {
+        const ry = ca.rowTop + i * ca.rowStep
+        // 기본 옅은 테두리/기준선
+        pen.fillStyle = '#FAFBFB'
+        pen.fillRect(cx, ry, cw, ca.rowH)
+
+        // 자극 바탕: 1, 2열은 t>=5s 하늘색 배양액, 3열은 5.0~6.3s 405 nm 청남색 띠
+        if (stimShown) {
+          if (c < 2) {
+            pen.fillStyle = rgba(MEDIUM, 0.92)
+            pen.fillRect(x5, ry, cx + cw - x5, ca.rowH)
+          } else {
+            pen.fillStyle = rgba(LIGHT405, 0.24)
+            pen.fillRect(x5, ry, Math.max(4, x63 - x5), ca.rowH)
+          }
+        }
+
+        // 기준선
+        pen.strokeStyle = rgba(INK, 0.2)
+        pen.lineWidth = 0.8
+        pen.beginPath()
+        pen.moveTo(cx, ry + ca.rowH - 2)
+        pen.lineTo(cx + cw, ry + ca.rowH - 2)
+        pen.stroke()
+      }
+
+      // 자극 시점 수직 점선과 표지
+      if (stimShown) {
+        pen.save()
+        if (c < 2) {
+          pen.strokeStyle = rgba(TEAL, 0.65)
+          pen.lineWidth = 1
+          pen.setLineDash([2.5, 2.5])
+          pen.beginPath()
+          pen.moveTo(x5, ca.rowTop - 3)
+          pen.lineTo(x5, plotBottom)
+          pen.stroke()
+          pen.setLineDash([])
+          text(pen, x5, ca.stimY, '투입', { size: 11, weight: 600, align: 'center', color: TEAL })
+        } else {
+          pen.strokeStyle = rgba(LIGHT405, 0.78)
+          pen.lineWidth = 1
+          pen.beginPath()
+          pen.moveTo(x5, ca.rowTop - 3)
+          pen.lineTo(x5, plotBottom)
+          pen.stroke()
+          text(pen, cx, ca.stimY, '405 nm', {
+            size: 11,
+            weight: 600,
+            align: 'left',
+            color: [56, 86, 134],
+          })
+        }
+        pen.restore()
+      }
+
+      // 칼슘 곡선 그리기 (이미 촬영된 프레임 <= colSimT까지만 인과적으로 표시하고 클립을 cx+clipW에 정확히 맞춤)
+      if (colSimT > 0) {
+        const sim = sims[c]
+        const clipW = cw * clamp(colSimT / SIM_T)
+        pen.save()
+        pen.beginPath()
+        pen.rect(cx - 1, ca.rowTop - 2, clipW + 1, plotBottom - ca.rowTop + 4)
+        pen.clip()
+        for (let i = 0; i < 4; i++) {
+          const ry = ca.rowTop + i * ca.rowStep
+          const yBase = ry + ca.rowH - 2.5
+          const amp = ca.rowH - 6
+          const frames = sim.caFrames[i]
+          const trace = () => {
+            pen.beginPath()
+            let lastY = yBase
+            let drew = false
+            for (let k = 0; k < frames.length; k++) {
+              const ft = frames[k][0]
+              if (ft > colSimT + 1e-6) break
+              const px = cx + (ft / SIM_T) * cw
+              const py = yBase - clamp(frames[k][1] / CA_SCALE) * amp
+              if (!drew) {
+                pen.moveTo(px, py)
+                drew = true
+              } else {
+                pen.lineTo(px, py)
+              }
+              lastY = py
+            }
+            // 다음 카메라 프레임 도착 전까지는 마지막 촬영 프레임 값을 유지(인과적 표본화)
+            if (drew) {
+              pen.lineTo(cx + clipW, lastY)
+            }
+            pen.stroke()
+          }
+          pen.lineJoin = 'round'
+          pen.lineCap = 'round'
+          // 얇은 잉크 윤곽
+          pen.strokeStyle = rgba(INK, 0.65)
+          pen.lineWidth = 3.1
+          trace()
+          // 영역 고유색 곡선
+          pen.strokeStyle = rgba(REGIONS[i].color)
+          pen.lineWidth = 2.0
+          trace()
+        }
+        pen.restore()
+      }
+
+      // 가로축과 눈금 (0 왼쪽 정렬, 10 중앙 정렬, 25 오른쪽 정렬 -> 이웃 열과 14 간격 확보)
+      pen.strokeStyle = rgba(INK, 0.55)
+      pen.lineWidth = 1
+      pen.beginPath()
+      pen.moveTo(cx, ca.axisY)
+      pen.lineTo(cx + cw, ca.axisY)
+      pen.stroke()
+      for (const [val, align] of [[0, 'left'], [10, 'center'], [25, 'right']]) {
+        const tx = cx + (val / SIM_T) * cw
+        pen.beginPath()
+        pen.moveTo(tx, ca.axisY)
+        pen.lineTo(tx, ca.axisY + 3.5)
+        pen.stroke()
+        text(pen, tx, ca.tickY, String(val), { size: 11, align, color: rgba(INK, 0.8) })
+      }
+    }
+
+    // 가로축 이름
+    const midX = (ca.cols[0] + ca.cols[2] + ca.colW) / 2
+    text(pen, midX, ca.axisTitleY, '시간 (s)', { size: 11.5, weight: 600, align: 'center' })
+
+    // 3열 자극 직후 150 ms 확대 청록 기준선 (zoom 단계 이후 계속 표시)
+    const zoomAlpha = phase(time, T.zoom, T.zoom + 0.35)
+    if (zoomAlpha > 0) {
+      const xZ = ca.cols[2] + (ZOOM_T0 / SIM_T) * ca.colW
+      pen.save()
+      pen.globalAlpha = zoomAlpha
+      pen.strokeStyle = rgba(TEAL)
+      pen.lineWidth = 1.6
+      pen.beginPath()
+      pen.moveTo(xZ, ca.rowTop - 3)
+      pen.lineTo(xZ, plotBottom + 2)
+      pen.stroke()
+      // 상단/하단 작은 괄호 끝표시
+      pen.beginPath()
+      pen.moveTo(xZ - 3, ca.rowTop - 3); pen.lineTo(xZ + 3, ca.rowTop - 3)
+      pen.moveTo(xZ - 3, plotBottom + 2); pen.lineTo(xZ + 3, plotBottom + 2)
+      pen.stroke()
+      pen.restore()
+    }
+  }
+
+  /* ---- 8. 카드 3: 시냅스 전달 확대 카드 (막전위, 0~150 ms) + 청록 연결선 ---- */
+
+  function paintZoomCard(pen, time, st) {
+    const { narrow, c2, c3, ca, zm } = P
+    const zoomAlpha = phase(time, T.zoom, T.zoom + 0.35)
+    const activeBorder = zoomAlpha > 0.1
+
+    drawCard(pen, c3, {
+      border: activeBorder ? rgba(TEAL, 0.85 * zoomAlpha) : rgba(INK, 0.14),
+      borderWidth: activeBorder ? 1.6 : 1,
+    })
+
+    // 카드 2(3열)와 카드 3을 잇는 청록 점선 연결선 (다른 열을 가로지르지 않음)
+    if (zoomAlpha > 0) {
+      const xZ = ca.cols[2] + (ZOOM_T0 / SIM_T) * ca.colW
+      const plotBottom = ca.rowTop + 3 * ca.rowStep + ca.rowH
+      pen.save()
+      pen.globalAlpha = zoomAlpha
+      pen.strokeStyle = rgba(TEAL, 0.9)
+      pen.lineWidth = 1.35
+      pen.setLineDash([4, 3])
+      if (narrow) {
+        // 3열 가로축 실선을 비우고 축선 아래에서 카드 3 상단으로 직선 연결
+        pen.beginPath()
+        pen.moveTo(xZ, ca.axisY + 4)
+        pen.lineTo(xZ, c3.y)
+        pen.stroke()
+        pen.setLineDash([])
+        // 카드 3 상단 연결 삼각 표지
+        pen.fillStyle = rgba(TEAL)
+        pen.beginPath()
+        pen.moveTo(xZ, c3.y + 1)
+        pen.lineTo(xZ - 4, c3.y - 6)
+        pen.lineTo(xZ + 4, c3.y - 6)
+        pen.closePath()
+        pen.fill()
+        // 여백에 150 ms 확대 표지
+        text(pen, xZ - 8, c3.y - 7, '150 ms 확대', {
+          size: 11,
+          weight: 600,
+          align: 'right',
+          color: TEAL,
+        })
+      } else {
+        // 넓은 배치: 3열 기준선 상단 괄호에서 카드 3 왼쪽 테두리로 곧장 수평 점선 연결
+        const yLink = ca.rowTop - 5
+        pen.beginPath()
+        pen.moveTo(xZ, yLink)
+        pen.lineTo(c3.x - 1, yLink)
+        pen.stroke()
+        pen.setLineDash([])
+        // 화살촉
+        pen.fillStyle = rgba(TEAL)
+        pen.beginPath()
+        pen.moveTo(c3.x, yLink)
+        pen.lineTo(c3.x - 6, yLink - 3.6)
+        pen.lineTo(c3.x - 6, yLink + 3.6)
+        pen.closePath()
+        pen.fill()
+        // 3열 오른쪽 상단 괄호 표지 (405 nm와 겹치지 않게 오른쪽 정렬)
+        text(pen, ca.cols[2] + ca.colW + 4, ca.stimY, '150 ms 확대', {
+          size: 11,
+          weight: 600,
+          align: 'right',
+          color: TEAL,
+        })
+      }
+      pen.restore()
+    }
+
+    // 제목과 부제
+    text(pen, c3.x + (narrow ? 10 : 12), zm.titleY, '시냅스 전달 확대 (0~150 ms)', {
+      size: narrow ? 12 : 12,
+      weight: 700,
+      color: activeBorder ? TEAL : INK,
+    })
+    text(pen, c3.x + (narrow ? 10 : 12), zm.subY, 'Membrane potential 순차 모의', {
+      size: 11,
+      weight: 400,
+      color: rgba(INK, 0.74),
+    })
+
+    // 행 이름표와 중립 트랙 바탕(#F4F6F6)
+    const xOfMs = (ms) => zm.plotX + (ms / 150) * zm.plotW
+    const yOfV = (v, ry) => {
+      const f = clamp((v - -76) / (26 - -76))
+      return ry + zm.rowH - 3 - f * (zm.rowH - 7)
+    }
+
+    for (let i = 0; i < 4; i++) {
+      const ry = zm.rowTop + i * zm.rowStep
+      const yMid = ry + zm.rowH * 0.56
+      pen.fillStyle = rgba(REGIONS[i].color)
+      pen.strokeStyle = rgba(INK, 0.75)
+      pen.lineWidth = 0.8
+      pen.beginPath()
+      pen.arc(zm.swatchX + 3, yMid - 4, narrow ? 3.1 : 3.5, 0, TAU)
+      pen.fill()
+      pen.stroke()
+      text(pen, zm.labelX, yMid, REGIONS[i].id, { size: 11, weight: 600, align: 'right' })
+
+      // 중립 트랙 바탕 (#F4F6F6)
+      pen.fillStyle = TRACK
+      roundRect(pen, zm.plotX, ry, zm.plotW, zm.rowH, 3)
+      pen.fill()
+
+      // 휴지 막전위 기준 점선 (-70 mV)
+      const yRest = yOfV(-70, ry)
+      pen.strokeStyle = rgba(INK, 0.18)
+      pen.lineWidth = 0.8
+      pen.setLineDash([2, 2])
+      pen.beginPath()
+      pen.moveTo(zm.plotX, yRest)
+      pen.lineTo(zm.plotX + zm.plotW, yRest)
+      pen.stroke()
+      pen.setLineDash([])
+    }
+
+    // 시냅스 전달 계단 연결선 및 LIF 막전위 곡선 그리기
+    const showMs = st.zoomRelMs
+    if (showMs >= 0) {
+      // 경계 간 시냅스 지연 점선 (발화 -> 다음 영역 EPSP 도착)
+      for (let b = 0; b < 3; b++) {
+        const spMs = ZOOM_SPIKES[b]
+        const ev = ZOOM_SYN[b]
+        if (spMs === null || !ev) continue
+        const arrMs = (ev.arrive - ZOOM_T0) * 1000
+        if (showMs >= spMs) {
+          const p = clamp((showMs - spMs) / Math.max(1, arrMs - spMs))
+          const x1 = xOfMs(spMs)
+          const x2 = xOfMs(mix(spMs, arrMs, p))
+          const y1 = zm.rowTop + b * zm.rowStep + zm.rowH
+          const y2 = zm.rowTop + (b + 1) * zm.rowStep + zm.rowH * 0.72
+          pen.save()
+          pen.strokeStyle = rgba(TEAL, 0.45)
+          pen.lineWidth = 1
+          pen.setLineDash([2.5, 2.5])
+          pen.beginPath()
+          pen.moveTo(x1, y1)
+          pen.lineTo(x2, mix(y1, y2, p))
+          pen.stroke()
+          pen.restore()
+        }
+      }
+
+      // 네 영역의 막전위 곡선 (LIF 직접 계산 결과)
+      const clipX = xOfMs(clamp(showMs / 150) * 150)
+      pen.save()
+      pen.beginPath()
+      pen.rect(zm.plotX - 1, zm.rowTop - 2, clipX - zm.plotX + 2, 4 * zm.rowStep)
+      pen.clip()
+
+      for (let i = 0; i < 4; i++) {
+        const ry = zm.rowTop + i * zm.rowStep
+        const pts = SIM.uncage.vTrace[i]
+        const reg = REGIONS[i]
+        const trace = () => {
+          pen.beginPath()
+          let started = false
+          for (let k = 0; k < pts.length; k++) {
+            const relMs = (pts[k][0] - ZOOM_T0) * 1000
+            if (relMs < -0.5 || relMs > 150.5) continue
+            const px = xOfMs(clamp(relMs / 150) * 150)
+            const py = yOfV(pts[k][1], ry)
+            if (!started) {
+              pen.moveTo(px, py)
+              started = true
+            } else {
+              pen.lineTo(px, py)
+            }
+          }
+          pen.stroke()
+        }
+
+        pen.lineJoin = 'round'
+        pen.lineCap = 'round'
+        // hSeO(#9C7A14)와 hDiO(#3A8A47)는 고대비 보조 외곽선으로 선명도 유지
+        if (i === 0 || i === 2) {
+          pen.strokeStyle = rgba(reg.outline, 0.85)
+          pen.lineWidth = 2.5
+          trace()
+        }
+        pen.strokeStyle = rgba(reg.color)
+        pen.lineWidth = 1.8
+        trace()
+      }
+      pen.restore()
+
+      // 스파이크 꼭대기 작은 영역 고유색 점 + 단계 표식 (1, 2, 3, 4)
+      for (let i = 0; i < 4; i++) {
+        const spMs = ZOOM_SPIKES[i]
+        if (spMs === null || showMs < spMs) continue
+        const pop = clamp((showMs - spMs) / 6)
+        const ry = zm.rowTop + i * zm.rowStep
+        const sx = xOfMs(spMs)
+        const sy = yOfV(20, ry)
+        const reg = REGIONS[i]
+
+        pen.save()
+        pen.globalAlpha = pop
+        // 꼭대기 점
+        pen.fillStyle = rgba(reg.color)
+        pen.strokeStyle = i === 0 || i === 2 ? rgba(reg.outline) : rgba(INK, 0.7)
+        pen.lineWidth = 0.9
+        pen.beginPath()
+        pen.arc(sx, sy, 2.7, 0, TAU)
+        pen.fill()
+        pen.stroke()
+
+        // 단계 표식 원 (1, 2, 3, 4): 영역 고유색, 스파이크 오른쪽 옆에 배치
+        const br = 7.8
+        const bx = Math.min(zm.plotX + zm.plotW - br - 2, sx + 16)
+        const by = ry + Math.min(12.5, zm.rowH * 0.42)
+        pen.fillStyle = rgba(reg.color)
+        pen.beginPath()
+        pen.arc(bx, by, br, 0, TAU)
+        pen.fill()
+        if (reg.badgeStroke) {
+          pen.strokeStyle = reg.badgeStroke
+          pen.lineWidth = 1.05
+          pen.stroke()
+        }
+        pen.font = `700 11px ${P.font}`
+        pen.textAlign = 'center'
+        pen.textBaseline = 'middle'
+        pen.fillStyle = reg.badgeText
+        pen.fillText(String(i + 1), bx, by + 0.5)
+        pen.restore()
+      }
+
+      // 감속 확대 재생 중 현재 시각 세로 커서 (완성 화면에서는 숨김)
+      if (st.stage === 'zoom') {
+        const cxNow = xOfMs(showMs)
+        pen.save()
+        pen.strokeStyle = rgba(TEAL, 0.55)
+        pen.lineWidth = 1.2
+        pen.beginPath()
+        pen.moveTo(cxNow, zm.rowTop - 2)
+        pen.lineTo(cxNow, zm.axisY)
+        pen.stroke()
+        pen.restore()
+      }
+    }
+
+    // 가로축과 눈금 (0, 50, 100, 150)
+    pen.strokeStyle = rgba(INK, 0.55)
+    pen.lineWidth = 1
+    pen.beginPath()
+    pen.moveTo(zm.plotX, zm.axisY)
+    pen.lineTo(zm.plotX + zm.plotW, zm.axisY)
+    pen.stroke()
+    for (const [val, align] of [[0, 'left'], [50, 'center'], [100, 'center'], [150, 'right']]) {
+      const tx = xOfMs(val)
+      pen.beginPath()
+      pen.moveTo(tx, zm.axisY)
+      pen.lineTo(tx, zm.axisY + 3.5)
+      pen.stroke()
+      text(pen, tx, zm.tickY, String(val), { size: 11, align, color: rgba(INK, 0.8) })
+    }
+    text(pen, zm.plotX + zm.plotW / 2, zm.axisTitleY, '시간 (ms)', {
+      size: 11.5,
+      weight: 600,
+      align: 'center',
+    })
+  }
+
+  /* ---- 9. 전체 그리기 ---- */
+
+  function paint(pen, time) {
+    const { W, H, narrow } = P
+    pen.globalAlpha = 1
+    pen.setLineDash([])
+    pen.fillStyle = BG
+    pen.fillRect(0, 0, W, H)
+
+    // 상단 표시줄
+    if (narrow) {
+      text(pen, 12, 23, '인간 iPSC 오가노이드와 hASA', { size: 12, weight: 700 })
+      text(pen, W - 12, 23, '모의 데이터', { size: 11, weight: 400, align: 'right', color: rgba(INK, 0.72) })
+    } else {
+      text(pen, 14, 22, '인간 iPSC 감각 경로 오가노이드와 hASA', { size: 13, weight: 700 })
+      text(pen, W - 14, 22, '모의 데이터', { size: 11.5, weight: 400, align: 'right', color: rgba(INK, 0.72) })
+    }
+
+    const st = getSimState(time)
+    paintCultureCard(pen, time, st)
+    paintCalciumCard(pen, time, st)
+    paintZoomCard(pen, time, st)
+  }
+
+  /* ---- 10. 설명 문구 및 등록 ---- */
+
+  function caption(time) {
+    if (time < T.grow) {
+      return '인간 iPSC 오가노이드 네 개를 감각 경로 순서로 붙여 융합한다. 비교 구역에서는 hSeO와 hCO를 바로 붙인다.'
+    }
+    if (time < T.mature1) {
+      return '융합 후 28일 동안 hASA에서는 axon이 표적 영역으로 뻗고 hdSpO는 hDiO 쪽으로 더 많이 자란다. hSeO–hCO 직접 부착은 projection이 거의 늘지 않는다.'
+    }
+    if (time < T.mature2) {
+      return '성숙기까지 따로 키운 대조군의 배양액 전체에 αβ-MeATP를 넣으면 P2X3 receptor가 있는 hSeO만 오른다. 나머지 셋은 직접 반응도 연결도 없어 평평하다.'
+    }
+    if (time < T.mature3) {
+      return '성숙한 hASA의 배양액 전체에 같은 αβ-MeATP를 넣으면 세 시냅스로 신호가 건너가 네 영역의 칼슘이 모두 오른다.'
+    }
+    if (time < T.zoom) {
+      return '배양액의 caged glutamate에 405 nm 빛을 hSeO에만 비추면 hSeO 자리에서만 glutamate가 풀린다.'
+    }
+    if (time < T.resume) {
+      return 'hSeO에서 시작한 흥분이 세 시냅스를 차례로 건너 hdSpO, hDiO, hCO로 전달된다. Membrane potential 확대는 ms 단위 지연을 가정한 모의 곡선이다.'
+    }
+    if (time < T.still) {
+      return '전기적 전달이 초 단위 calcium imaging의 한 프레임보다 훨씬 짧아 네 영역의 칼슘 곡선이 거의 함께 오른다.'
+    }
+    return '경로 순서로 융합한 hASA에서는 표적 선택적 axon 연결과 기능적 시냅스가 형성되어 hSeO 자극이 네 영역의 polysynaptic pathway로 전달된다.'
+  }
+
+  conceptAnimation({
+    seconds: T.end,
+    size: ({ narrow }) => (narrow ? [350, 916] : [722, 524]),
+    setup,
+    paint,
+    caption,
+    alt: () =>
+      '인간 iPSC 유래 네 오가노이드(hSeO, hdSpO, hDiO, hCO)가 순서대로 융합해 표적 방향으로 axon을 뻗고, 성숙기 배양액 αβ-MeATP와 hSeO 405 nm glutamate uncaging 자극이 세 시냅스를 ms 단위로 차례로 건너 네 영역의 초 단위 칼슘 곡선을 함께 올리는 과정을 따로 키운 비융합 대조군 및 hSeO-hCO 직접 부착 대조와 비교한다. 모의 데이터.',
+  })
+})()
+</script>
+</body>
+</html>

@@ -41,7 +41,17 @@ Guided 프로토콜은 unguided 프로토콜보다 재현성이 높았고(Yoon e
 
 # 어셈블로이드가 보여준 원리와 남은 한계
 
-피질-striatum과 감각 경로 어셈블로이드에서는 axon이 어느 정도 표적을 골라 자랐다. 피질 뉴런은 striatum으로 axon을 보내지만 역방향 projection은 거의 생기지 않았고 척수 오가노이드의 뉴런은 감각 오가노이드보다 thalamus 오가노이드(hDiO) 쪽으로 axon을 더 많이 보냈다. 감각 오가노이드를 피질 오가노이드에 바로 붙이면 projection이 조금만 생기고 시간이 지나도 늘지 않았다. 두 어셈블로이드에서 한쪽 영역을 자극하면 다른 쪽 영역에서 반응이 나타나 기능적 시냅스가 생겼음을 시사했다. Thalamus-피질 어셈블로이드에서는 시냅스 단백질이 axon에 맞닿아 있는 것까지 확인했다. 감각 오가노이드의 약리학적 반응은 마우스와 달랐고 *SCN9A*의 기능을 없애거나 높인 변이의 효과를 인간 세포로 만든 회로에서 관찰할 수 있었다. 다만 감각 경로 어셈블로이드(hASA)의 sensory neuron은 receptor 발현이 아직 제한적이어서 감각 자극에 반응하는 폭이 좁았고 연구진은 그 원인의 일부를 발달 단계에서 찾았다(Kim et al. 2025). Striatum spheroid(hStrS)에서는 실제 striatum의 patch(패치, striosome)와 matrix(매트릭스) 구조가 관찰되지 않았다(Miura et al. 2020). 오가노이드와 실제 인간 뇌의 비교는 27장에서, 낮은 성숙도, 불완전한 층 구조, 혈관과 microglia(미세아교세포)의 부재 같은 오가노이드 일반의 한계와 극복 방향은 28장에서 다룬다.
+피질-striatum과 감각 경로 어셈블로이드에서는 axon이 어느 정도 표적을 골라 자랐다. 피질 뉴런은 striatum으로 axon을 보내지만 역방향 projection은 거의 생기지 않았고 척수 오가노이드의 뉴런은 감각 오가노이드보다 thalamus 오가노이드(hDiO) 쪽으로 axon을 더 많이 보냈다. 감각 오가노이드를 피질 오가노이드에 바로 붙이면 projection이 조금만 생기고 시간이 지나도 늘지 않았다. 두 어셈블로이드에서 한쪽 영역을 자극하면 다른 쪽 영역에서 반응이 나타나 기능적 시냅스가 생겼음을 시사했다. Thalamus-피질 어셈블로이드에서는 시냅스 단백질이 axon에 맞닿아 있는 것까지 확인했다.
+
+<iframe src="../assets/animations/sensory-assembloid-relay.html" title="상행 감각 경로 어셈블로이드(hASA)의 표적 선택적 axon 성장과 시냅스 전달" loading="lazy" style="display:block;width:100%;height:624px;margin:1.5em 0 1em;border:0">
+
+![상행 감각 경로 어셈블로이드(hASA)의 표적 선택적 axon 성장과 시냅스 전달](../assets/animations/sensory-assembloid-relay.png)
+
+</iframe>
+
+이 가운데 상행 somatosensory 경로 어셈블로이드(hASA)에서 네 영역 오가노이드(hSeO, hdSpO, hDiO, hCO)가 순서대로 융합해 감각 회로를 이루고 자극을 전달하는 과정을 수식으로 계산한 모의 데이터로 보여 준다. 네 오가노이드는 모두 인간 iPSC에서 따로 분화시켰다. 중간 영역을 건너뛰어 hSeO와 hCO를 바로 붙이면 hSeO의 projection이 조금만 생기고 시간이 지나도 늘지 않는다. 반면 경로 순서대로 붙이면 axon이 표적 영역으로 자라 들어가며 hdSpO 뉴런은 hSeO보다 hDiO 쪽으로 더 많이 projection을 보낸다. 성숙한 시기까지 따로 키운 비융합 대조군의 배양액 전체에 P2X3 receptor agonist αβ-MeATP를 넣으면 sensory neuron이 있는 hSeO만 칼슘이 오르고 나머지 세 영역은 반응하지 않는다. 융합한 hASA에 같은 배양액 αβ-MeATP나 hSeO에만 비춘 405 nm 빛의 glutamate uncaging을 주면 흥분이 세 시냅스를 차례로 건너 네 영역 모두에서 칼슘이 오른다. 전기적 시냅스 전달은 ms 단위로 빠르게 일어나므로 초 단위로 촬영하는 calcium imaging에서는 네 영역의 칼슘 곡선이 거의 함께 올라 보인다. 시냅스 전달 확대 카드의 membrane potential(막전위) 곡선은 hSeO에서 hdSpO로의 평균 광유발 지연 32 ms를 참고해 세 경계 모두 ms 단위 지연을 가정한 모의 계산이다. 원 논문에서 axon 성장 비교는 두 영역과 세 영역 어셈블로이드에서 융합 후 28~29일에, 네 영역 hASA의 칼슘 반응은 융합 후 74~99일에 측정했다(Kim et al. 2025).
+
+감각 오가노이드의 약리학적 반응은 마우스와 달랐고 *SCN9A*의 기능을 없애거나 높인 변이의 효과를 인간 세포로 만든 회로에서 관찰할 수 있었다. 다만 감각 경로 어셈블로이드(hASA)의 sensory neuron은 receptor 발현이 아직 제한적이어서 감각 자극에 반응하는 폭이 좁았고 연구진은 그 원인의 일부를 발달 단계에서 찾았다(Kim et al. 2025). Striatum spheroid(hStrS)에서는 실제 striatum의 patch(패치, striosome)와 matrix(매트릭스) 구조가 관찰되지 않았다(Miura et al. 2020). 오가노이드와 실제 인간 뇌의 비교는 27장에서, 낮은 성숙도, 불완전한 층 구조, 혈관과 microglia(미세아교세포)의 부재 같은 오가노이드 일반의 한계와 극복 방향은 28장에서 다룬다.
 
 ---
 
