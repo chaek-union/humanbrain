@@ -1,0 +1,1135 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>직접 경로 두 dMSN과 substantia nigra 도파민 되먹임 회로</title>
+</head>
+<body>
+<noscript><img src="direct-pathway-brake-loop.png" alt="마우스 dorsal striatum의 Calb1+ matrix dMSN과 Kremen1+ patch dMSN을 SN에서 5초간 20 Hz 빛으로 자극할 때 달라지는 도파민 되먹임 회로와 모의 도파민 곡선" style="width:100%"></noscript>
+<script src="player.js"></script>
+<script>
+/*
+ * 17장. Striatum의 patch와 matrix.
+ * 마우스 dorsal striatum 직접 경로의 두 subtype(Calb1+ matrix dMSN, Kremen1+ patch dMSN)이
+ * SNr 접촉 방식의 차이를 거쳐 SNc Aldh1a1+ 도파민 뉴런과 dorsal striatum 도파민 되먹임을
+ * 서로 다르게 조절하는 과정을 동시 대조한다(Dong et al. 2025).
+ *
+ * 억제 상태 g_inh(t), 반동 적응 변수 b_adapt(t), 초기 일시 항 p_onset(t), 상행 상대 전달률
+ * rel_delivery(t), dorsal striatum 도파민 변화 D(t), 세포 밖 도파민 밀도 pool(t)는
+ * 모두 아래에서 연립 미분방정식으로 계산하는 모의 데이터다. 그림은 time만으로 정해진다.
+ */
+(() => {
+  const { clamp, mix, phase, seeded } = motion
+  const TAU = Math.PI * 2
+
+  /* ---- 색 팔레트(chapter17/colors.tsv + animation/index.md) ---- */
+  const BG = '#e9eeee'
+  const CARD = '#ffffff'
+  const INK = [38, 56, 58]
+  const TEAL = [45, 106, 106]
+  const MARK = [255, 205, 72] // 활성 Gabbr1 receptor 형광 노랑 전용(완성 화면에서는 0)
+  const KRE = [60, 84, 136] // msn:kremen1_patch (#3C5488)
+  const KRE_DARK = [37, 52, 84]
+  const CAL = [158, 202, 225] // msn:calb1_matrix (#9ECAE1)
+  const CAL_DARK = [98, 125, 140]
+  const DA = [217, 95, 2] // cell:dopamine_neuron (#D95F02)
+  const DA_DIM = [139, 109, 91] // 억제 시 채도가 낮아진 도파민 뉴런 색
+  const DA_NUC = [253, 214, 178]
+  const PATCH = [217, 201, 168] // tint:patch (#D9C9A8)
+  const MATRIX = [244, 244, 244] // tint:matrix (#F4F4F4)
+  const SNC = [251, 234, 224] // tint(#D95F02, 0.12) (#FBEAE0)
+  const STIM_BAND = [255, 233, 168] // signal:stimulation (#FFE9A8, 그래프 전용)
+
+  const rgba = ([r, g, b], a = 1) => `rgba(${Math.round(r)},${Math.round(g)},${Math.round(b)},${a})`
+  const lerpRGB = (c1, c2, t) => [mix(c1[0], c2[0], t), mix(c1[1], c2[1], t), mix(c1[2], c2[2], t)]
+
+  /* ---- 재생 시각 구간(초) ---- */
+  const T = {
+    stimOn: 5.5, // t = 0.0 s (자극 시작, 0~1.5 s 느린 배속)
+    slowEnd: 11.5, // t = 1.5 s
+    stimOff: 19.0, // t = 5.0 s (자극 종료)
+    done: 26.5, // t = 12.0 s (회복 완료, 형광 0, 행동 띠 표시)
+    end: 32.0,
+  }
+
+  /** 재생 시각 time(0~32 s) -> 생리 사건 기준 시각 t(-2.0~12.0 s) */
+  function simTime(time) {
+    if (time <= T.stimOn) return mix(-2.0, 0.0, clamp(time / T.stimOn))
+    if (time <= T.slowEnd) return mix(0.0, 1.5, (time - T.stimOn) / (T.slowEnd - T.stimOn))
+    if (time <= T.stimOff) return mix(1.5, 5.0, (time - T.slowEnd) / (T.stimOff - T.slowEnd))
+    if (time <= T.done) return mix(5.0, 12.0, (time - T.stimOff) / (T.done - T.stimOff))
+    return 12.0
+  }
+
+  /* ---- 모의 데이터: 연립 미분방정식 적분 (t ∈ [-2.0, 12.0] s, dt = 0.01 s) ---- */
+  const T_MIN = -2.0
+  const T_MAX = 12.0
+  const DT = 0.01
+  const STEPS = Math.round((T_MAX - T_MIN) / DT)
+
+  function simulate() {
+    const cal = new Array(STEPS + 1)
+    const kre = new Array(STEPS + 1)
+    let gK = 0
+    let bK = 0
+    let dK = 0
+    let gC = 0
+    let pC = 0
+    let dC = 0
+
+    for (let i = 0; i <= STEPS; i++) {
+      const t = T_MIN + i * DT
+      const stim = t >= 0 && t <= 5.0 ? 1 : 0
+      const pDrive = t >= 0 && t <= 0.45 ? 1 : 0
+
+      // Kremen1+ patch dMSN 자극: Gabbr1 억제와 억제 누적 뒤 반동 적응
+      gK += (stim ? (1.0 - gK) / 1.45 : -gK / 0.72) * DT
+      bK += (stim ? (1.0 - bK) / 2.4 : -bK / 2.0) * DT
+      const relK = Math.max(0.08, 1.0 - 0.92 * gK + 0.56 * bK * (1.0 - gK))
+      dK += ((9.0 * (relK - 1.0) - dK) / 0.5) * DT
+      const poolK = Math.max(0.12, 1.0 + 0.095 * dK)
+
+      // Calb1+ matrix dMSN 자극: 성긴 SNr 접촉의 약한 억제 + 초기 일시 도파민 상승 항
+      gC += (stim ? (0.3 - gC) / 1.55 : -gC / 0.85) * DT
+      pC += (pDrive ? (1.0 - pC) / 0.25 : -pC / 0.5) * DT
+      const relC = Math.max(0.55, 1.0 - 0.95 * gC)
+      dC += ((9.0 * (relC - 1.0) + 3.45 * pC - dC) / 0.5) * DT
+      const poolC = Math.max(0.12, 1.0 + 0.095 * dC)
+
+      kre[i] = { t, g: gK, b: bK, rel: relK, D: dK, pool: poolK }
+      cal[i] = { t, g: gC, p: pC, rel: relC, D: dC, pool: poolC }
+    }
+    return { cal, kre }
+  }
+
+  const SIM = simulate()
+
+  function sample(arr, t) {
+    const f = clamp((t - T_MIN) / (T_MAX - T_MIN)) * STEPS
+    const i = Math.min(STEPS - 1, Math.floor(f))
+    const u = f - i
+    const a = arr[i]
+    const b = arr[i + 1]
+    return {
+      t,
+      g: mix(a.g, b.g, u),
+      rel: mix(a.rel, b.rel, u),
+      D: mix(a.D, b.D, u),
+      pool: mix(a.pool, b.pool, u),
+    }
+  }
+
+  /* ---- 상행 도파민 펄스 방출 시각 사전 계산(time만으로 결정) ---- */
+  const PULSE_RATE = 2.35 // 기저 초당 펄스 수
+  const TRANSIT = 1.05 // SNc -> dorsal striatum 이동 시간(초)
+
+  function buildPulses(arr) {
+    const list = []
+    const ds = 0.02
+    let acc = 0.4 // time=0에서 축삭 위에 고르게 배치되도록 초기 위상 설정
+    for (let s = -1.6; s <= T.done + 0.2; s += ds) {
+      const st = s <= 0 ? -2.0 : simTime(s)
+      const rel = sample(arr, st).rel
+      // 느린 배속 구간에서는 이동과 방출이 눈에 잘 보이도록 속도를 완만히 조절
+      const slowFactor = s >= T.stimOn && s <= T.slowEnd ? 0.65 : 1.0
+      acc += PULSE_RATE * rel * slowFactor * ds
+      while (acc >= 1) {
+        acc -= 1
+        list.push(s)
+      }
+    }
+    return list
+  }
+
+  const PULSES = {
+    cal: buildPulses(SIM.cal),
+    kre: buildPulses(SIM.kre),
+  }
+
+  /** 재생 시각 time에서의 누적 이동 거리(느린 배속과 완성 정지 반영) */
+  function travelClock(time) {
+    const t = Math.min(time, T.done)
+    if (t <= T.stimOn) return t
+    if (t <= T.slowEnd) return T.stimOn + (t - T.stimOn) * 0.65
+    return T.stimOn + (T.slowEnd - T.stimOn) * 0.65 + (t - T.slowEnd)
+  }
+
+  /* ---- 세포 밖 도파민 점 무리(고정 난수 시드, 최대 28개 중 기저 24개 활성) ---- */
+  const MAX_DOTS = 28
+  const BASE_DOTS = 24
+  const DOTS = (() => {
+    const r = seeded(1704)
+    const pts = []
+    // 고르게 퍼지되 자연스러운 배치를 위해 격자 기반 지터
+    const cols = 7
+    const rows = 4
+    for (let j = 0; j < rows; j++) {
+      for (let i = 0; i < cols; i++) {
+        const nx = (i + 0.5 + (r() - 0.5) * 0.58) / cols
+        const ny = (j + 0.5 + (r() - 0.5) * 0.58) / rows
+        const order = r()
+        pts.push({ nx, ny, order, phase: r() * TAU, size: 2.35 + r() * 0.65 })
+      }
+    }
+    // 0..27 순위를 섞어 감소/증가 시 무작위 위치에서 고르게 비워지고 채워지게 함
+    const idx = pts.map((_, i) => i).sort((a, b) => pts[a].order - pts[b].order)
+    idx.forEach((k, rank) => {
+      pts[k].rank = rank
+    })
+    return pts
+  })()
+
+  /* ---- 배치 ---- */
+  let P
+  function setup({ narrow, font }) {
+    if (narrow) {
+      P = {
+        W: 350,
+        H: 864,
+        narrow: true,
+        font,
+        cards: [
+          { kind: 'cal', x: 10, y: 32, w: 330, h: 372 },
+          { kind: 'kre', x: 10, y: 414, w: 330, h: 372 },
+        ],
+        behavior: { x: 10, y: 796, w: 330, h: 60 },
+      }
+    } else {
+      P = {
+        W: 722,
+        H: 496,
+        narrow: false,
+        font,
+        cards: [
+          { kind: 'cal', x: 12, y: 34, w: 343, h: 406 },
+          { kind: 'kre', x: 367, y: 34, w: 343, h: 406 },
+        ],
+        behavior: { x: 12, y: 448, w: 698, h: 40 },
+      }
+    }
+  }
+
+  /* ---- 텍스트 및 도형 도구 ---- */
+  function rrect(pen, x, y, w, h, r) {
+    const rr = Math.min(r, w / 2, h / 2)
+    pen.beginPath()
+    pen.moveTo(x + rr, y)
+    pen.arcTo(x + w, y, x + w, y + h, rr)
+    pen.arcTo(x + w, y + h, x, y + h, rr)
+    pen.arcTo(x, y + h, x, y, rr)
+    pen.arcTo(x, y, x + w, y, rr)
+    pen.closePath()
+  }
+
+  function cardBox(pen, x, y, w, h, r = 8) {
+    pen.save()
+    pen.shadowColor = 'rgba(38,56,58,0.09)'
+    pen.shadowBlur = 7
+    pen.shadowOffsetY = 2
+    pen.fillStyle = CARD
+    rrect(pen, x, y, w, h, r)
+    pen.fill()
+    pen.restore()
+    pen.strokeStyle = 'rgba(38,56,58,0.16)'
+    pen.lineWidth = 1
+    rrect(pen, x, y, w, h, r)
+    pen.stroke()
+  }
+
+  function text(pen, x, y, str, alpha = 1, { size = 12, weight = 600, align = 'left', color = INK, italic = false } = {}) {
+    if (alpha <= 0) return
+    pen.font = `${italic ? 'italic ' : ''}${weight} ${size}px ${P.font}`
+    pen.textAlign = align
+    pen.textBaseline = 'alphabetic'
+    pen.fillStyle = rgba(color, alpha)
+    pen.fillText(str, x, y)
+  }
+
+  /**
+   * 마우스 유전자 기호(Calb1, Kremen1, Aldh1a1, Gabbr1)를 이탤릭으로 섞어 그린다.
+   * segs: [{ t: 'Kremen1', i: true }, { t: '+ patch dMSN 자극' }]
+   */
+  function richText(pen, x, y, segs, alpha = 1, { size = 12, weight = 600, align = 'left', color = INK } = {}) {
+    if (alpha <= 0) return
+    pen.textBaseline = 'alphabetic'
+    pen.textAlign = 'left'
+    let total = 0
+    const widths = segs.map((s) => {
+      pen.font = `${s.i ? 'italic ' : ''}${s.w ?? weight} ${size}px ${P.font}`
+      const w = pen.measureText(s.t).width
+      total += w
+      return w
+    })
+    let cx = align === 'center' ? x - total / 2 : align === 'right' ? x - total : x
+    segs.forEach((s, idx) => {
+      pen.font = `${s.i ? 'italic ' : ''}${s.w ?? weight} ${size}px ${P.font}`
+      pen.fillStyle = rgba(s.c ?? color, alpha)
+      pen.fillText(s.t, cx, y)
+      cx += widths[idx]
+    })
+  }
+
+  function arrowHead(pen, x, y, angle, size, fill, stroke = rgba(INK, 0.9)) {
+    pen.save()
+    pen.translate(x, y)
+    pen.rotate(angle)
+    pen.fillStyle = fill
+    pen.strokeStyle = stroke
+    pen.lineWidth = 0.9
+    pen.beginPath()
+    pen.moveTo(size, 0)
+    pen.lineTo(-size * 0.72, -size * 0.56)
+    pen.lineTo(-size * 0.45, 0)
+    pen.lineTo(-size * 0.72, size * 0.56)
+    pen.closePath()
+    pen.fill()
+    pen.stroke()
+    pen.restore()
+  }
+
+  /** 윤곽선이 있는 튜브 경로(밝은 하늘색 Calb1+ 축삭 대비 확보) */
+  function tube(pen, drawPath, fillCol, coreW, outlineW = 1.5, outlineCol = rgba(INK, 0.85)) {
+    pen.save()
+    pen.lineCap = 'round'
+    pen.lineJoin = 'round'
+    pen.strokeStyle = outlineCol
+    pen.lineWidth = coreW + outlineW
+    drawPath()
+    pen.stroke()
+    pen.strokeStyle = fillCol
+    pen.lineWidth = coreW
+    drawPath()
+    pen.stroke()
+    pen.restore()
+  }
+
+  /** Medium spiny neuron(MSN): 방사형 가시 수상돌기와 세포체 */
+  function drawMSN(pen, cx, cy, r, fillRGB, darkRGB) {
+    pen.save()
+    pen.translate(cx, cy)
+    const dirs = [-2.6, -1.75, -0.95, -0.25, 0.55, 1.35, 2.25]
+    // 수상돌기 가지와 작은 가시
+    for (let i = 0; i < dirs.length; i++) {
+      const a = dirs[i]
+      const len = r * (1.85 + (i % 2) * 0.32)
+      const ex = Math.cos(a) * len
+      const ey = Math.sin(a) * len
+      const mx = Math.cos(a + 0.14) * len * 0.55
+      const my = Math.sin(a + 0.14) * len * 0.55
+      pen.strokeStyle = rgba(INK, 0.75)
+      pen.lineWidth = 2.0
+      pen.lineCap = 'round'
+      pen.beginPath()
+      pen.moveTo(0, 0)
+      pen.quadraticCurveTo(mx, my, ex, ey)
+      pen.stroke()
+      pen.strokeStyle = rgba(fillRGB)
+      pen.lineWidth = 1.1
+      pen.beginPath()
+      pen.moveTo(0, 0)
+      pen.quadraticCurveTo(mx, my, ex, ey)
+      pen.stroke()
+      // 갈라진 끝가지
+      const b1 = a + 0.42
+      const b2 = a - 0.36
+      const sx = Math.cos(a + 0.08) * len * 0.65
+      const sy = Math.sin(a + 0.08) * len * 0.65
+      for (const ba of [b1, b2]) {
+        pen.strokeStyle = rgba(darkRGB, 0.85)
+        pen.lineWidth = 0.9
+        pen.beginPath()
+        pen.moveTo(sx, sy)
+        pen.lineTo(sx + Math.cos(ba) * r * 0.72, sy + Math.sin(ba) * r * 0.72)
+        pen.stroke()
+      }
+    }
+    // 세포체
+    pen.fillStyle = rgba(fillRGB)
+    pen.strokeStyle = rgba(INK, 0.9)
+    pen.lineWidth = 1.15
+    pen.beginPath()
+    pen.arc(0, 0, r * 0.82, 0, TAU)
+    pen.fill()
+    pen.stroke()
+    // 핵
+    pen.fillStyle = rgba(darkRGB, 0.45)
+    pen.beginPath()
+    pen.arc(0, 0, r * 0.34, 0, TAU)
+    pen.fill()
+    pen.restore()
+  }
+
+  /** SNc Aldh1a1+ 도파민 뉴런 세포체(억제 정도에 따라 채도가 낮아짐) */
+  function drawDANeuron(pen, cx, cy, r, colRGB) {
+    pen.save()
+    pen.translate(cx, cy)
+    const dirs = [-2.55, -2.0, -0.8, -0.25, 0.45, 2.75]
+    for (const a of dirs) {
+      const len = r * 1.75
+      pen.strokeStyle = rgba(INK, 0.7)
+      pen.lineWidth = 2.1
+      pen.lineCap = 'round'
+      pen.beginPath()
+      pen.moveTo(0, 0)
+      pen.lineTo(Math.cos(a) * len, Math.sin(a) * len)
+      pen.stroke()
+      pen.strokeStyle = rgba(colRGB)
+      pen.lineWidth = 1.2
+      pen.beginPath()
+      pen.moveTo(0, 0)
+      pen.lineTo(Math.cos(a) * len, Math.sin(a) * len)
+      pen.stroke()
+    }
+    // 다극 세포체
+    pen.fillStyle = rgba(colRGB)
+    pen.strokeStyle = rgba(INK, 0.88)
+    pen.lineWidth = 1.15
+    pen.beginPath()
+    const pts = 6
+    for (let i = 0; i < pts; i++) {
+      const a1 = (i / pts) * TAU - 0.3
+      const a2 = ((i + 0.5) / pts) * TAU - 0.3
+      const x1 = Math.cos(a1) * r * 1.02
+      const y1 = Math.sin(a1) * r * 0.9
+      const x2 = Math.cos(a2) * r * 0.7
+      const y2 = Math.sin(a2) * r * 0.64
+      if (i === 0) pen.moveTo(x1, y1)
+      else pen.lineTo(x1, y1)
+      pen.lineTo(x2, y2)
+    }
+    pen.closePath()
+    pen.fill()
+    pen.stroke()
+    // 핵
+    pen.fillStyle = rgba(DA_NUC, 0.85)
+    pen.beginPath()
+    pen.arc(0, 0, r * 0.35, 0, TAU)
+    pen.fill()
+    pen.restore()
+  }
+
+  /** Dendron bouquet 나선 1면(part: 'back' | 'front'), 3바퀴 */
+  function drawCoil(pen, cx, y0, y1, amp, turns, part, coreCol, coreW) {
+    const halves = turns * 2
+    for (let k = 0; k < halves; k++) {
+      if ((k % 2 === 0) !== (part === 'front')) continue
+      const pts = []
+      const N = 12
+      for (let j = 0; j <= N; j++) {
+        const u = (k + j / N) / halves
+        const x = cx - amp * Math.cos(Math.PI * halves * u)
+        const y = mix(y0, y1, u)
+        pts.push([x, y])
+      }
+      tube(
+        pen,
+        () => {
+          pen.beginPath()
+          pts.forEach(([px, py], i) => (i === 0 ? pen.moveTo(px, py) : pen.lineTo(px, py)))
+        },
+        coreCol,
+        coreW,
+        1.5,
+        rgba(INK, 0.88)
+      )
+    }
+  }
+
+  /* ---- 개별 조건 카드 그리기 ---- */
+  function drawCard(pen, box, time, tSim) {
+    const { kind, x, y, w, h } = box
+    const isKre = kind === 'kre'
+    const arr = isKre ? SIM.kre : SIM.cal
+    const st = sample(arr, tSim)
+    const narrow = P.narrow
+    const stimActive = tSim >= 0 && tSim <= 5.0 && time >= T.stimOn && time < T.stimOff
+    const stimAlpha = stimActive ? phase(time, T.stimOn, T.stimOn + 0.35) * (1 - phase(time, T.stimOff - 0.25, T.stimOff)) : 0
+
+    // 카드 외곽
+    cardBox(pen, x, y, w, h, 8)
+
+    // 1. 카드 제목 줄
+    const titleH = narrow ? 26 : 28
+    const swX = x + 15
+    const swY = y + titleH * 0.52
+    pen.fillStyle = rgba(isKre ? KRE : CAL)
+    pen.strokeStyle = rgba(INK, 0.9)
+    pen.lineWidth = 1.1
+    pen.beginPath()
+    pen.arc(swX, swY, 5, 0, TAU)
+    pen.fill()
+    pen.stroke()
+
+    richText(
+      pen,
+      x + 26,
+      y + (narrow ? 18 : 19),
+      isKre ? [{ t: 'Kremen1', i: true }, { t: '+ patch dMSN 자극' }] : [{ t: 'Calb1', i: true }, { t: '+ matrix dMSN 자극' }],
+      1,
+      { size: narrow ? 12.5 : 13, weight: 700 }
+    )
+    pen.strokeStyle = 'rgba(38,56,58,0.12)'
+    pen.lineWidth = 1
+    pen.beginPath()
+    pen.moveTo(x + 10, y + titleH)
+    pen.lineTo(x + w - 10, y + titleH)
+    pen.stroke()
+
+    // 2. 세로 닫힌 되먹임 회로
+    const padX = narrow ? 10 : 12
+    const dsY = y + titleH + (narrow ? 6 : 8)
+    const dsH = narrow ? 66 : 70
+    const dsX = x + padX
+    const dsW = w - padX * 2
+
+    const bridgeH = narrow ? 32 : 34
+    const snY = dsY + dsH + bridgeH
+    const snH = narrow ? 100 : 108
+    const snLeftShift = narrow ? 30 : 32
+    const snX = dsX + snLeftShift
+    const snW = dsW - snLeftShift
+    const sncH = narrow ? 33 : 36
+    const snrY = snY + sncH
+    const snrH = snH - sncH
+
+    // 주요 축 좌표
+    const msnX = dsX + (narrow ? 42 : 44)
+    const msnY = dsY + dsH * 0.62
+    const downX = dsX + 15 // SNc 왼쪽 바깥으로 내려가 SNr 왼쪽으로 진입하는 dMSN axon
+    const daX = snX + snW - (narrow ? 68 : 72) // SNc 도파민 뉴런 & 수직 dendrite & 상행 axon
+    const somaY = snY + sncH * 0.54
+    const dendBottomY = snY + snH - 8
+
+    // (2a) Dorsal striatum 상자
+    pen.fillStyle = rgba(MATRIX)
+    pen.strokeStyle = 'rgba(38,56,58,0.34)'
+    pen.lineWidth = 1
+    rrect(pen, dsX, dsY, dsW, dsH, 9)
+    pen.fill()
+    pen.stroke()
+
+    // Kremen1+ 카드는 왼쪽에 Patch(striosome) 구획 섬을 표시
+    if (isKre) {
+      pen.save()
+      pen.fillStyle = rgba(PATCH, 0.92)
+      pen.strokeStyle = 'rgba(38,56,58,0.38)'
+      pen.lineWidth = 1
+      const px = dsX + 6
+      const py = dsY + (narrow ? 19 : 21)
+      const pw = narrow ? 150 : 158
+      const ph = dsH - (narrow ? 24 : 26)
+      rrect(pen, px, py, pw, ph, 14)
+      pen.fill()
+      pen.stroke()
+      pen.restore()
+    }
+
+    // Dorsal striatum 상단 이름표
+    text(pen, dsX + 8, dsY + 14, 'Dorsal striatum', 1, { size: 11.5, weight: 700 })
+    text(pen, dsX + dsW - 8, dsY + 14, '도파민', 1, { size: 11.5, weight: 700, align: 'right' })
+
+    // 왼쪽 dMSN 구획 이름 + 뉴런 이름
+    const compLabelX = dsX + (narrow ? 148 : 156)
+    text(pen, compLabelX, dsY + dsH - 10, isKre ? 'Patch' : 'Matrix', 1, { size: 11, weight: 600, align: 'right' })
+    richText(
+      pen,
+      msnX + 24,
+      dsY + (narrow ? 37 : 39),
+      isKre ? [{ t: 'Kremen1', i: true }, { t: '+' }] : [{ t: 'Calb1', i: true }, { t: '+' }],
+      1,
+      { size: 11.5, weight: 700 }
+    )
+    text(pen, msnX + 24, dsY + (narrow ? 50 : 53), 'dMSN', 1, { size: 11.5, weight: 600 })
+
+    // 도파민 뉴런 억제 상태 색 계산
+    const inhAmt = clamp(st.g * 0.72)
+    const daCol = lerpRGB(DA, DA_DIM, inhAmt)
+
+    // (2b) 오른쪽 상행 도파민 축삭(SNc -> Dorsal striatum) 및 펄스
+    const axonTopY = dsY + dsH - 12
+    const axonBotY = somaY - 8
+    tube(
+      pen,
+      () => {
+        pen.beginPath()
+        pen.moveTo(daX, axonBotY)
+        pen.lineTo(daX, axonTopY)
+      },
+      rgba(daCol),
+      2.6,
+      1.3,
+      rgba(INK, 0.75)
+    )
+    // Dorsal striatum 도파민 말단 가지
+    const termY = dsY + dsH - 12
+    for (const [dx, dy] of [[-24, -18], [-10, -24], [8, -24], [24, -17]]) {
+      pen.strokeStyle = rgba(daCol, 0.8)
+      pen.lineWidth = 1.4
+      pen.lineCap = 'round'
+      pen.beginPath()
+      pen.moveTo(daX, termY)
+      pen.quadraticCurveTo(daX + dx * 0.55, termY + dy * 0.35, daX + dx, termY + dy)
+      pen.stroke()
+    }
+    // 상행 화살표
+    arrowHead(pen, daX, dsY + dsH + bridgeH * 0.48, -Math.PI / 2, 5.4, rgba(daCol), rgba(INK, 0.85))
+
+    // 상행 도파민 펄스(전달률 rel_delivery에 비례한 간격)
+    const nowC = travelClock(time)
+    const pulseList = isKre ? PULSES.kre : PULSES.cal
+    for (let i = 0; i < pulseList.length; i++) {
+      const emitC = travelClock(pulseList[i])
+      const age = nowC - emitC
+      if (age < 0 || age > TRANSIT) continue
+      const u = age / TRANSIT
+      const py = mix(axonBotY - 3, axonTopY + 3, u)
+      const fade = Math.sin(clamp(u) * Math.PI)
+      const alpha = Math.min(1, fade * 3.2)
+      pen.save()
+      pen.fillStyle = rgba(DA, 0.28 * alpha)
+      pen.beginPath()
+      pen.arc(daX, py, 5.6, 0, TAU)
+      pen.fill()
+      pen.fillStyle = rgba(DA, alpha)
+      pen.strokeStyle = `rgba(255,255,255,${0.9 * alpha})`
+      pen.lineWidth = 1
+      pen.beginPath()
+      pen.arc(daX, py, 3.1, 0, TAU)
+      pen.fill()
+      pen.stroke()
+      pen.restore()
+    }
+
+    // 세포 밖 도파민 점 무리(pool(t) 값에 따라 점 개수와 밝기 직접 반영)
+    const activeCount = st.pool * BASE_DOTS // 기저 24개, Calb1+ 26.7->18.5->24, Kremen1+ 24->6.4->26->24
+    const poolX0 = daX - (narrow ? 44 : 47)
+    const poolW = narrow ? 92 : 98
+    const poolY0 = dsY + 21
+    const poolH = dsH - 27
+    for (let i = 0; i < MAX_DOTS; i++) {
+      const d = DOTS[i]
+      const vis = clamp(activeCount - d.rank)
+      if (vis <= 0.02) continue
+      // 정지 완성 구간(26.5~32s)에서는 잔잔히 멈춤
+      const wob = time < T.done ? Math.sin(time * 2.1 + d.phase) * 0.9 : 0
+      const px = poolX0 + d.nx * poolW + wob
+      const py = poolY0 + d.ny * poolH + (time < T.done ? Math.cos(time * 1.8 + d.phase) * 0.7 : 0)
+      pen.fillStyle = rgba(DA, 0.88 * vis)
+      pen.strokeStyle = rgba(INK, 0.42 * vis)
+      pen.lineWidth = 0.55
+      pen.beginPath()
+      pen.arc(px, py, d.size * (0.65 + 0.35 * vis), 0, TAU)
+      pen.fill()
+      pen.stroke()
+    }
+
+    // (2c) Substantia nigra (SN) 상자: 위 SNc, 아래 SNr
+    pen.save()
+    rrect(pen, snX, snY, snW, snH, 9)
+    pen.clip()
+    pen.fillStyle = rgba(SNC)
+    pen.fillRect(snX, snY, snW, sncH)
+    pen.fillStyle = rgba(MATRIX)
+    pen.fillRect(snX, snrY, snW, snrH)
+    pen.strokeStyle = 'rgba(38,56,58,0.24)'
+    pen.lineWidth = 1
+    pen.beginPath()
+    pen.moveTo(snX, snrY + 0.5)
+    pen.lineTo(snX + snW, snrY + 0.5)
+    pen.stroke()
+    pen.restore()
+
+    pen.strokeStyle = 'rgba(38,56,58,0.38)'
+    pen.lineWidth = 1
+    rrect(pen, snX, snY, snW, snH, 9)
+    pen.stroke()
+
+    text(pen, snX + 7, snY + 15, 'SNc', 1, { size: 11.5, weight: 700 })
+    text(pen, snX + 7, snrY + 15, 'SNr', 1, { size: 11.5, weight: 700 })
+    richText(
+      pen,
+      daX - 18,
+      snY + (narrow ? 21 : 23),
+      [{ t: 'Aldh1a1', i: true }, { t: '+ 도파민 뉴런' }],
+      1,
+      { size: narrow ? 11 : 11.5, weight: 600, align: 'right' }
+    )
+
+    // (2d) SNr 빛 자극 띠(0~5 s, 청록 반투명, 형광 노랑과 분리)
+    const stimZoneX = isKre ? daX - 18 : daX - 31
+    const stimZoneW = isKre ? 35 : 44
+    const stimZoneY = snrY + 5
+    const stimZoneH = snrH - 10
+    if (stimAlpha > 0) {
+      const pulse20 = 0.82 + 0.18 * Math.sin((time - T.stimOn) * 18)
+      pen.save()
+      pen.fillStyle = rgba(TEAL, 0.14 * stimAlpha * pulse20)
+      pen.strokeStyle = rgba(TEAL, 0.72 * stimAlpha)
+      pen.lineWidth = 1.25
+      rrect(pen, stimZoneX, stimZoneY, stimZoneW, stimZoneH, 8)
+      pen.fill()
+      pen.stroke()
+
+      // 청록 빛 배지('20 Hz 빛') - SNr 이름표와 빛 영역 사이 빈 공간
+      const badgeW = 54
+      const badgeH = 18
+      const badgeX = snX + (narrow ? 42 : 46)
+      const badgeY = snrY + 4
+      pen.fillStyle = rgba(TEAL, 0.14 * stimAlpha)
+      pen.strokeStyle = rgba(TEAL, 0.85 * stimAlpha)
+      pen.lineWidth = 1
+      rrect(pen, badgeX, badgeY, badgeW, badgeH, 4)
+      pen.fill()
+      pen.stroke()
+      text(pen, badgeX + badgeW / 2, badgeY + 13, '20 Hz 빛', stimAlpha, { size: 11, weight: 700, align: 'center', color: TEAL })
+      pen.restore()
+    }
+
+    // (2e) 왼쪽 하행 dMSN axon + SNr 접촉 구조 + 도파민 뉴런 dendrite
+    const msnCol = isKre ? KRE : CAL
+    const msnDark = isKre ? KRE_DARK : CAL_DARK
+    const coilTop = snrY + 14
+    const coilBot = snY + snH - 13
+    const entryY = isKre ? snrY + snrH * 0.48 : snrY + snrH * 0.64
+
+    // Dorsal striatum -> SNr 하행 축삭 경로
+    const downPath = () => {
+      pen.beginPath()
+      pen.moveTo(msnX, msnY + 6)
+      pen.quadraticCurveTo(msnX - 6, dsY + dsH + 4, downX, dsY + dsH + 10)
+      pen.lineTo(downX, entryY - 10)
+      pen.quadraticCurveTo(downX, entryY, downX + 12, entryY)
+      if (isKre) {
+        pen.lineTo(daX - 28, entryY)
+        pen.bezierCurveTo(daX - 18, entryY, daX - 20, coilTop, daX - 11.5, coilTop)
+      } else {
+        pen.lineTo(daX - 28, entryY)
+      }
+    }
+    tube(pen, downPath, rgba(msnCol), 2.7, 1.5, rgba(INK, 0.85))
+    arrowHead(pen, downX, snY + sncH * 0.36, Math.PI / 2, 5.4, rgba(msnCol), rgba(INK, 0.85))
+
+    // MSN 세포체(축삭 시작점 위로 올려 깔끔히 겹침)
+    drawMSN(pen, msnX, msnY, narrow ? 7.8 : 8.4, msnCol, msnDark)
+
+    // Kremen1+ dendron bouquet 뒤쪽 나선(dendrite 뒤)
+    if (isKre) {
+      drawCoil(pen, daX, coilTop, coilBot, 11.5, 3, 'back', rgba(KRE), 2.5)
+    }
+
+    // 도파민 뉴런 SNr 수직 dendrite
+    tube(
+      pen,
+      () => {
+        pen.beginPath()
+        pen.moveTo(daX, somaY + 6)
+        pen.lineTo(daX, dendBottomY)
+      },
+      rgba(daCol),
+      6.4,
+      1.6,
+      rgba(INK, 0.86)
+    )
+    // SNc 도파민 뉴런 세포체
+    drawDANeuron(pen, daX, somaY, narrow ? 8.2 : 8.8, daCol)
+
+    if (isKre) {
+      // Kremen1+ dendron bouquet 앞쪽 나선(dendrite 앞)
+      drawCoil(pen, daX, coilTop, coilBot, 11.5, 3, 'front', rgba(KRE), 2.5)
+
+      // Gabbr1 receptor 4개(앞쪽 나선 사이의 열린 주황 dendrite 구간에 배치, 활성 시에만 #FFCD48)
+      let gabbrGlow = 0
+      if (time >= T.stimOn && time < T.done) {
+        if (time <= T.stimOff) {
+          gabbrGlow = Math.max(phase(time, T.stimOn, T.stimOn + 0.65) * 0.82, clamp(st.g / 0.96))
+        } else {
+          gabbrGlow = st.g > 0.015 ? clamp(st.g / 0.96) : 0
+        }
+      }
+      // 3바퀴 나선(halves=6)에서 앞쪽 고리는 u=0.083, 0.417, 0.75를 지나므로 빈 틈은 -0.04, 0.25, 0.583, 0.92
+      const recYs = [-0.04, 0.25, 0.583, 0.92].map((u) => mix(coilTop, coilBot, u))
+      const recFill = lerpRGB([255, 255, 255], MARK, gabbrGlow)
+      recYs.forEach((ry, idx) => {
+        const rx = daX + (idx % 2 === 0 ? -1.3 : 1.3)
+        if (gabbrGlow > 0.02) {
+          pen.save()
+          pen.fillStyle = rgba(MARK, 0.45 * gabbrGlow)
+          pen.beginPath()
+          pen.arc(rx, ry, 6.2, 0, TAU)
+          pen.fill()
+          pen.restore()
+        }
+        pen.fillStyle = rgba(recFill)
+        pen.strokeStyle = rgba(INK, 0.92)
+        pen.lineWidth = 1.15
+        pen.beginPath()
+        pen.arc(rx, ry, 3.1, 0, TAU)
+        pen.fill()
+        pen.stroke()
+      })
+
+      // Dendron bouquet 및 Gabbr1 이름표(겹침 방지)
+      const labelY = snY + snH - 7
+      text(pen, snX + 7, labelY, 'Dendron bouquet', 1, { size: 11, weight: 600 })
+      pen.strokeStyle = rgba(INK, 0.55)
+      pen.lineWidth = 0.9
+      pen.beginPath()
+      pen.moveTo(snX + 106, labelY - 4)
+      pen.lineTo(daX - 15, coilBot - 5)
+      pen.stroke()
+
+      const gx = daX + 21
+      const gy = recYs[1] + 3.5
+      richText(pen, gx, gy, [{ t: 'Gabbr1', i: true }], 1, { size: 11, weight: 600 })
+      pen.strokeStyle = rgba(INK, 0.6)
+      pen.lineWidth = 0.85
+      pen.beginPath()
+      pen.moveTo(gx - 2, gy - 3.5)
+      pen.lineTo(daX + 5.2, recYs[1])
+      pen.stroke()
+    } else {
+      // Calb1+ 성긴 SNr 접촉: 가는 끝가지 3개와 axon terminal 3개(그림 17-4c 일치)
+      const bx0 = daX - 28
+      const branches = [
+        [bx0, entryY, daX - 18, snrY + 26, daX - 7, snrY + 18],
+        [bx0 + 6, entryY, daX - 15, entryY - 5, daX - 6, snrY + 34],
+        [bx0 + 2, entryY, daX - 14, entryY + 9, daX - 6, snrY + 49],
+      ]
+      for (const [x0, y0, cx1, cy1, tx, ty] of branches) {
+        tube(
+          pen,
+          () => {
+            pen.beginPath()
+            pen.moveTo(x0, y0)
+            pen.quadraticCurveTo(cx1, cy1, tx, ty)
+          },
+          rgba(CAL),
+          1.8,
+          1.2,
+          rgba(INK, 0.82)
+        )
+        pen.fillStyle = rgba(CAL)
+        pen.strokeStyle = rgba(INK, 0.9)
+        pen.lineWidth = 1.05
+        pen.beginPath()
+        pen.arc(tx, ty, 3.0, 0, TAU)
+        pen.fill()
+        pen.stroke()
+      }
+      text(pen, snX + 7, snY + snH - 7, '성긴 SNr 접촉', 1, { size: 11, weight: 600 })
+    }
+
+    // 3. 하단 그래프(Dorsal striatum 도파민, 동일 가로축 -2~12 s, 동일 세로축 -9.5~+2.5)
+    const gTop = snY + snH + (narrow ? 6 : 8)
+    pen.strokeStyle = 'rgba(38,56,58,0.1)'
+    pen.lineWidth = 1
+    pen.beginPath()
+    pen.moveTo(x + 10, gTop)
+    pen.lineTo(x + w - 10, gTop)
+    pen.stroke()
+
+    const headY = gTop + 15
+    text(pen, x + padX, headY, 'Dorsal striatum 도파민', 1, { size: 11.5, weight: 700 })
+
+    // 그래프 0~5 s 빛 자극 범례
+    const legText = '20 Hz 빛 (0~5 s)'
+    text(pen, x + w - padX, headY, legText, 1, { size: 11, weight: 400, align: 'right' })
+    pen.font = `400 11px ${P.font}`
+    const legW = pen.measureText(legText).width
+    const swLeft = x + w - padX - legW - 14
+    pen.fillStyle = rgba(STIM_BAND)
+    pen.strokeStyle = 'rgba(38,56,58,0.35)'
+    pen.lineWidth = 0.8
+    pen.fillRect(swLeft, headY - 8.5, 10, 8.5)
+    pen.strokeRect(swLeft, headY - 8.5, 10, 8.5)
+
+    // 플롯 좌표계
+    const px0 = x + 36
+    const px1 = x + w - (narrow ? 12 : 14)
+    const py0 = headY + 7
+    const py1 = y + h - (narrow ? 33 : 32)
+    const pw = px1 - px0
+    const ph = py1 - py0
+    const Y_MIN = -9.5
+    const Y_MAX = 2.5
+    const gx = (tv) => px0 + ((tv - T_MIN) / (T_MAX - T_MIN)) * pw
+    const gy = (dv) => py1 - ((dv - Y_MIN) / (Y_MAX - Y_MIN)) * ph
+    const yZero = gy(0)
+
+    // 0~5 s 자극 음영 띠(#FFE9A8, 자극 시작 시점부터 표시)
+    const bandAlpha = phase(time, T.stimOn - 0.15, T.stimOn + 0.3)
+    if (bandAlpha > 0) {
+      pen.fillStyle = rgba(STIM_BAND, bandAlpha * 0.9)
+      pen.fillRect(gx(0), py0, gx(5) - gx(0), ph)
+    }
+
+    // 기준선 점선(0) + '기저'
+    pen.save()
+    pen.strokeStyle = rgba(INK, 0.55)
+    pen.lineWidth = 1
+    pen.setLineDash([4, 3])
+    pen.beginPath()
+    pen.moveTo(px0, yZero)
+    pen.lineTo(px1, yZero)
+    pen.stroke()
+    pen.restore()
+    text(pen, px0 - 5, yZero + 3.5, '기저', 1, { size: 11, weight: 600, align: 'right' })
+
+    // 축 선과 눈금(-2, 0, 5, 10)
+    pen.strokeStyle = rgba(INK, 0.72)
+    pen.lineWidth = 1.1
+    pen.beginPath()
+    pen.moveTo(px0, py0)
+    pen.lineTo(px0, py1)
+    pen.lineTo(px1, py1)
+    pen.stroke()
+
+    for (const tk of [-2, 0, 5, 10]) {
+      const tx = gx(tk)
+      pen.strokeStyle = rgba(INK, 0.72)
+      pen.lineWidth = 1
+      pen.beginPath()
+      pen.moveTo(tx, py1)
+      pen.lineTo(tx, py1 + 3.5)
+      pen.stroke()
+      text(pen, tx, py1 + (narrow ? 12.5 : 13.5), String(tk), 1, { size: 11, weight: 400, align: 'center' })
+    }
+    text(pen, (px0 + px1) / 2, py1 + (narrow ? 25.5 : 26.5), '시간 (s)', 1, { size: 11, weight: 600, align: 'center' })
+
+    // 현재 시각 tSim까지 실시간 곡선 그리기
+    const endIdx = Math.min(STEPS, Math.round(((tSim - T_MIN) / (T_MAX - T_MIN)) * STEPS))
+    const tracePath = () => {
+      pen.beginPath()
+      for (let i = 0; i <= endIdx; i += 2) {
+        const pt = arr[i]
+        const cx = gx(pt.t)
+        const cy = gy(pt.D)
+        if (i === 0) pen.moveTo(cx, cy)
+        else pen.lineTo(cx, cy)
+      }
+      pen.lineTo(gx(tSim), gy(st.D))
+    }
+    if (isKre) {
+      pen.strokeStyle = rgba(KRE)
+      pen.lineWidth = 2.5
+      pen.lineCap = 'round'
+      pen.lineJoin = 'round'
+      tracePath()
+      pen.stroke()
+    } else {
+      tube(pen, tracePath, rgba(CAL), 2.3, 1.5, rgba(INK, 0.9))
+    }
+
+    // 현재 시점 커서 점(완성 구간에서는 숨김)
+    if (time < T.done) {
+      pen.fillStyle = rgba(isKre ? KRE : CAL)
+      pen.strokeStyle = rgba(INK, 0.95)
+      pen.lineWidth = 1.2
+      pen.beginPath()
+      pen.arc(gx(tSim), gy(st.D), 3.4, 0, TAU)
+      pen.fill()
+      pen.stroke()
+    }
+
+    // 곡선 직접 주석(완성 시점과 PNG에서 또렷이 읽히도록 위치 분리)
+    if (!isKre) {
+      const aRise = phase(time, 8.2, 9.2)
+      const aDip = phase(time, T.stimOff - 0.5, T.stimOff + 0.4)
+      const aFlat = phase(time, 23.0, 24.2)
+
+      // '초기 일시 상승': peak(0.61 s, +1.20) 오른쪽 위 빈 공간에 포인터와 함께 배치
+      if (aRise > 0) {
+        const lx = gx(1.75)
+        const ly = py0 + 11
+        text(pen, lx, ly, '초기 일시 상승', aRise, { size: 11, weight: 600 })
+        pen.strokeStyle = rgba(INK, 0.55 * aRise)
+        pen.lineWidth = 0.85
+        pen.beginPath()
+        pen.moveTo(lx - 2, ly - 3)
+        pen.lineTo(gx(0.72), gy(1.16))
+        pen.stroke()
+      }
+      // '작은 감소': 5 s 골짜기 아래 넓은 여백
+      if (aDip > 0) {
+        const lx = gx(4.9)
+        const ly = gy(-5.2)
+        text(pen, lx, ly, '작은 감소', aDip, { size: 11, weight: 600, align: 'center' })
+        pen.strokeStyle = rgba(INK, 0.55 * aDip)
+        pen.lineWidth = 0.85
+        pen.beginPath()
+        pen.moveTo(lx, ly - 12)
+        pen.lineTo(gx(5.0), gy(-2.8))
+        pen.stroke()
+      }
+      // '반동 없음': 회복 구간 기준선 아래 빈 공간
+      if (aFlat > 0) {
+        text(pen, gx(9.1), gy(-2.4), '반동 없음', aFlat, { size: 11, weight: 600, align: 'center' })
+      }
+    } else {
+      const aDeep = phase(time, T.stimOff - 0.5, T.stimOff + 0.4)
+      const aReb = phase(time, 22.8, 24.0)
+
+      // '큰 감소': 5 s 깊은 골짜기 오른쪽 아래 넓은 여백
+      if (aDeep > 0) {
+        const lx = gx(6.65)
+        const ly = gy(-7.4)
+        text(pen, lx, ly, '큰 감소', aDeep, { size: 11, weight: 600 })
+        pen.strokeStyle = rgba(INK, 0.55 * aDeep)
+        pen.lineWidth = 0.85
+        pen.beginPath()
+        pen.moveTo(lx - 3, ly - 3.5)
+        pen.lineTo(gx(5.15), gy(-7.7))
+        pen.stroke()
+      }
+      // '자극 뒤 반동': 7.9 s 반동 정점 오른쪽 위
+      if (aReb > 0) {
+        const label = '자극 뒤 반동'
+        const lx = px1 - 2
+        const ly = py0 + 9.5
+        text(pen, lx, ly, label, aReb, { size: 11, weight: 600, align: 'right' })
+        pen.font = `600 11px ${P.font}`
+        const lw = pen.measureText(label).width
+        pen.strokeStyle = rgba(INK, 0.55 * aReb)
+        pen.lineWidth = 0.85
+        pen.beginPath()
+        pen.moveTo(lx - lw - 3, ly - 3)
+        pen.lineTo(gx(7.95), gy(0.95))
+        pen.stroke()
+      }
+    }
+  }
+
+  /* ---- 하단 분리 띠(별도 행동 실험 결과, 26.5~32.0 s에 또렷이 표시) ---- */
+  function drawBehaviorStrip(pen, time) {
+    const show = phase(time, T.done - 0.3, T.done + 0.55)
+    if (show <= 0) return
+    const { x, y, w, h } = P.behavior
+    pen.save()
+    pen.globalAlpha = show
+
+    cardBox(pen, x, y, w, h, 8)
+    // 왼쪽 청록 강조 막대
+    pen.fillStyle = rgba(TEAL)
+    rrect(pen, x, y, 4.5, h, 3)
+    pen.fill()
+
+    if (P.narrow) {
+      text(pen, x + 13, y + 17, '별도 행동 실험 결과', 1, { size: 11.5, weight: 700, color: TEAL })
+
+      // Calb1+ 결과
+      pen.fillStyle = rgba(CAL)
+      pen.strokeStyle = rgba(INK, 0.9)
+      pen.lineWidth = 1
+      pen.beginPath()
+      pen.arc(x + 17, y + 32.5, 4.2, 0, TAU)
+      pen.fill()
+      pen.stroke()
+      richText(pen, x + 26, y + 36, [{ t: 'Calb1', i: true }, { t: '+ 자극: 보행 촉진' }], 1, { size: 11.5, weight: 600 })
+
+      // Kremen1+ 결과
+      pen.fillStyle = rgba(KRE)
+      pen.strokeStyle = rgba(INK, 0.9)
+      pen.lineWidth = 1
+      pen.beginPath()
+      pen.arc(x + 17, y + 49.5, 4.2, 0, TAU)
+      pen.fill()
+      pen.stroke()
+      richText(pen, x + 26, y + 53, [{ t: 'Kremen1', i: true }, { t: '+ 자극: 진행 중인 보행 억제' }], 1, { size: 11.5, weight: 600 })
+    } else {
+      const midY = y + h * 0.5
+      text(pen, x + 22, midY + 4.5, '별도 행동 실험 결과', 1, { size: 12, weight: 700, color: TEAL })
+
+      // 세로 구분선 1
+      const d1 = x + 162
+      pen.strokeStyle = 'rgba(38,56,58,0.18)'
+      pen.lineWidth = 1
+      pen.beginPath()
+      pen.moveTo(d1, y + 9)
+      pen.lineTo(d1, y + h - 9)
+      pen.stroke()
+
+      // Calb1+ 결과(구간 [d1, d2] 안쪽 중앙 정렬)
+      const d2 = x + 394
+      const c1Start = d1 + 32
+      pen.fillStyle = rgba(CAL)
+      pen.strokeStyle = rgba(INK, 0.9)
+      pen.lineWidth = 1
+      pen.beginPath()
+      pen.arc(c1Start, midY, 4.5, 0, TAU)
+      pen.fill()
+      pen.stroke()
+      richText(pen, c1Start + 10, midY + 4.5, [{ t: 'Calb1', i: true }, { t: '+ 자극: 보행 촉진' }], 1, { size: 12, weight: 600 })
+
+      // 세로 구분선 2
+      pen.strokeStyle = 'rgba(38,56,58,0.18)'
+      pen.lineWidth = 1
+      pen.beginPath()
+      pen.moveTo(d2, y + 9)
+      pen.lineTo(d2, y + h - 9)
+      pen.stroke()
+
+      // Kremen1+ 결과(구간 [d2, x+w] 안쪽 중앙 정렬)
+      const c2Start = d2 + 34
+      pen.fillStyle = rgba(KRE)
+      pen.strokeStyle = rgba(INK, 0.9)
+      pen.lineWidth = 1
+      pen.beginPath()
+      pen.arc(c2Start, midY, 4.5, 0, TAU)
+      pen.fill()
+      pen.stroke()
+      richText(pen, c2Start + 10, midY + 4.5, [{ t: 'Kremen1', i: true }, { t: '+ 자극: 진행 중인 보행 억제' }], 1, { size: 12, weight: 600 })
+    }
+
+    pen.restore()
+  }
+
+  /* ---- 메인 그리기 ---- */
+  function paint(pen, time) {
+    const { W, H, narrow } = P
+    const tSim = simTime(time)
+
+    pen.globalAlpha = 1
+    pen.setLineDash([])
+    pen.fillStyle = BG
+    pen.fillRect(0, 0, W, H)
+
+    // 상단 고정 표제
+    const padX = narrow ? 10 : 12
+    text(pen, padX, narrow ? 22 : 23, '마우스 dorsal striatum과 SN', 1, { size: narrow ? 11.5 : 13, weight: 700 })
+    text(pen, W - padX, narrow ? 22 : 23, '모의 데이터', 1, { size: narrow ? 11 : 12, weight: 400, align: 'right' })
+
+    // 두 조건 카드
+    for (const card of P.cards) drawCard(pen, card, time, tSim)
+
+    // 별도 행동 실험 결과 띠(26.5~32 s)
+    drawBehaviorStrip(pen, time)
+  }
+
+  conceptAnimation({
+    seconds: T.end,
+    size: ({ narrow }) => (narrow ? [350, 864] : [722, 496]),
+    setup,
+    paint,
+    caption(time) {
+      if (time < T.stimOn) {
+        return '마우스 dorsal striatum의 직접 경로에는 matrix의 Calb1+ dMSN과 patch의 Kremen1+ dMSN이 함께 있다. 자극 전에는 두 회로 모두 SNc Aldh1a1+ 도파민 뉴런이 dorsal striatum으로 같은 수준의 도파민을 올려 보낸다.'
+      }
+      if (time < T.slowEnd) {
+        return 'SN에서 각 dMSN axon을 20 Hz 빛으로 자극하자 두 회로의 반응이 곧바로 갈라진다. Calb1+ 조건은 도파민이 처음 잠깐 오르는 반면 Kremen1+ 조건은 dendron bouquet의 Gabbr1 receptor가 작동하며 도파민이 바로 줄기 시작한다.'
+      }
+      if (time < T.stimOff) {
+        return '5초 자극이 이어지는 동안 격차가 커진다. Kremen1+ 조건은 Gabbr1 억제가 쌓여 dorsal striatum의 도파민이 크게 줄어들고 Calb1+ 조건은 훨씬 적게 줄어든다.'
+      }
+      if (time < T.done) {
+        return '5초 뒤 빛 자극이 끝나면 Calb1+ 조건은 반동 없이 기준선으로 돌아온다. Kremen1+ 조건은 Gabbr1 억제가 풀리며 dorsal striatum 도파민이 기준선 위로 반동한 뒤 안정된다.'
+      }
+      return '별도로 수행한 행동 실험에서 Calb1+ 자극은 보행을 촉진하고 Kremen1+ 자극은 진행 중인 보행을 억제했다. 같은 직접 경로 안에서 Kremen1+ dMSN은 dendron bouquet와 Gabbr1 receptor로 도파민 되먹임을 강하게 억제하는 브레이크 역할을 맡는다.'
+    },
+    alt: () =>
+      '마우스 dorsal striatum의 Calb1+ matrix dMSN 자극 회로와 Kremen1+ patch dMSN 자극 회로를 동시에 대조하는 모의 데이터 장면. SN에서 5초간 20 Hz 빛으로 자극하면 Calb1+ 조건은 도파민이 처음 잠깐 오른 뒤 조금 줄어들고 반동 없이 기준선으로 돌아온다. Kremen1+ 조건은 SNr의 dendron bouquet와 Gabbr1 receptor를 거쳐 SNc Aldh1a1+ 도파민 뉴런을 강하게 억제해 도파민이 약 세 배 깊게 줄어든 뒤 자극이 끝나면 기준선 위로 반동한다. 아래 분리된 띠는 별도 행동 실험에서 Calb1+ 자극이 보행을 촉진하고 Kremen1+ 자극이 진행 중인 보행을 억제했음을 보인다.',
+  })
+})()
+</script>
+</body>
+</html>
