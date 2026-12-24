@@ -35,7 +35,7 @@ WGCNA를 Kang et al. 연구([Chapter 2](chapter2.md))나 BrainSpan([Chapter 3](c
 
 BrainVar에서 드러난 또 하나의 결과는 1만 2천 개 이상의 유전자가 겪는 late-fetal transition이다. DLPFC에서 발현되는 유전자 23,782개 가운데 5,143개는 태아기에 높다가 낮아지고(falling), 6,934개는 낮다가 높아진다(rising)(그림 4-3b). 둘을 합하면 12,077개로 발현되는 유전자의 약 절반이며 여기에는 단백질을 만들지 않는 noncoding 유전자도 들어 있다. 변화는 19 PCW 무렵에 시작하여 출생을 지나 생후 6개월 무렵까지 이어진다. 대부분은 발현량이 늘거나 줄어드는 변화였고 한쪽 시기에만 발현되는 유전자는 rising 유전자 중 621개, falling 유전자 중 95개였다. 같은 기간에 radial glia와 NPC, 미성숙한 뉴런의 비율은 줄고 성숙한 뉴런과 글리아의 비율은 늘어난다(그림 4-3c). 세포 구성의 변화는 late-fetal transition의 주요 원인으로 꼽힌다. 세포 구성의 변화와 세포 안의 발현 변화를 구분하려면 같은 시기의 단일 세포 데이터가 필요하다. 출생을 전후한 전사체의 큰 변화는 Kang et al. 연구와 Li et al.(2018) 연구에서 먼저 보고되었다. BrainVar에서는 그 변화를 유전자별 궤적으로 나누고 유전 변이의 효과와 함께 볼 수 있게 되었다.
 
-![그림 4-3. 시기에 따라 효과가 다른 eQTL과 late-fetal transition. a, 출생 전(왼쪽)과 출생 후(오른쪽)의 유전자형별 발현(가상의 예). 가로선은 중앙값이다. 아래 막대는 BrainVar에서 찾은 eQTL 252,629개의 구성이다. b, BrainVar에서 발현된 유전자의 세 가지 궤적과 유전자 수. c, 전환 전과 후의 피질을 이루는 세포. 세포의 수와 위치는 실제 비율과 층을 나타내지 않으며 이동 중인 뉴런은 이해를 돕기 위해 함께 그렸다. 억제성 뉴런과 microglia는 전환 전의 피질에도 있다. (Werling et al. 2020의 Figure 2B, 2G, 2H와 본문의 eQTL 수를 바탕으로 다시 그림)](../assets/figures/chapter4_figure3.png)
+![그림 4-3. 시기에 따라 효과가 다른 eQTL과 late-fetal transition. a, 출생 전(왼쪽)과 출생 후(오른쪽)의 유전자형별 발현(가상의 예). 가로선은 중앙값이다. 아래 막대는 BrainVar에서 찾은 eQTL 252,629개의 구성이다. b, BrainVar에서 발현된 유전자의 세 가지 궤적과 유전자 수. c, 전환 전과 후의 피질을 이루는 세포. 세포의 수와 위치는 실제 비율과 층을 나타내지 않으며 이동 중인 뉴런은 이해를 돕기 위해 함께 그렸다. Inhibitory neuron과 microglia는 전환 전의 피질에도 있다. (Werling et al. 2020의 Figure 2B, 2G, 2H와 본문의 eQTL 수를 바탕으로 다시 그림)](../assets/figures/chapter4_figure3.png)
 
 
 # 기능 미상 유전자의 기능 추정
