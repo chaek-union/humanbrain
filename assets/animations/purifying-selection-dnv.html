@@ -1,0 +1,1112 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Purifying selection과 매 세대 새로 생기는 DNV</title>
+</head>
+<body>
+<noscript><img src="purifying-selection-dnv.png" alt="인간 16명(exon 사본 32개)의 모의 집단에서 20세대 동안 tolerated exon은 물려받은 변이가 23개까지 쌓여 총 25개가 남지만 purifying selection을 받는 critical exon은 물려받은 변이가 0개로 억제되고 새 DNV 2개만 남는다. 20세대 누적 새 DNV 수는 각각 33개와 36개로 비슷하다. 모의 데이터." style="width:100%"></noscript>
+<script src="player.js"></script>
+<script>
+/*
+ * 23장. Purifying selection 아래 놓인 뇌 유전자들.
+ *
+ * 뇌에서 많이 발현되는 같은 길이의 tolerated exon(s = 0)과 critical exon(s = 0.80)을
+ * 인간 16명(exon 사본 32개)의 모의 집단에서 20세대 동안 추적한다.
+ * 두 exon에는 매 세대 사본당 같은 확률(5%)로 새 missense DNV가 생긴다.
+ * 모든 부모 선택, allele 전달, 새 DNV 위치는 고정 씨앗 25041(Mulberry32)로 직접 계산하며
+ * 화면의 모든 요소는 재생 시각 time만으로 결정된다.
+ */
+(() => {
+  const { clamp, mix, phase, seeded } = motion
+  const TAU = Math.PI * 2
+
+  /* ---- 색상 팔레트 (index.md + part5/chapter23/colors.tsv) ---- */
+
+  const BG = '#e9eeee'
+  const CARD_BG = '#ffffff'
+  const INK = [38, 56, 58]
+  const MUTED = [77, 96, 98]
+  const TEAL = [45, 106, 106]
+  const MARK = [255, 205, 72]
+  const TOL_REF = [207, 207, 207]
+  const TOL_BAR_FILL = [228, 232, 233]
+  const TOL_BAR_STROKE = [155, 165, 168]
+  const CRIT_REF = [230, 75, 53]
+  const CRIT_BAR_FILL = [245, 189, 180]
+  const CRIT_BAR_STROKE = [230, 75, 53]
+  const INH_COLOR = [110, 110, 110]
+  const DNV_COLOR = [92, 126, 178]
+  const DNV_TEXT = [56, 86, 134]
+  const REMOVE_COLOR = [184, 50, 34]
+  const BOX_FILL = '#f7f9f9'
+  const BOX_STROKE = '#dce3e5'
+  const GRID_LINE = '#e4eaec'
+  const rgba = ([r, g, b], a = 1) => `rgba(${r},${g},${b},${a})`
+
+  /* ---- 이배체 양친 Wright-Fisher 모의 계산 (고정 씨앗 25041) ---- */
+
+  const N = 16
+  const GENS = 20
+  const MU = 0.05
+
+  function runSimulation() {
+    const rng = seeded(25041)
+    function simulateExon(s) {
+      let nextId = 1
+      let cumDnv = 0
+      const history = []
+      let pop = Array.from({ length: N }, () => [[], []])
+
+      for (let g = 1; g <= GENS; g++) {
+        let parents = null
+        let prevPop = null
+        if (g >= 2) {
+          prevPop = pop.map((ind) => ind.map((al) => al.map((v) => ({ ...v }))))
+          const weights = pop.map((ind) => Math.pow(1 - s, ind[0].length + ind[1].length))
+          const totalW = weights.reduce((acc, w) => acc + w, 0)
+          const nextPop = []
+          parents = []
+          for (let i = 0; i < N; i++) {
+            let r1 = rng() * totalW
+            let p1 = N - 1
+            for (let j = 0; j < N; j++) {
+              r1 -= weights[j]
+              if (r1 <= 0) {
+                p1 = j
+                break
+              }
+            }
+            const remW = totalW - weights[p1]
+            let r2 = rng() * remW
+            let p2 = p1 === N - 1 ? N - 2 : N - 1
+            for (let j = 0; j < N; j++) {
+              if (j === p1) continue
+              r2 -= weights[j]
+              if (r2 <= 0) {
+                p2 = j
+                break
+              }
+            }
+            const a1 = rng() < 0.5 ? 0 : 1
+            const a2 = rng() < 0.5 ? 0 : 1
+            nextPop.push([
+              pop[p1][a1].map((v) => ({ ...v })),
+              pop[p2][a2].map((v) => ({ ...v })),
+            ])
+            parents.push([
+              [p1, a1],
+              [p2, a2],
+            ])
+          }
+          pop = nextPop
+        }
+
+        // 전달 직후(새 DNV 발생 전)의 물려받은 변이 스냅샷
+        const preDnvPop = pop.map((ind) => ind.map((al) => al.map((v) => ({ ...v }))))
+
+        // 전달 경로와 미전달 사본 정리 (1~3세대 시각화에 직접 사용)
+        const links = []
+        const lostCopies = []
+        if (g >= 2 && parents && prevPop) {
+          const used = new Set()
+          for (let ci = 0; ci < N; ci++) {
+            for (let ca = 0; ca < 2; ca++) {
+              const [pi, pa] = parents[ci][ca]
+              const pvars = prevPop[pi][pa]
+              if (pvars.length > 0) {
+                used.add(`${pi}-${pa}`)
+                for (const v of pvars) {
+                  links.push({ pi, pa, ci, ca, pos: v.pos, id: v.id, born: v.born })
+                }
+              }
+            }
+          }
+          for (let pi = 0; pi < N; pi++) {
+            for (let pa = 0; pa < 2; pa++) {
+              if (prevPop[pi][pa].length > 0 && !used.has(`${pi}-${pa}`)) {
+                lostCopies.push({ pi, pa, vars: prevPop[pi][pa] })
+              }
+            }
+          }
+        }
+
+        // 매 세대 사본당 동일 확률(5%)로 새 missense DNV 발생
+        let newDnv = 0
+        for (let i = 0; i < N; i++) {
+          for (let c = 0; c < 2; c++) {
+            if (rng() < MU) {
+              const pos = 0.1 + rng() * 0.8
+              pop[i][c].push({ id: nextId++, pos, born: g })
+              newDnv++
+            }
+          }
+        }
+        cumDnv += newDnv
+
+        let inh = 0
+        let dnv = 0
+        for (const ind of pop) {
+          for (const al of ind) {
+            for (const v of al) {
+              if (v.born === g) dnv++
+              else inh++
+            }
+          }
+        }
+
+        history.push({
+          g,
+          pop: pop.map((ind) => ind.map((al) => al.map((v) => ({ ...v })))),
+          preDnvPop,
+          links,
+          lostCopies,
+          inh,
+          dnv,
+          total: inh + dnv,
+          newDnv,
+          cumDnv,
+        })
+      }
+      return history
+    }
+
+    return {
+      tol: simulateExon(0),
+      crit: simulateExon(0.8),
+    }
+  }
+
+  const SIM = runSimulation()
+
+  /* ---- 시간 구간 (총 34초) ---- */
+
+  const T = {
+    initEnd: 4.0,
+    g1End: 8.0,
+    t12End: 13.0,
+    g2End: 16.5,
+    t23End: 18.8,
+    g3End: 20.5,
+    fastMid: 25.0,
+    fastEnd: 29.0,
+    end: 34.0,
+  }
+
+  /* ---- 배치 좌표 ---- */
+
+  let P
+  function setup({ narrow, font }) {
+    if (narrow) {
+      P = {
+        narrow: true,
+        font,
+        W: 350,
+        H: 888,
+        cards: [
+          { x: 10, y: 54, w: 330, h: 386 },
+          { x: 10, y: 450, w: 330, h: 386 },
+        ],
+        pad: 12,
+        innerW: 306,
+        titleY: 21,
+        refY: 36,
+        refW: 54,
+        refH: 9,
+        gridTop: 46,
+        colW: 146,
+        colGap: 14,
+        boxH: 19,
+        rowGap: 2,
+        pitch: 21,
+        barW: 132,
+        barH: 2.5,
+        alY: [4.75, 14.25],
+        inhR: 2.6,
+        starR: 3.6,
+        starInner: 1.55,
+        divY: 217,
+        sum1Y: 231,
+        sum2Y: 246,
+        chartTitleY: 263,
+        plotLeft: 42,
+        plotW: 260,
+        plotTop: 274,
+        plotH: 90,
+        barWidth: 9.0,
+        xTickY: 379,
+        legendY: 844,
+      }
+    } else {
+      P = {
+        narrow: false,
+        font,
+        W: 722,
+        H: 548,
+        cards: [
+          { x: 12, y: 42, w: 342, h: 466 },
+          { x: 368, y: 42, w: 342, h: 466 },
+        ],
+        pad: 12,
+        innerW: 318,
+        titleY: 24,
+        refY: 41,
+        refW: 62,
+        refH: 10,
+        gridTop: 54,
+        colW: 152,
+        colGap: 14,
+        boxH: 21,
+        rowGap: 3,
+        pitch: 24,
+        barW: 138,
+        barH: 3,
+        alY: [5.5, 15.5],
+        inhR: 2.6,
+        starR: 3.8,
+        starInner: 1.65,
+        divY: 249,
+        sum1Y: 265,
+        sum2Y: 281,
+        chartTitleY: 303,
+        plotLeft: 42,
+        plotW: 270,
+        plotTop: 314,
+        plotH: 118,
+        barWidth: 9.5,
+        xTickY: 448,
+        legendY: 516,
+      }
+    }
+  }
+
+  /* ---- 그리기 기본 도구 ---- */
+
+  function roundRect(pen, x, y, w, h, r) {
+    const rr = Math.min(r, w / 2, h / 2)
+    pen.beginPath()
+    pen.moveTo(x + rr, y)
+    pen.arcTo(x + w, y, x + w, y + h, rr)
+    pen.arcTo(x + w, y + h, x, y + h, rr)
+    pen.arcTo(x, y + h, x, y, rr)
+    pen.arcTo(x, y, x + w, y, rr)
+    pen.closePath()
+  }
+
+  function text(pen, x, y, str, alpha = 1, { size = 12, weight = 600, align = 'left', color = INK } = {}) {
+    if (alpha <= 0) return
+    pen.font = `${weight} ${size}px ${P.font}`
+    pen.textAlign = align
+    pen.textBaseline = 'alphabetic'
+    pen.fillStyle = rgba(color, alpha)
+    pen.fillText(str, x, y)
+  }
+
+  function pill(pen, cx, cy, label, { size = 11.5, weight = 600, bg = '#dce5e5', stroke = null, color = INK, px = 9, h = 21, align = 'center' } = {}) {
+    pen.font = `${weight} ${size}px ${P.font}`
+    const tw = pen.measureText(label).width
+    const w = tw + px * 2
+    const left = align === 'center' ? cx - w / 2 : align === 'right' ? cx - w : cx
+    const top = cy - h / 2
+    roundRect(pen, left, top, w, h, h / 2)
+    pen.fillStyle = bg
+    pen.fill()
+    if (stroke) {
+      pen.strokeStyle = stroke
+      pen.lineWidth = 1
+      pen.stroke()
+    }
+    pen.textAlign = 'center'
+    pen.textBaseline = 'middle'
+    pen.fillStyle = rgba(color, 1)
+    pen.fillText(label, left + w / 2, cy + 0.5)
+    pen.textBaseline = 'alphabetic'
+    return w
+  }
+
+  function drawCircleVariant(pen, x, y, r, alpha = 1) {
+    if (alpha <= 0) return
+    pen.save()
+    pen.globalAlpha *= alpha
+    // 흰 외곽 테두리로 분홍/회색 exon 막대 위 대비 확보
+    pen.beginPath()
+    pen.arc(x, y, r + 0.7, 0, TAU)
+    pen.fillStyle = '#ffffff'
+    pen.fill()
+    pen.beginPath()
+    pen.arc(x, y, r, 0, TAU)
+    pen.fillStyle = rgba(INH_COLOR)
+    pen.fill()
+    pen.strokeStyle = rgba(INK)
+    pen.lineWidth = 0.85
+    pen.stroke()
+    pen.restore()
+  }
+
+  function drawStarVariant(pen, x, y, outerR, innerR, alpha = 1, scale = 1) {
+    if (alpha <= 0 || scale <= 0) return
+    const R = outerR * scale
+    const r = innerR * scale
+    pen.save()
+    pen.globalAlpha *= alpha
+    pen.beginPath()
+    for (let k = 0; k < 10; k++) {
+      const ang = -Math.PI / 2 + (k * Math.PI) / 5
+      const rad = k % 2 === 0 ? R : r
+      const px = x + Math.cos(ang) * rad
+      const py = y + Math.sin(ang) * rad
+      if (k === 0) pen.moveTo(px, py)
+      else pen.lineTo(px, py)
+    }
+    pen.closePath()
+    pen.lineJoin = 'round'
+    pen.strokeStyle = '#ffffff'
+    pen.lineWidth = 2.0
+    pen.stroke()
+    pen.fillStyle = rgba(DNV_COLOR)
+    pen.fill()
+    pen.strokeStyle = rgba(INK)
+    pen.lineWidth = 0.8
+    pen.stroke()
+    pen.restore()
+  }
+
+  function drawCross(pen, x, y, r, alpha = 1) {
+    if (alpha <= 0) return
+    pen.save()
+    pen.globalAlpha *= alpha
+    pen.strokeStyle = rgba(REMOVE_COLOR)
+    pen.lineWidth = 2.1
+    pen.lineCap = 'round'
+    pen.beginPath()
+    pen.moveTo(x - r, y - r)
+    pen.lineTo(x + r, y + r)
+    pen.moveTo(x + r, y - r)
+    pen.lineTo(x - r, y + r)
+    pen.stroke()
+    pen.restore()
+  }
+
+  /* ---- 시각 time에서 현재 상태 계산 ---- */
+
+  function getTimelineState(time) {
+    if (time < T.initEnd) {
+      return { mode: 'init', status: '초기 집단', gen: 0 }
+    }
+    if (time < T.g1End) {
+      const u = phase(time, T.initEnd + 0.15, T.initEnd + 1.45)
+      const hl = phase(time, T.initEnd, T.initEnd + 0.35) * (1 - phase(time, T.g1End - 0.35, T.g1End))
+      return { mode: 'dnv', status: '1세대: 새 DNV 발생', gen: 1, dnvProg: u, hlAlpha: hl, barProg: phase(time, T.initEnd + 0.4, T.initEnd + 1.8) }
+    }
+    if (time < T.t12End) {
+      const p = clamp((time - T.g1End) / (T.t12End - T.g1End))
+      return { mode: 'transfer', status: '1세대 → 2세대: 전달', fromGen: 1, toGen: 2, p }
+    }
+    if (time < T.g2End) {
+      const u = phase(time, T.t12End + 0.15, T.t12End + 1.2)
+      const hl = phase(time, T.t12End, T.t12End + 0.3) * (1 - phase(time, T.g2End - 0.3, T.g2End))
+      return { mode: 'dnv', status: '2세대: 새 DNV 발생', gen: 2, dnvProg: u, hlAlpha: hl, barProg: phase(time, T.t12End + 0.3, T.t12End + 1.4) }
+    }
+    if (time < T.t23End) {
+      const p = clamp((time - T.g2End) / (T.t23End - T.g2End))
+      return { mode: 'transfer', status: '2세대 → 3세대: 전달', fromGen: 2, toGen: 3, p }
+    }
+    if (time < T.g3End) {
+      const u = phase(time, T.t23End + 0.1, T.t23End + 0.85)
+      const hl = phase(time, T.t23End, T.t23End + 0.25) * (1 - phase(time, T.g3End - 0.25, T.g3End))
+      return { mode: 'dnv', status: '3세대: 새 DNV 발생', gen: 3, dnvProg: u, hlAlpha: hl, barProg: phase(time, T.t23End + 0.2, T.t23End + 1.0) }
+    }
+    if (time < T.fastEnd) {
+      const elapsed = time - T.g3End
+      const idx = Math.min(16, Math.floor(elapsed / 0.5)) // 0 -> gen 4, ..., 16 -> gen 20
+      const g = 4 + idx
+      const localT = elapsed - idx * 0.5
+      // 4~20세대 빠른 구간: 새 DNV가 생기는 사본 뒤에 0.25초 동안 노란 형광 띠 점등
+      const hl = localT < 0.25 ? 1 - phase(localT, 0.18, 0.25) : 0
+      const dnvProg = phase(localT, 0.0, 0.18)
+      const barProg = phase(localT, 0.0, 0.28)
+      return { mode: 'fast', status: `${g}세대`, gen: g, dnvProg, hlAlpha: hl, barProg }
+    }
+    return {
+      mode: 'final',
+      status: '20세대',
+      gen: 20,
+      noteAlpha: phase(time, T.fastEnd, T.fastEnd + 0.6),
+    }
+  }
+
+  /* ---- 개별 사본 좌표 ---- */
+
+  function alleleGeom(card, indIdx, alIdx) {
+    const col = indIdx % 2
+    const row = Math.floor(indIdx / 2)
+    const bx = card.x + P.pad + col * (P.colW + P.colGap)
+    const by = card.y + P.gridTop + row * P.pitch
+    const barX = bx + (P.colW - P.barW) / 2
+    const cy = by + P.alY[alIdx]
+    return { bx, by, barX, cy }
+  }
+
+  /* ---- 카드 한 장 그리기 ---- */
+
+  function paintCard(pen, cardIdx, state) {
+    const card = P.cards[cardIdx]
+    const isCrit = cardIdx === 1
+    const hist = isCrit ? SIM.crit : SIM.tol
+    const refColor = isCrit ? CRIT_REF : TOL_REF
+    const barFill = isCrit ? CRIT_BAR_FILL : TOL_BAR_FILL
+    const barStroke = isCrit ? CRIT_BAR_STROKE : TOL_BAR_STROKE
+
+    // 카드 배경과 그림자
+    pen.save()
+    pen.shadowColor = 'rgba(38, 56, 58, 0.09)'
+    pen.shadowBlur = 9
+    pen.shadowOffsetY = 2
+    roundRect(pen, card.x, card.y, card.w, card.h, 8)
+    pen.fillStyle = CARD_BG
+    pen.fill()
+    pen.restore()
+    roundRect(pen, card.x, card.y, card.w, card.h, 8)
+    pen.strokeStyle = 'rgba(38, 56, 58, 0.12)'
+    pen.lineWidth = 1
+    pen.stroke()
+
+    const lx = card.x + P.pad
+    const rx = card.x + card.w - P.pad
+
+    // 카드 제목과 선택 배지
+    text(pen, lx, card.y + P.titleY, isCrit ? 'Critical exon' : 'Tolerated exon', 1, {
+      size: P.narrow ? 13 : 14,
+      weight: 700,
+      color: INK,
+    })
+    pill(
+      pen,
+      rx,
+      card.y + P.titleY - 4,
+      isCrit ? 'purifying selection (s = 0.80)' : '선택 없음 (s = 0)',
+      {
+        size: 11,
+        weight: 600,
+        bg: isCrit ? '#fdece9' : '#edf1f2',
+        stroke: isCrit ? 'rgba(184, 50, 34, 0.32)' : 'rgba(38, 56, 58, 0.16)',
+        color: isCrit ? REMOVE_COLOR : INK,
+        px: P.narrow ? 6 : 8,
+        h: 19,
+        align: 'right',
+      }
+    )
+
+    // 기준 exon 띠 + 길이/발현 표시 (그림 23-3a와 같은 시각 어휘)
+    const refY = card.y + P.refY
+    const lineY = refY
+    pen.strokeStyle = rgba(INK, 0.75)
+    pen.lineWidth = 1.2
+    pen.beginPath()
+    pen.moveTo(lx, lineY)
+    pen.lineTo(lx + P.refW + 12, lineY)
+    pen.stroke()
+    roundRect(pen, lx + 6, lineY - P.refH / 2, P.refW, P.refH, 2.5)
+    pen.fillStyle = rgba(refColor)
+    pen.fill()
+    pen.strokeStyle = rgba(INK)
+    pen.lineWidth = 1
+    pen.stroke()
+    text(pen, lx + P.refW + 19, lineY + 4, '뇌 발현 높음, 길이 동일', 1, {
+      size: P.narrow ? 11 : 11.5,
+      weight: 400,
+      color: MUTED,
+    })
+
+    // 16명(exon 사본 32개) 이배체 격자
+    paintGrid(pen, card, isCrit, hist, barFill, barStroke, state)
+
+    // 구분선과 2줄 요약 수치
+    pen.strokeStyle = BOX_STROKE
+    pen.lineWidth = 1
+    pen.beginPath()
+    pen.moveTo(lx, card.y + P.divY)
+    pen.lineTo(rx, card.y + P.divY)
+    pen.stroke()
+
+    paintSummary(pen, card, lx, hist, state)
+
+    // 1~20세대 누적 막대그래프
+    paintChart(pen, card, isCrit, hist, state)
+  }
+
+  function paintGrid(pen, card, isCrit, hist, barFill, barStroke, state) {
+    // 16명 상자 틀과 32개 exon 막대 기본 그리기
+    const isTransfer = state.mode === 'transfer'
+    let baseAlpha = 1
+    if (isTransfer) {
+      // 세대 교체 시 이전 세대 잔상(0.35)으로 낮췄다가 새 세대 정착 시 복귀
+      const dip = phase(state.p, 0.0, 0.14)
+      const rise = phase(state.p, 0.76, 0.96)
+      baseAlpha = mix(1, mix(0.35, 1, rise), dip)
+    }
+
+    // 활성 사본의 노란 형광 띠 계산 (최종 구간 29~34초에는 절대 켜지 않음)
+    const highlights = new Map() // key: `${i}-${c}` -> alpha
+    if (state.mode === 'dnv' || state.mode === 'fast') {
+      const hAlpha = state.hlAlpha
+      if (hAlpha > 0) {
+        const gData = hist[state.gen - 1]
+        for (let i = 0; i < N; i++) {
+          for (let c = 0; c < 2; c++) {
+            if (gData.pop[i][c].some((v) => v.born === state.gen)) {
+              highlights.set(`${i}-${c}`, hAlpha)
+            }
+          }
+        }
+      }
+    } else if (isTransfer) {
+      const hAlpha = phase(state.p, 0.04, 0.16) * (1 - phase(state.p, 0.72, 0.88))
+      if (hAlpha > 0) {
+        const prevData = hist[state.fromGen - 1]
+        for (let i = 0; i < N; i++) {
+          for (let c = 0; c < 2; c++) {
+            if (prevData.pop[i][c].length > 0) {
+              highlights.set(`${i}-${c}`, hAlpha)
+            }
+          }
+        }
+      }
+    }
+
+    // 16명 상자 + 32개 exon 사본 막대
+    for (let i = 0; i < N; i++) {
+      const g0 = alleleGeom(card, i, 0)
+      roundRect(pen, g0.bx, g0.by, P.colW, P.boxH, 4)
+      pen.fillStyle = BOX_FILL
+      pen.fill()
+      pen.strokeStyle = BOX_STROKE
+      pen.lineWidth = 0.9
+      pen.stroke()
+
+      for (let c = 0; c < 2; c++) {
+        const ag = alleleGeom(card, i, c)
+        const hl = highlights.get(`${i}-${c}`) || 0
+        if (hl > 0) {
+          roundRect(pen, ag.barX - 3, ag.cy - 4.1, P.barW + 6, 8.2, 3)
+          pen.fillStyle = rgba(MARK, 0.4 * hl)
+          pen.fill()
+        }
+        pen.save()
+        pen.globalAlpha = baseAlpha
+        roundRect(pen, ag.barX, ag.cy - P.barH / 2, P.barW, P.barH, 1.2)
+        pen.fillStyle = rgba(barFill)
+        pen.fill()
+        pen.strokeStyle = rgba(barStroke)
+        pen.lineWidth = 0.8
+        pen.stroke()
+        pen.restore()
+      }
+    }
+
+    // 변이 표식과 전달/제거 움직임
+    if (state.mode === 'init') return
+
+    if (state.mode === 'dnv' || state.mode === 'fast' || state.mode === 'final') {
+      const gData = hist[state.gen - 1]
+      const dnvProg = state.mode === 'final' ? 1 : state.dnvProg
+      for (let i = 0; i < N; i++) {
+        for (let c = 0; c < 2; c++) {
+          const ag = alleleGeom(card, i, c)
+          for (const v of gData.pop[i][c]) {
+            const vx = ag.barX + v.pos * P.barW
+            if (v.born === state.gen) {
+              const dropOffset = (1 - dnvProg) * 7
+              const sc = 0.55 + 0.45 * dnvProg
+              drawStarVariant(pen, vx, ag.cy - dropOffset, P.starR, P.starInner, dnvProg, sc)
+            } else {
+              drawCircleVariant(pen, vx, ag.cy, P.inhR, 1)
+            }
+          }
+        }
+      }
+      return
+    }
+
+    // 1->2, 2->3 세대 전환 구간
+    const prevData = hist[state.fromGen - 1]
+    const nextData = hist[state.toGen - 1]
+    const p = state.p
+    const ghostFade = 1 - phase(p, 0.72, 0.94)
+    const ghostAlpha = mix(1, 0.35, phase(p, 0.0, 0.14)) * ghostFade
+
+    // 이전 세대의 변이(잔상)
+    const critLossFade = isCrit ? 1 - phase(p, 0.35, 0.76) : 1
+    for (let i = 0; i < N; i++) {
+      for (let c = 0; c < 2; c++) {
+        const ag = alleleGeom(card, i, c)
+        for (const v of prevData.pop[i][c]) {
+          const vx = ag.barX + v.pos * P.barW
+          const a = ghostAlpha * critLossFade
+          if (v.born === state.fromGen) {
+            drawStarVariant(pen, vx, ag.cy, P.starR, P.starInner, a, 1)
+          } else {
+            drawCircleVariant(pen, vx, ag.cy, P.inhR, a)
+          }
+        }
+      }
+    }
+
+    // 새 세대로 전달된 변이 호 (청록 #2D6A6A)와 도착 변이
+    const arcGrow = phase(p, 0.14, 0.62)
+    const arcFade = 1 - phase(p, 0.74, 0.94)
+    const landProg = phase(p, 0.56, 0.78)
+    for (const lk of nextData.links) {
+      const src = alleleGeom(card, lk.pi, lk.pa)
+      const dst = alleleGeom(card, lk.ci, lk.ca)
+      const sx = src.barX + lk.pos * P.barW
+      const sy = src.cy
+      const ex = dst.barX + lk.pos * P.barW
+      const ey = dst.cy
+      const mx = (sx + ex) / 2
+      const my = (sy + ey) / 2
+      const dx = ex - sx
+      const dy = ey - sy
+      const dist = Math.hypot(dx, dy) || 1
+      const curve = Math.min(26, Math.max(11, dist * 0.24))
+      const nx = -dy / dist
+      const ny = dx / dist
+      const cx = mx + nx * curve
+      const cy = my + ny * curve
+
+      if (arcGrow > 0 && arcFade > 0) {
+        pen.save()
+        pen.strokeStyle = rgba(TEAL, 0.9 * arcFade)
+        pen.lineWidth = 1.65
+        pen.lineCap = 'round'
+        pen.beginPath()
+        const steps = 22
+        const maxS = Math.max(1, Math.round(steps * arcGrow))
+        let lx = sx
+        let ly = sy
+        for (let s = 0; s <= maxS; s++) {
+          const t = (s / steps) * (arcGrow / (maxS / steps))
+          const tt = Math.min(arcGrow, t)
+          const inv = 1 - tt
+          const px = inv * inv * sx + 2 * inv * tt * cx + tt * tt * ex
+          const py = inv * inv * sy + 2 * inv * tt * cy + tt * tt * ey
+          if (s === 0) pen.moveTo(px, py)
+          else pen.lineTo(px, py)
+          lx = px
+          ly = py
+        }
+        pen.stroke()
+
+        // 이동 중인 변이 표시 (출발 시 원래 모양, 도착 시 회색 원으로 전환)
+        if (arcGrow < 1) {
+          if (lk.born === state.fromGen && arcGrow < 0.75) {
+            drawStarVariant(pen, lx, ly, P.starR * 0.9, P.starInner * 0.9, arcFade, 1)
+          } else {
+            drawCircleVariant(pen, lx, ly, P.inhR, arcFade)
+          }
+        }
+        pen.restore()
+      }
+
+      if (landProg > 0) {
+        drawCircleVariant(pen, ex, ey, P.inhR, landProg)
+      }
+    }
+
+    // Critical exon에서 purifying selection으로 제거된 변이 표시 (짧은 점선 + × + 제거)
+    if (isCrit) {
+      const rmIn = phase(p, 0.2, 0.36)
+      const rmOut = 1 - phase(p, 0.76, 0.94)
+      const rmAlpha = rmIn * rmOut
+      if (rmAlpha > 0) {
+        for (const lc of nextData.lostCopies) {
+          const ag = alleleGeom(card, lc.pi, lc.pa)
+          for (const v of lc.vars) {
+            const vx = ag.barX + v.pos * P.barW
+            const dir = v.pos > 0.65 ? -1 : 1
+            const stubLen = P.narrow ? 14 : 17
+            const cx = vx + dir * stubLen
+            pen.save()
+            pen.globalAlpha = rmAlpha
+            pen.strokeStyle = rgba(REMOVE_COLOR)
+            pen.lineWidth = 1.5
+            pen.setLineDash([3, 2.5])
+            pen.beginPath()
+            pen.moveTo(vx + dir * 4, ag.cy)
+            pen.lineTo(cx - dir * 5, ag.cy)
+            pen.stroke()
+            pen.setLineDash([])
+            drawCross(pen, cx, ag.cy, 4.1, 1)
+
+            // '제거' 짧은 표지 (흰 바탕 배지로 높은 대비 확보)
+            const lbl = '제거'
+            pen.font = `700 11px ${P.font}`
+            const lw = pen.measureText(lbl).width
+            const tagX = dir > 0 ? cx + 7 : cx - 7 - lw - 6
+            const tagY = ag.cy - 7.5
+            roundRect(pen, tagX, tagY, lw + 6, 15, 3)
+            pen.fillStyle = 'rgba(255, 255, 255, 0.94)'
+            pen.fill()
+            pen.strokeStyle = rgba(REMOVE_COLOR, 0.45)
+            pen.lineWidth = 0.8
+            pen.stroke()
+            pen.fillStyle = rgba(REMOVE_COLOR)
+            pen.textAlign = 'left'
+            pen.textBaseline = 'middle'
+            pen.fillText(lbl, tagX + 3, ag.cy + 0.5)
+            pen.textBaseline = 'alphabetic'
+            pen.restore()
+          }
+        }
+      }
+    }
+  }
+
+  function paintSummary(pen, card, lx, hist, state) {
+    const fSize = P.narrow ? 11 : 11.5
+    let line1 = '누적 새 DNV: 0개'
+    let line2 = '초기 집단: 0개 (물려받음 0, 새 DNV 0)'
+
+    if (state.mode === 'dnv' || state.mode === 'fast' || state.mode === 'final') {
+      const gData = hist[state.gen - 1]
+      line1 = `누적 새 DNV: ${gData.cumDnv}개`
+      line2 = `${state.gen}세대: ${gData.total}개 (물려받음 ${gData.inh}, 새 DNV ${gData.dnv})`
+    } else if (state.mode === 'transfer') {
+      const prevData = hist[state.fromGen - 1]
+      const nextData = hist[state.toGen - 1]
+      if (state.p < 0.62) {
+        line1 = `누적 새 DNV: ${prevData.cumDnv}개`
+        line2 = `${state.fromGen}세대: ${prevData.total}개 (물려받음 ${prevData.inh}, 새 DNV ${prevData.dnv})`
+      } else {
+        line1 = `누적 새 DNV: ${prevData.cumDnv}개`
+        line2 = `${state.toGen}세대 전달: ${nextData.inh}개 (물려받음 ${nextData.inh}, 새 DNV 0)`
+      }
+    }
+
+    text(pen, lx, card.y + P.sum1Y, line1, 1, { size: fSize, weight: 600, color: DNV_TEXT })
+    text(pen, lx, card.y + P.sum2Y, line2, 1, { size: fSize, weight: 600, color: INK })
+  }
+
+  function paintChart(pen, card, isCrit, hist, state) {
+    const lx = card.x + P.pad
+    const plotX = lx + P.plotLeft
+    const plotTop = card.y + P.plotTop
+    const plotBottom = plotTop + P.plotH
+    const maxY = 30
+    const yOf = (v) => plotBottom - (v / maxY) * P.plotH
+    const stepX = P.plotW / GENS
+
+    // 그래프 제목과 세로축 위 가로 단위 표지('변이 수')
+    text(pen, lx, card.y + P.chartTitleY, '변이 수', 1, { size: 11, weight: 400, color: MUTED })
+    text(pen, plotX, card.y + P.chartTitleY, '세대별 집단 안 총 변이 수 (1~20세대)', 1, {
+      size: P.narrow ? 11 : 11.5,
+      weight: 700,
+      color: INK,
+    })
+
+    // 가로 보조선과 세로축 눈금 (0, 10, 20, 30)
+    for (const tick of [0, 10, 20, 30]) {
+      const ty = yOf(tick)
+      pen.strokeStyle = tick === 0 ? rgba(INK, 0.55) : GRID_LINE
+      pen.lineWidth = tick === 0 ? 1.1 : 0.9
+      pen.beginPath()
+      pen.moveTo(plotX, ty + 0.5)
+      pen.lineTo(plotX + P.plotW, ty + 0.5)
+      pen.stroke()
+      text(pen, plotX - 7, ty + 4, String(tick), 1, {
+        size: 11,
+        weight: 400,
+        align: 'right',
+        color: MUTED,
+      })
+    }
+
+    // 세로축 왼쪽 기준선
+    pen.strokeStyle = rgba(INK, 0.55)
+    pen.lineWidth = 1.1
+    pen.beginPath()
+    pen.moveTo(plotX + 0.5, plotTop)
+    pen.lineTo(plotX + 0.5, plotBottom + 0.5)
+    pen.stroke()
+
+    // 세대별 누적 막대 그리기 (아래층: 물려받은 변이, 위층: 새 DNV, 사이 1px 흰 구분선)
+    for (let g = 1; g <= GENS; g++) {
+      let inhVal = 0
+      let dnvVal = 0
+      let show = false
+
+      if (state.mode === 'init') {
+        show = false
+      } else if (state.mode === 'dnv' || state.mode === 'fast') {
+        if (g < state.gen) {
+          inhVal = hist[g - 1].inh
+          dnvVal = hist[g - 1].dnv
+          show = true
+        } else if (g === state.gen) {
+          if (state.mode === 'dnv' && g >= 2) {
+            // 2~3세대는 물려받은 변이 층이 전달 단계에서 이미 올라와 있음
+            inhVal = hist[g - 1].inh
+            dnvVal = hist[g - 1].dnv * state.barProg
+          } else {
+            inhVal = hist[g - 1].inh * state.barProg
+            dnvVal = hist[g - 1].dnv * state.barProg
+          }
+          show = true
+        }
+      } else if (state.mode === 'transfer') {
+        if (g <= state.fromGen) {
+          inhVal = hist[g - 1].inh
+          dnvVal = hist[g - 1].dnv
+          show = true
+        } else if (g === state.toGen && state.p >= 0.58) {
+          const grow = phase(state.p, 0.58, 0.86)
+          inhVal = hist[g - 1].inh * grow
+          dnvVal = 0
+          show = true
+        }
+      } else if (state.mode === 'final') {
+        inhVal = hist[g - 1].inh
+        dnvVal = hist[g - 1].dnv
+        show = true
+      }
+
+      if (!show) continue
+      const bx = plotX + (g - 1) * stepX + (stepX - P.barWidth) / 2
+      const inhH = (inhVal / maxY) * P.plotH
+      const dnvH = (dnvVal / maxY) * P.plotH
+
+      if (inhH > 0.2) {
+        pen.fillStyle = rgba(INH_COLOR)
+        pen.fillRect(bx, plotBottom - inhH, P.barWidth, inhH)
+      }
+      if (dnvH > 0.2) {
+        const sep = inhH > 0.2 ? 1 : 0
+        const topY = plotBottom - inhH - dnvH
+        const drawH = Math.max(1, dnvH - sep)
+        pen.fillStyle = rgba(DNV_COLOR)
+        pen.fillRect(bx, topY, P.barWidth, drawH)
+        if (sep > 0) {
+          pen.fillStyle = '#ffffff'
+          pen.fillRect(bx, plotBottom - inhH - 1, P.barWidth, 1)
+        }
+      }
+    }
+
+    // 가로축 눈금 (1, 5, 10, 15, 20세대)
+    const tickY = card.y + P.xTickY
+    for (const g of [1, 5, 10, 15]) {
+      const cx = plotX + (g - 0.5) * stepX
+      text(pen, cx, tickY, String(g), 1, { size: 11, weight: 400, align: 'center', color: MUTED })
+    }
+    text(pen, plotX + P.plotW + 7, tickY, '20세대', 1, {
+      size: 11,
+      weight: 400,
+      align: 'right',
+      color: MUTED,
+    })
+
+    // 최종 정지 구간(29~34초) 오른쪽 Critical exon 그래프 위쪽 빈 공간 주석
+    if (isCrit && state.mode === 'final' && state.noteAlpha > 0) {
+      const a = state.noteAlpha
+      const noteX = plotX + 12
+      const y1 = yOf(23.5)
+      const y2 = yOf(15.5)
+      pen.save()
+      pen.globalAlpha = a
+
+      // 주석 1: 물려받은 변이 축적 억제
+      drawCircleVariant(pen, noteX + 4, y1 - 3.5, 3, 1)
+      text(pen, noteX + 13, y1, '물려받은 변이 축적 억제', 1, {
+        size: P.narrow ? 11 : 11.5,
+        weight: 600,
+        color: INK,
+      })
+
+      // 주석 2: 새 DNV 매 세대 유입 + 20세대 파란 막대를 가리키는 얇은 안내선
+      const noteSize = P.narrow ? 11 : 11.5
+      const noteLabel2 = '새 DNV 매 세대 유입'
+      drawStarVariant(pen, noteX + 4, y2 - 3.5, 4.1, 1.8, 1, 1)
+      text(pen, noteX + 13, y2, noteLabel2, 1, {
+        size: noteSize,
+        weight: 600,
+        color: DNV_TEXT,
+      })
+
+      // 얇은 점선 안내선 (글자 폭을 실측해 여백을 확보하고 20세대 파란 막대 위쪽을 가리킴)
+      pen.font = `600 ${noteSize}px ${P.font}`
+      const lineStartX = noteX + 13 + pen.measureText(noteLabel2).width + 8
+      const tipX = plotX + (20 - 0.5) * stepX
+      const tipY = yOf(P.narrow ? 3.8 : 3.3)
+      pen.strokeStyle = rgba(DNV_TEXT, 0.72)
+      pen.lineWidth = 1.1
+      pen.setLineDash([2.5, 2.5])
+      pen.beginPath()
+      pen.moveTo(lineStartX, y2 - 3.5)
+      pen.lineTo(tipX, y2 - 3.5)
+      pen.lineTo(tipX, tipY)
+      pen.stroke()
+      pen.setLineDash([])
+      pen.fillStyle = rgba(DNV_TEXT, 0.88)
+      pen.beginPath()
+      pen.moveTo(tipX, tipY + 4)
+      pen.lineTo(tipX - 3, tipY - 1.5)
+      pen.lineTo(tipX + 3, tipY - 1.5)
+      pen.closePath()
+      pen.fill()
+
+      pen.restore()
+    }
+  }
+
+  /* ---- 하단 범례 ---- */
+
+  function paintLegend(pen) {
+    const fSize = P.narrow ? 11 : 11.5
+    pen.font = `400 ${fSize}px ${P.font}`
+
+    function drawMiniPerson(x, cy) {
+      const w = 18
+      const h = 13
+      roundRect(pen, x, cy - h / 2, w, h, 2.5)
+      pen.fillStyle = BOX_FILL
+      pen.fill()
+      pen.strokeStyle = '#9ba5a8'
+      pen.lineWidth = 0.9
+      pen.stroke()
+      pen.fillStyle = rgba(TOL_BAR_FILL)
+      pen.strokeStyle = rgba(TOL_BAR_STROKE)
+      pen.lineWidth = 0.7
+      pen.fillRect(x + 2.5, cy - 3.6, w - 5, 2.2)
+      pen.strokeRect(x + 2.5, cy - 3.6, w - 5, 2.2)
+      pen.fillRect(x + 2.5, cy + 1.4, w - 5, 2.2)
+      pen.strokeRect(x + 2.5, cy + 1.4, w - 5, 2.2)
+    }
+
+    const items = [
+      {
+        wIcon: 20,
+        label: '사람 1명 (exon 사본 2개)',
+        draw: (x, cy) => drawMiniPerson(x, cy),
+      },
+      {
+        wIcon: 11,
+        label: '새 DNV',
+        draw: (x, cy) => drawStarVariant(pen, x + 5, cy, 4.2, 1.8, 1, 1),
+      },
+      {
+        wIcon: 10,
+        label: '물려받은 변이',
+        draw: (x, cy) => drawCircleVariant(pen, x + 4.5, cy, 3.1, 1),
+      },
+      {
+        wIcon: 11,
+        label: 'purifying selection으로 제거',
+        draw: (x, cy) => drawCross(pen, x + 5, cy, 4.0, 1),
+      },
+    ]
+
+    function drawRow(rowItems, cy, gap) {
+      pen.font = `400 ${fSize}px ${P.font}`
+      const widths = rowItems.map((it) => it.wIcon + 5 + pen.measureText(it.label).width)
+      const total = widths.reduce((a, b) => a + b, 0) + gap * (rowItems.length - 1)
+      let x = (P.W - total) / 2
+      rowItems.forEach((it, idx) => {
+        it.draw(x, cy)
+        text(pen, x + it.wIcon + 5, cy + 4, it.label, 1, { size: fSize, weight: 400, color: INK })
+        x += widths[idx] + gap
+      })
+    }
+
+    if (P.narrow) {
+      drawRow(items.slice(0, 2), P.legendY + 12, 16)
+      drawRow(items.slice(2, 4), P.legendY + 30, 14)
+    } else {
+      drawRow(items, P.legendY + 13, 22)
+    }
+  }
+
+  /* ---- 전체 프레임 그리기 ---- */
+
+  function paint(pen, time) {
+    const state = getTimelineState(time)
+    pen.globalAlpha = 1
+    pen.setLineDash([])
+    pen.fillStyle = BG
+    pen.fillRect(0, 0, P.W, P.H)
+
+    // 상단 헤더
+    if (P.narrow) {
+      text(pen, 12, 22, '인간 집단 모형 (16명, exon 사본 32개)', 1, { size: 12, weight: 700, color: INK })
+      pill(pen, 12, 39, state.status, {
+        size: 11.5,
+        weight: 600,
+        bg: '#dce6e6',
+        stroke: 'rgba(45, 106, 106, 0.28)',
+        color: INK,
+        px: 9,
+        h: 20,
+        align: 'left',
+      })
+      text(pen, P.W - 12, 43, '모의 데이터', 1, { size: 11.5, weight: 400, align: 'right', color: MUTED })
+    } else {
+      text(pen, 14, 26, '인간 집단 모형 (16명, exon 사본 32개)', 1, { size: 12, weight: 700, color: INK })
+      pill(pen, P.W / 2, 22, state.status, {
+        size: 11.5,
+        weight: 600,
+        bg: '#dce6e6',
+        stroke: 'rgba(45, 106, 106, 0.28)',
+        color: INK,
+        px: 10,
+        h: 21,
+        align: 'center',
+      })
+      text(pen, P.W - 14, 26, '모의 데이터', 1, { size: 12, weight: 400, align: 'right', color: MUTED })
+    }
+
+    // 두 exon 카드
+    paintCard(pen, 0, state)
+    paintCard(pen, 1, state)
+
+    // 하단 범례
+    paintLegend(pen)
+  }
+
+  conceptAnimation({
+    seconds: T.end,
+    size: ({ narrow }) => (narrow ? [350, 888] : [722, 548]),
+    setup,
+    paint,
+    caption(time, view) {
+      const first = view.narrow ? '위쪽' : '왼쪽'
+      const second = view.narrow ? '아래쪽' : '오른쪽'
+      if (time < T.initEnd) {
+        return `길이가 같고 뇌에서 모두 많이 발현되는 두 exon을 인간 16명(exon 사본 32개)의 모의 집단에서 비교한다. ${first} tolerated exon은 변이가 fitness를 낮추지 않고 ${second} critical exon은 해로운 변이가 fitness를 80% 낮춘다.`
+      }
+      if (time < T.g1End) {
+        return '1세대에서 두 exon 모두 사본당 같은 확률(5%)로 새 DNV가 생긴다. Tolerated exon에 3개, critical exon에 2개가 무작위로 나타났다.'
+      }
+      if (time < T.t12End) {
+        return '2세대로 넘어갈 때 tolerated exon의 변이는 선택의 불이익 없이 자손에게 전해져 물려받은 변이 4개가 된다. Critical exon의 변이 2개는 purifying selection으로 전달되지 못하고 사라진다.'
+      }
+      if (time < T.g2End) {
+        return '그러나 purifying selection은 새로 생기는 DNV의 속도를 늦추지 못한다. 2세대에서도 critical exon에 새 DNV 2개가 다시 나타나고 tolerated exon에는 물려받은 변이 위에 새 DNV 1개가 더해진다.'
+      }
+      if (time < T.g3End) {
+        return '3세대에도 같은 과정이 되풀이된다. Tolerated exon은 물려받은 변이가 5개로 늘지만 critical exon은 앞 세대 변이가 또 제거되고 새 DNV 2개만 남는다.'
+      }
+      if (time < T.fastMid) {
+        return '세대를 거듭하면 tolerated exon에서는 물려받은 변이가 무작위 전달을 거치며 점차 쌓인다. Critical exon에서는 대부분 한 세대 만에 제거되고 드물게 다음 세대로 건너간 변이도 곧 줄어든다.'
+      }
+      if (time < T.fastEnd) {
+        return '15세대처럼 critical exon에 물려받은 변이가 잠시 3개까지 남아도 다음 세대에 다시 제거된다. 20세대에 이르면 두 exon의 변이 분포가 뚜렷하게 갈린다.'
+      }
+      return '20세대 동안 새로 생긴 DNV는 두 exon이 33개와 36개로 비슷했지만 20세대에 남은 변이는 25개와 2개로 크게 벌어졌다. Purifying selection은 critical exon의 물려받은 변이를 낮게 묶어 두지만 매 세대 새로 생기는 DNV까지 막지는 못한다.'
+    },
+    alt: () =>
+      '인간 16명(exon 사본 32개)의 모의 집단에서 길이가 같은 tolerated exon(s = 0)과 critical exon(s = 0.80)을 20세대 동안 추적한다. 매 세대 같은 확률로 새 DNV가 생기지만 tolerated exon은 물려받은 변이가 쌓여 20세대에 총 25개(물려받음 23, 새 DNV 2)가 남고 critical exon은 purifying selection으로 앞 세대 변이가 제거되어 물려받은 변이 없이 새 DNV 2개만 남는다. 20세대 누적 새 DNV 수는 각각 33개와 36개다. 모의 데이터.',
+  })
+})()
+</script>
+</body>
+</html>
