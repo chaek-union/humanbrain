@@ -1,0 +1,1359 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LINE-1의 target-primed reverse transcription과 5′ 절단 누적</title>
+</head>
+<body>
+<noscript><img src="l1-tprt-truncation.png" alt="인간 유전체의 온전한 LINE-1이 target-primed reverse transcription으로 새 자리 12곳에 사본을 넣을 때 10곳은 5′ 쪽이 잘리고 2곳만 온전한 사본으로 남는 모의 과정" style="width:100%"></noscript>
+<script src="player.js"></script>
+<script>
+/*
+ * 24장. LINE-1의 target-primed reverse transcription(TPRT)과 5′ 절단 누적.
+ *
+ * 온전한 인간 LINE-1(L1, 약 6,000 염기쌍)에서 전사된 L1 RNA가 새 자리에 들어갈 때,
+ * ORF2p가 새 자리 DNA 한 가닥의 5′-TTTT|AA-3′ 사이를 자른다. 잘린 3′ 끝에 L1 RNA의
+ * 3′ poly(A) 꼬리가 반대 방향으로 짝을 이루어 새 DNA 합성의 시작점이 된다.
+ * 합성이 L1 RNA를 3′에서 5′ 쪽으로 거꾸로 읽으며 진행되므로 도중에 멈추면 모두 3′ 쪽만 남고
+ * 내부 RNA polymerase II promoter가 있는 5′ UTR을 잃는다.
+ * 상보 염기와 12곳의 합성 중단 길이는 고정 씨앗(2419)의 Mulberry32 모형에서 직접 계산한다.
+ */
+(() => {
+  const { clamp, mix, phase, flash, seeded } = motion
+  const TAU = Math.PI * 2
+
+  /* ---- 색상 팔레트 (index.md + part5/chapter24/colors.tsv) ---- */
+  const BG = '#e9eeee'
+  const CARD = '#ffffff'
+  const ZOOM_BG = '#E8ECF4'
+  const ZOOM_BORDER = '#C3CEDF'
+  const INK = [38, 56, 58]
+  const TEAL = [45, 106, 106]
+  const MARK = [255, 205, 72]
+  const DNA = [159, 179, 200]
+  const DNA_DARK = [78, 102, 126]
+  const L1_RNA = [244, 177, 131]
+  const L1_FULL = [213, 94, 0]
+  const L1_TRUNC = [243, 207, 192]
+  const L1_TRUNC_STROKE = [184, 90, 51]
+  const L1_STOP = [143, 61, 30]
+  const ORF2P = [0, 158, 115]
+  const ORF2P_DARK = [0, 115, 84]
+
+  const BASE_COLOR = {
+    A: [58, 142, 128],
+    C: [92, 126, 178],
+    G: [214, 150, 20],
+    T: [214, 106, 84],
+    U: [214, 106, 84],
+  }
+  const BASE_TEXT = {
+    A: '#ffffff',
+    C: '#ffffff',
+    G: '#26383A',
+    T: '#ffffff',
+    U: '#ffffff',
+  }
+
+  const rgba = ([r, g, b], a = 1) => `rgba(${r},${g},${b},${a})`
+
+  /* ---- 모의 데이터와 코드 계산 ---- */
+  const TOTAL_BP = 6000
+  const STEP_BP = 100
+  const Q_STOP = 0.030
+  const SEED = 2419
+
+  // L1 구간 구조 (3′ 왼쪽 → 5′ 오른쪽, 합계 6,000 bp)
+  const REGIONS = [
+    { key: '3utr', label: '3′ UTR', start: 0, end: 200 },
+    { key: 'orf2', label: 'ORF2', start: 200, end: 4025 },
+    { key: 'orf1', label: 'ORF1', start: 4025, end: 5100 },
+    { key: '5utr', label: '5′ UTR', start: 5100, end: 6000 },
+  ]
+
+  // 염기쌍 확대 구역 서열과 상보 염기 계산
+  const TARGET_TOP = ['C', 'G', 'T', 'T', 'T', 'T', 'A', 'A'] // 5′ → 3′ (4..5와 6 사이 절단)
+  const DNA_COMP = { A: 'T', T: 'A', G: 'C', C: 'G' }
+  const TARGET_BOT = TARGET_TOP.map((b) => DNA_COMP[b]) // 3′ → 5′: G C A A A A T T
+  const RNA_TEMPLATE = ['A', 'A', 'A', 'A', 'G', 'C', 'U', 'A'] // 3′ → 5′
+  const RNA_TO_DNA = { A: 'T', U: 'A', G: 'C', C: 'G' }
+  const complementDNA = (rnaBase) => RNA_TO_DNA[rnaBase]
+  const NEW_DNA = RNA_TEMPLATE.slice(4).map(complementDNA) // ['C', 'G', 'A', 'T'] (5′ → 3′)
+
+  // Mulberry32 (motion.seeded)로 12곳의 합성 중단 길이 직접 계산
+  const SITES = (() => {
+    const rng = seeded(SEED)
+    const out = []
+    for (let i = 0; i < 12; i++) {
+      let bp = TOTAL_BP
+      for (let k = 1; k <= 59; k++) {
+        if (rng() < Q_STOP) {
+          bp = k * STEP_BP
+          break
+        }
+      }
+      const intact = bp === TOTAL_BP
+      const region = intact
+        ? '5′ 끝'
+        : bp <= 200
+          ? '3′ UTR'
+          : bp <= 4025
+            ? 'ORF2'
+            : bp <= 5100
+              ? 'ORF1'
+              : '5′ UTR'
+      out.push({ idx: i, bp, intact, region })
+    }
+    return out
+  })()
+
+  /* ---- 시각 일정 (총 34초) ---- */
+  const END = 34.0
+  // 각 새 자리의 합성/중단/안착 시각표
+  const SCHEDULE = [
+    // 새 자리 1 (2,100 bp, ORF2 중단): 확대 구역 첫 4염기 이후 이어짐
+    { idx: 0, origPulse: 1.0, rnaIn: 1.2, synthStart: 10.7, synthEnd: 12.2, flashAt: 12.2, landStart: 12.55, landEnd: 13.25 },
+    // 새 자리 2 (4,900 bp, ORF1 중단)
+    { idx: 1, origPulse: 13.55, rnaIn: 13.6, synthStart: 14.1, synthEnd: 16.2, flashAt: 16.2, landStart: 16.55, landEnd: 17.25 },
+    // 새 자리 3 (6,000 bp, 온전한 사본)
+    { idx: 2, origPulse: 17.55, rnaIn: 17.6, synthStart: 18.1, synthEnd: 20.6, flashAt: 20.6, landStart: 21.0, landEnd: 21.75 },
+  ]
+  for (let m = 0; m < 9; m++) {
+    const t0 = 22.0 + m * 0.74
+    SCHEDULE.push({
+      idx: 3 + m,
+      origPulse: t0,
+      rnaIn: t0,
+      synthStart: t0 + 0.08,
+      synthEnd: t0 + 0.44,
+      flashAt: t0 + 0.44,
+      landStart: t0 + 0.46,
+      landEnd: t0 + 0.68,
+    })
+  }
+  const SUMMARY_T = 29.0
+
+  /* ---- 배치 계산 ---- */
+  let P
+  function setup({ narrow, font }) {
+    if (narrow) {
+      P = {
+        narrow: true,
+        font,
+        W: 350,
+        H: 826,
+        leftCard: { x: 10, y: 50, w: 330, h: 354 },
+        zoom: { x: 20, y: 80, w: 310, h: 162, pitch: 19, tile: 16, yRna: 127, yTop: 153, yBot: 181, loopDrop: 15, baseFont: 11 },
+        full: { x: 20, y: 256, w: 310, h: 140, barX: 34, barW: 278, rnaY: 310, rnaH: 18, dnaY: 333, dnaH: 12, dirY: 364, statusY: 385 },
+        rightCard: { x: 10, y: 412, w: 330, h: 360 },
+        ruler: { x: 78, w: 246, topY: 455, botY: 473, lineTop: 478 },
+        orig: { y: 484, h: 13, divY: 503 },
+        rows: { y0: 508, pitch: 17, barH: 11, labelX: 72 },
+        tally: { x: 20, y: 720, w: 310, h: 44, y1: 738, y2: 756 },
+        legend: { y1: 796, y2: 814 },
+      }
+    } else {
+      P = {
+        narrow: false,
+        font,
+        W: 722,
+        H: 506,
+        leftCard: { x: 12, y: 42, w: 336, h: 422 },
+        zoom: { x: 24, y: 78, w: 312, h: 174, pitch: 20, tile: 17, yRna: 132, yTop: 160, yBot: 190, loopDrop: 17, baseFont: 11.5 },
+        full: { x: 24, y: 272, w: 312, h: 180, barX: 38, barW: 278, rnaY: 334, rnaH: 20, dnaY: 362, dnaH: 14, dirY: 406, statusY: 435 },
+        rightCard: { x: 356, y: 42, w: 354, h: 422 },
+        ruler: { x: 448, w: 246, topY: 91, botY: 110, lineTop: 115 },
+        orig: { y: 120, h: 15, divY: 142 },
+        rows: { y0: 148, pitch: 20, barH: 12, labelX: 440 },
+        tally: { x: 368, y: 396, w: 330, h: 58, y1: 420, y2: 443 },
+        legend: { y1: 489 },
+      }
+    }
+    P.zoom.slot0 = P.zoom.x + P.zoom.w / 2 - 6 * P.zoom.pitch
+  }
+
+  /* ---- 기본 도형 도우미 ---- */
+  function txt(pen, x, y, str, { size = 12, weight = 600, align = 'left', color = INK, alpha = 1 } = {}) {
+    if (alpha <= 0.005) return
+    pen.save()
+    pen.font = `${weight} ${size}px ${P.font}`
+    pen.textAlign = align
+    pen.textBaseline = 'alphabetic'
+    pen.fillStyle = typeof color === 'string' ? color : rgba(color, alpha)
+    if (typeof color === 'string') pen.globalAlpha *= alpha
+    pen.fillText(str, x, y)
+    pen.restore()
+  }
+
+  function rrect(pen, x, y, w, h, r) {
+    const rr = Math.min(r, w / 2, h / 2)
+    pen.beginPath()
+    pen.moveTo(x + rr, y)
+    pen.arcTo(x + w, y, x + w, y + h, rr)
+    pen.arcTo(x + w, y + h, x, y + h, rr)
+    pen.arcTo(x, y + h, x, y, rr)
+    pen.arcTo(x, y, x + w, y, rr)
+    pen.closePath()
+  }
+
+  function drawCard(pen, box) {
+    pen.save()
+    pen.shadowColor = 'rgba(28,45,48,0.09)'
+    pen.shadowBlur = 10
+    pen.shadowOffsetY = 2
+    pen.fillStyle = CARD
+    rrect(pen, box.x, box.y, box.w, box.h, 8)
+    pen.fill()
+    pen.restore()
+    pen.save()
+    pen.strokeStyle = 'rgba(38,56,58,0.11)'
+    pen.lineWidth = 1
+    rrect(pen, box.x + 0.5, box.y + 0.5, box.w - 1, box.h - 1, 8)
+    pen.stroke()
+    pen.restore()
+  }
+
+  /** 그림 24-1b 스타일의 둥근 이엽(bilobed) ORF2p 효소 윤곽 */
+  function drawOrf2p(pen, cx, cy, rx, ry, alpha = 1, fillAlpha = 1) {
+    if (alpha <= 0.01) return
+    pen.save()
+    pen.globalAlpha *= alpha
+    pen.translate(cx, cy)
+    pen.beginPath()
+    pen.moveTo(-rx * 0.9, -ry * 0.15)
+    pen.bezierCurveTo(-rx * 1.02, -ry * 0.95, -rx * 0.12, -ry * 1.15, rx * 0.18, -ry * 0.72)
+    pen.bezierCurveTo(rx * 0.65, -ry * 1.02, rx * 1.12, -ry * 0.45, rx * 0.95, ry * 0.12)
+    pen.bezierCurveTo(rx * 1.05, ry * 0.85, rx * 0.3, ry * 1.08, -rx * 0.12, ry * 0.82)
+    pen.bezierCurveTo(-rx * 0.62, ry * 1.05, -rx * 1.05, ry * 0.55, -rx * 0.9, -ry * 0.15)
+    pen.closePath()
+    pen.fillStyle = rgba(ORF2P, fillAlpha)
+    pen.fill()
+    pen.strokeStyle = rgba(INK, 0.85)
+    pen.lineWidth = 1.15
+    pen.stroke()
+    pen.restore()
+  }
+
+  /** 빗금 채움이 들어간 5′ 잘린 L1 사본 막대 */
+  function drawTruncBar(pen, x, y, w, h, alpha = 1, stopMark = true) {
+    if (alpha <= 0.01 || w <= 0.5) return
+    pen.save()
+    pen.globalAlpha *= alpha
+    pen.fillStyle = rgba(L1_TRUNC)
+    rrect(pen, x, y, w, h, 2)
+    pen.fill()
+
+    // 사선 빗금 (색각 이상 독자도 형태와 무늬로 구별 가능)
+    pen.save()
+    rrect(pen, x, y, w, h, 2)
+    pen.clip()
+    pen.strokeStyle = rgba(L1_TRUNC_STROKE, 0.62)
+    pen.lineWidth = 1.15
+    const step = 6.5
+    pen.beginPath()
+    for (let sx = x - h; sx < x + w + h; sx += step) {
+      pen.moveTo(sx, y + h + 1)
+      pen.lineTo(sx + h + 1, y - 1)
+    }
+    pen.stroke()
+    pen.restore()
+
+    pen.strokeStyle = rgba(L1_TRUNC_STROKE, 0.95)
+    pen.lineWidth = 1
+    rrect(pen, x + 0.5, y + 0.5, Math.max(0.5, w - 1), h - 1, 2)
+    pen.stroke()
+
+    if (stopMark) {
+      pen.strokeStyle = rgba(L1_STOP)
+      pen.lineWidth = 2.1
+      pen.lineCap = 'round'
+      pen.beginPath()
+      pen.moveTo(x + w, y - 1.5)
+      pen.lineTo(x + w, y + h + 1.5)
+      pen.stroke()
+    }
+    pen.restore()
+  }
+
+  /** 온전한 L1 사본 막대 (진한 주황 + 5′ 끝 promoter 블록, 전사 화살표 미사용) */
+  function drawIntactBar(pen, x, y, w, h, alpha = 1, { showDividers = true, showPromoter = true } = {}) {
+    if (alpha <= 0.01 || w <= 0.5) return
+    pen.save()
+    pen.globalAlpha *= alpha
+    pen.fillStyle = rgba(L1_FULL)
+    rrect(pen, x, y, w, h, 2)
+    pen.fill()
+
+    if (showDividers && w >= 40) {
+      pen.strokeStyle = 'rgba(255,255,255,0.42)'
+      pen.lineWidth = 1
+      for (const r of REGIONS.slice(1)) {
+        const dx = x + (r.start / TOTAL_BP) * w
+        pen.beginPath()
+        pen.moveTo(dx, y + 1)
+        pen.lineTo(dx, y + h - 1)
+        pen.stroke()
+      }
+    }
+
+    if (showPromoter) {
+      const pw = Math.min(6, w * 0.25)
+      pen.fillStyle = rgba(INK)
+      pen.fillRect(x + w - pw, y + 0.5, pw, h - 1)
+    }
+
+    pen.strokeStyle = rgba(INK, 0.85)
+    pen.lineWidth = 1
+    rrect(pen, x + 0.5, y + 0.5, Math.max(0.5, w - 1), h - 1, 2)
+    pen.stroke()
+    pen.restore()
+  }
+
+  /** 단일 염기 타일 (index.md 공통 색상 + 글자 병기) */
+  function drawBaseTile(pen, cx, cy, base, { size = 17, fontSize = 11.5, alpha = 1, glow = 0, newBorder = false } = {}) {
+    if (alpha <= 0.01) return
+    const half = size / 2
+    pen.save()
+    pen.globalAlpha *= alpha
+    if (glow > 0.02) {
+      pen.fillStyle = rgba(MARK, glow * 0.72)
+      rrect(pen, cx - half - 3, cy - half - 3, size + 6, size + 6, 4.5)
+      pen.fill()
+    }
+    pen.fillStyle = rgba(BASE_COLOR[base])
+    rrect(pen, cx - half, cy - half, size, size, 3)
+    pen.fill()
+    pen.strokeStyle = newBorder ? rgba(L1_FULL, 0.95) : rgba(INK, 0.35)
+    pen.lineWidth = newBorder ? 1.5 : 0.85
+    rrect(pen, cx - half + 0.4, cy - half + 0.4, size - 0.8, size - 0.8, 3)
+    pen.stroke()
+
+    pen.font = `700 ${fontSize}px ${P.font}`
+    pen.textAlign = 'center'
+    pen.textBaseline = 'middle'
+    pen.fillStyle = BASE_TEXT[base]
+    pen.fillText(base, cx, cy + 0.5)
+    pen.restore()
+  }
+
+  /* ---- 상단 헤더 ---- */
+  function drawHeader(pen, time) {
+    const { W, narrow } = P
+    const stageText =
+      time < 8.5
+        ? '1. 절단과 3′ 짝짓기'
+        : time < 22.0
+          ? '2. RNA 3′ → 5′ 복사'
+          : '3. 12곳 누적'
+
+    if (narrow) {
+      txt(pen, 12, 22, '인간 유전체 (LINE-1, L1)', { size: 11.5, weight: 700 })
+      txt(pen, W - 12, 22, '모의 데이터', { size: 11, weight: 400, align: 'right', color: [72, 92, 95] })
+      // 둘째 줄 가운데 상태 표지
+      pen.save()
+      pen.font = `600 11px ${P.font}`
+      const tw = pen.measureText(stageText).width
+      const pw = tw + 18
+      pen.fillStyle = 'rgba(45,106,106,0.12)'
+      rrect(pen, W / 2 - pw / 2, 27, pw, 18, 9)
+      pen.fill()
+      pen.restore()
+      txt(pen, W / 2, 40, stageText, { size: 11, weight: 600, align: 'center', color: TEAL })
+    } else {
+      txt(pen, 16, 26, '인간 유전체 (LINE-1, L1)', { size: 12.5, weight: 700 })
+      pen.save()
+      pen.font = `600 11.5px ${P.font}`
+      const tw = pen.measureText(stageText).width
+      const pw = tw + 22
+      pen.fillStyle = 'rgba(45,106,106,0.12)'
+      rrect(pen, W / 2 - pw / 2, 11, pw, 21, 10.5)
+      pen.fill()
+      pen.restore()
+      txt(pen, W / 2, 26, stageText, { size: 11.5, weight: 600, align: 'center', color: TEAL })
+      txt(pen, W - 16, 26, '모의 데이터', { size: 11.5, weight: 400, align: 'right', color: [72, 92, 95] })
+    }
+  }
+
+  /* ---- 왼쪽 위: 염기쌍 확대 구역 ---- */
+  function drawZoomZone(pen, time) {
+    const Z = P.zoom
+    const slotX = (s) => Z.slot0 + s * Z.pitch
+    const halfTile = Z.tile / 2
+
+    // 확대 구역 배경
+    pen.save()
+    pen.fillStyle = ZOOM_BG
+    rrect(pen, Z.x, Z.y, Z.w, Z.h, 6)
+    pen.fill()
+    pen.strokeStyle = ZOOM_BORDER
+    pen.lineWidth = 1
+    rrect(pen, Z.x + 0.5, Z.y + 0.5, Z.w - 1, Z.h - 1, 6)
+    pen.stroke()
+    pen.restore()
+
+    // 머리글
+    txt(pen, Z.x + 10, Z.y + (P.narrow ? 16 : 17), '염기쌍 확대: TTTT|AA 절단과 3′ 시작', {
+      size: P.narrow ? 11 : 11.5,
+      weight: 700,
+    })
+
+    // 진행 변수 계산 (모두 time만의 함수)
+    const orfEnter = phase(time, 2.8, 4.0)
+    const cutPulse = time < SUMMARY_T ? flash(time, 4.35, 1.35) : 0
+    const open = phase(time, 5.0, 6.5)
+    const rnaDrop = phase(time, 6.2, 7.8)
+    const pairTick = phase(time, 7.4, 8.2)
+    const pairGlow = time < SUMMARY_T ? flash(time, 7.55, 1.1) : 0
+
+    // 새 DNA 4염기 (C, G, A, T) 합성 진행도
+    const baseTimes = [8.55, 9.0, 9.45, 9.9]
+    const baseProg = baseTimes.map((t0) => phase(time, t0, t0 + 0.32))
+    const baseGlow = baseTimes.map((t0) => (time < SUMMARY_T ? flash(time, t0 + 0.08, 0.65) : 0))
+
+    // 확대 구역 안의 ORF2p 위치와 투명도
+    // 2.8~4.0: 위에서 절단 자리(5.5)로 접근
+    // 4.0~8.5: 절단 자리와 3′ 시작점(5.5)에 머무름
+    // 8.5~10.5: 새 염기 6 -> 9로 이동하며 합성
+    // 10.5~28.8: 아래 전체 구역으로 내려가므로 확대 구역에서는 옅게 유지(0.28)
+    // 29.0~34.0: 완성 정지 화면에서 슬롯 9.4 부근에 깔끔하게 표시(노란 형광 없음)
+    const synthSlide = phase(time, 8.5, 10.35)
+    const orfInZoomX = mix(slotX(5.5), slotX(9.3), synthSlide)
+    const orfEarlyY = Z.yTop - 2
+    const orfMidY = (Z.yRna + Z.yTop) / 2
+    const orfInZoomY = mix(Z.yTop - 26, mix(orfEarlyY, orfMidY, rnaDrop), orfEnter)
+    const orfAlpha = orfEnter * mix(1, 0.25, phase(time, 10.4, 11.0)) + 0.65 * phase(time, 28.9, 29.5)
+    const orfFillAlpha = time >= 29.0 ? 0.82 : mix(0.88, 0.72, rnaDrop)
+
+    // ORF2p 먼저 그리기 (염기 타일과 글자를 가리지 않도록 뒤층)
+    if (orfAlpha > 0.02) {
+      const rx = P.narrow ? 21 : 23
+      const ry = P.narrow ? 16 : 17.5
+      drawOrf2p(pen, orfInZoomX, orfInZoomY, rx, ry, orfAlpha, orfFillAlpha)
+      // ORF2p 이름표: 4~6초 절단 직전에는 효소 오른쪽 위 빈 공간(절단 글자와 AA 타일 모두 분리), 29초 완성 상태에서는 효소 위 오른쪽
+      const earlyLabel = phase(time, 3.2, 3.8) * (1 - phase(time, 5.8, 6.4))
+      if (earlyLabel > 0.02) {
+        txt(pen, orfInZoomX + rx + 6, orfInZoomY - 11, 'ORF2p', {
+          size: 11,
+          weight: 700,
+          align: 'left',
+          color: ORF2P_DARK,
+          alpha: earlyLabel,
+        })
+      }
+      const lateLabel = phase(time, 29.0, 29.5)
+      if (lateLabel > 0.02) {
+        txt(pen, slotX(10.8), Z.yRna - halfTile - 5, 'ORF2p', {
+          size: 11,
+          weight: 700,
+          align: 'center',
+          color: ORF2P_DARK,
+          alpha: lateLabel,
+        })
+      }
+    }
+
+    // 절단 자리 노란 형광 띠 (활성 절단 순간 4.35~5.8초만)
+    if (cutPulse > 0.02) {
+      const nickX = mix(slotX(5), slotX(6), 0.5)
+      pen.save()
+      pen.fillStyle = rgba(MARK, cutPulse * 0.74)
+      rrect(pen, nickX - 8, Z.yTop - halfTile - 5, 16, Z.tile + 10, 6)
+      pen.fill()
+      pen.strokeStyle = rgba(L1_STOP, cutPulse)
+      pen.lineWidth = 1.8
+      pen.setLineDash([3, 2])
+      pen.beginPath()
+      pen.moveTo(nickX, Z.yTop - halfTile - 4)
+      pen.lineTo(nickX, Z.yTop + halfTile + 4)
+      pen.stroke()
+      pen.restore()
+      txt(pen, nickX, Z.yTop - (P.narrow ? 25 : 27), '절단', {
+        size: 11,
+        weight: 700,
+        align: 'center',
+        color: L1_STOP,
+        alpha: cutPulse,
+      })
+    }
+
+    // --- 새 자리 DNA 위 가닥 (5′-CGTTTT | AA-3′) ---
+    const shiftAA = 5 * open // 6,7 -> 11,12
+    const leftEndX = slotX(5) + halfTile
+    const rightStartX = slotX(6 + shiftAA) - halfTile
+
+    // 위 가닥 등뼈 (왼쪽 조각: 0..5)
+    pen.save()
+    pen.strokeStyle = rgba(DNA_DARK, 0.7)
+    pen.lineWidth = 3.2
+    pen.lineCap = 'round'
+    pen.beginPath()
+    pen.moveTo(slotX(0) - halfTile - 4, Z.yTop)
+    pen.lineTo(leftEndX + (1 - open) * 2, Z.yTop)
+    pen.stroke()
+    // 위 가닥 등뼈 (오른쪽 조각: AA)
+    pen.beginPath()
+    pen.moveTo(rightStartX - (1 - open) * 2, Z.yTop)
+    pen.lineTo(slotX(7 + shiftAA) + halfTile + 4, Z.yTop)
+    pen.stroke()
+    pen.restore()
+
+    // --- 새 자리 DNA 아래 가닥 (3′-GC [AAAA 고리] TT-5′) ---
+    // 아래 가닥 8개 염기 위치 계산
+    const botPos = TARGET_BOT.map((_, i) => {
+      if (i <= 1) return [slotX(i), Z.yBot]
+      if (i >= 6) return [slotX(i + shiftAA), Z.yBot]
+      // 가운데 AAAA (i = 2,3,4,5): 절단 후 아래로 처진 단일 가닥 고리
+      const k = i - 2 // 0..3
+      const openSlot = 4.2 + k * 1.45 // 4.2, 5.65, 7.1, 8.55
+      const arcWeight = k === 1 || k === 2 ? 1.0 : 0.76
+      return [mix(slotX(i), slotX(openSlot), open), Z.yBot + Z.loopDrop * arcWeight * open]
+    })
+
+    // 아래 가닥 등뼈 (부드러운 곡선으로 GC -> 처진 AAAA -> TT 연결)
+    pen.save()
+    pen.strokeStyle = rgba(DNA_DARK, 0.7)
+    pen.lineWidth = 3.2
+    pen.lineCap = 'round'
+    pen.lineJoin = 'round'
+    pen.beginPath()
+    pen.moveTo(slotX(0) - halfTile - 4, Z.yBot)
+    pen.lineTo(botPos[1][0], botPos[1][1])
+    if (open > 0.02) {
+      pen.quadraticCurveTo(
+        mix(botPos[1][0], botPos[2][0], 0.5),
+        Z.yBot + Z.loopDrop * 0.65 * open,
+        botPos[2][0],
+        botPos[2][1]
+      )
+      for (let i = 3; i <= 5; i++) pen.lineTo(botPos[i][0], botPos[i][1])
+      pen.quadraticCurveTo(
+        mix(botPos[5][0], botPos[6][0], 0.5),
+        Z.yBot + Z.loopDrop * 0.65 * open,
+        botPos[6][0],
+        botPos[6][1]
+      )
+    } else {
+      for (let i = 2; i <= 6; i++) pen.lineTo(botPos[i][0], botPos[i][1])
+    }
+    pen.lineTo(botPos[7][0] + halfTile + 4, Z.yBot)
+    pen.stroke()
+    pen.restore()
+
+    // 위-아래 DNA 염기쌍 수소결합선
+    pen.save()
+    pen.strokeStyle = rgba(INK, 0.45)
+    pen.lineWidth = 1.2
+    for (let i = 0; i < 8; i++) {
+      const a = i >= 2 && i <= 5 ? 1 - open : 1
+      if (a <= 0.02) continue
+      const x = i >= 6 ? slotX(i + shiftAA) : slotX(i)
+      pen.globalAlpha = a
+      pen.beginPath()
+      pen.moveTo(x, Z.yTop + halfTile + 1)
+      pen.lineTo(x, Z.yBot - halfTile - 1)
+      pen.stroke()
+    }
+    pen.restore()
+
+    // 위/아래 DNA 염기 타일 그리기
+    for (let i = 0; i < 8; i++) {
+      const tx = i >= 6 ? slotX(i + shiftAA) : slotX(i)
+      const tGlow = i >= 2 && i <= 5 ? pairGlow * 0.65 : 0
+      drawBaseTile(pen, tx, Z.yTop, TARGET_TOP[i], { size: Z.tile, fontSize: Z.baseFont, glow: tGlow })
+      drawBaseTile(pen, botPos[i][0], botPos[i][1], TARGET_BOT[i], { size: Z.tile, fontSize: Z.baseFont })
+    }
+
+    // 위/아래 DNA 극성 표시 (5′, 3′)
+    const endLabelOpt = { size: 11, weight: 700, color: DNA_DARK }
+    txt(pen, slotX(0) - halfTile - 6, Z.yTop + 4, '5′', { ...endLabelOpt, align: 'right' })
+    txt(pen, slotX(7 + shiftAA) + halfTile + 6, Z.yTop + 4, '3′', { ...endLabelOpt, align: 'left' })
+    txt(pen, slotX(0) - halfTile - 6, Z.yBot + 4, '3′', { ...endLabelOpt, align: 'right' })
+    txt(pen, slotX(7 + shiftAA) + halfTile + 6, Z.yBot + 4, '5′', { ...endLabelOpt, align: 'left' })
+
+    // 잘린 3′ 끝 표시 (6.8~8.75초 사이, ORF2p 아래쪽 빈 공간에 지시선과 함께 분리 배치)
+    const nickEndA = phase(time, 6.8, 7.3) * (1 - phase(time, 8.35, 8.75))
+    if (nickEndA > 0.02) {
+      const tipX = slotX(5) + halfTile + 2
+      const tipTopY = Z.yTop + halfTile + 1
+      const labelY = Z.yTop + halfTile + (P.narrow ? 17 : 18)
+      pen.save()
+      pen.globalAlpha = nickEndA
+      pen.strokeStyle = rgba(L1_FULL, 0.9)
+      pen.lineWidth = 1.25
+      pen.beginPath()
+      pen.moveTo(tipX, tipTopY)
+      pen.lineTo(tipX, labelY - 10)
+      pen.stroke()
+      pen.fillStyle = ZOOM_BG
+      rrect(pen, tipX - 9, labelY - 10, 18, 13, 3)
+      pen.fill()
+      pen.restore()
+      txt(pen, tipX, labelY, '3′', {
+        size: 11,
+        weight: 700,
+        align: 'center',
+        color: L1_FULL,
+        alpha: nickEndA,
+      })
+    }
+
+    // --- L1 RNA 가닥 (3′-AAAAGCUA-5′, 위에서 내려와 TTTT와 반대 방향 짝짓기) ---
+    if (rnaDrop > 0.01) {
+      const ry = mix(Z.yRna - 22, Z.yRna, rnaDrop)
+      const ra = clamp(rnaDrop * 1.4)
+
+      // RNA 등뼈 (주황)
+      pen.save()
+      pen.globalAlpha = ra
+      pen.strokeStyle = rgba(L1_FULL, 0.85)
+      pen.lineWidth = 3.2
+      pen.lineCap = 'round'
+      pen.beginPath()
+      pen.moveTo(slotX(2) - halfTile - 3, ry)
+      pen.lineTo(slotX(9) + halfTile + 10, ry)
+      pen.stroke()
+      // 오른쪽 5′ 쪽으로 이어지는 점선
+      pen.setLineDash([2.5, 3])
+      pen.beginPath()
+      pen.moveTo(slotX(9) + halfTile + 11, ry)
+      pen.lineTo(slotX(11) + 4, ry)
+      pen.stroke()
+      pen.restore()
+
+      // RNA-DNA 염기쌍 수소결합선 (TTTT ↔ AAAA)
+      if (pairTick > 0.02) {
+        pen.save()
+        pen.strokeStyle = rgba(TEAL, pairTick * 0.9)
+        pen.lineWidth = 1.5
+        for (let k = 0; k < 4; k++) {
+          const x = slotX(2 + k)
+          pen.beginPath()
+          pen.moveTo(x, ry + halfTile + 1)
+          pen.lineTo(x, Z.yTop - halfTile - 1)
+          pen.stroke()
+        }
+        pen.restore()
+      }
+
+      // RNA 염기 타일 8개 (slots 2..9)
+      RNA_TEMPLATE.forEach((b, k) => {
+        const g = k < 4 ? pairGlow * 0.65 : baseGlow[k - 4] * 0.5
+        drawBaseTile(pen, slotX(2 + k), ry, b, { size: Z.tile, fontSize: Z.baseFont, alpha: ra, glow: g })
+      })
+
+      // RNA 3′ / 5′ 극성과 이름표
+      txt(pen, slotX(2) - halfTile - 5, ry + 4, '3′', {
+        size: 11,
+        weight: 700,
+        align: 'right',
+        color: L1_FULL,
+        alpha: ra,
+      })
+      txt(pen, slotX(11) + 6, ry + 4, '5′', {
+        size: 11,
+        weight: 700,
+        align: 'left',
+        color: L1_FULL,
+        alpha: ra,
+      })
+      txt(pen, slotX(2) - halfTile, Z.yRna - halfTile - 5, 'L1 RNA (3′ → 5′)', {
+        size: 11,
+        weight: 700,
+        align: 'left',
+        color: L1_STOP,
+        alpha: phase(time, 7.0, 7.6),
+      })
+    }
+
+    // --- 새로 합성되는 DNA 첫 4염기 (C, G, A, T, slots 6..9, 5′ → 3′) ---
+    const anyNew = baseProg[0] > 0.01
+    if (anyNew) {
+      // 새 DNA 등뼈 (진한 주황, T(5)의 3′ 끝에서 이어짐)
+      const reachIdx = baseProg.reduce((acc, p) => acc + p, 0) // 0..4
+      const tipX = mix(slotX(5) + halfTile, slotX(9) + halfTile + 2, reachIdx / 4)
+      pen.save()
+      pen.strokeStyle = rgba(L1_FULL)
+      pen.lineWidth = 3.5
+      pen.lineCap = 'round'
+      pen.beginPath()
+      pen.moveTo(slotX(5) + halfTile, Z.yTop)
+      pen.lineTo(tipX, Z.yTop)
+      pen.stroke()
+      pen.restore()
+
+      NEW_DNA.forEach((b, k) => {
+        const p = baseProg[k]
+        if (p <= 0.01) return
+        const x = slotX(6 + k)
+        // RNA 주형과의 수소결합선
+        pen.save()
+        pen.strokeStyle = rgba(L1_FULL, p * 0.85)
+        pen.lineWidth = 1.5
+        pen.beginPath()
+        pen.moveTo(x, Z.yRna + halfTile + 1)
+        pen.lineTo(x, Z.yTop - halfTile - 1)
+        pen.stroke()
+        pen.restore()
+
+        const yOff = mix(10, 0, p)
+        drawBaseTile(pen, x, Z.yTop + yOff, b, {
+          size: Z.tile,
+          fontSize: Z.baseFont,
+          alpha: p,
+          glow: baseGlow[k],
+          newBorder: true,
+        })
+      })
+    }
+
+    // 확대 구역 하단 이름표 (새 자리 DNA / 새 DNA (5′ → 3′))
+    const botLabelY = Z.y + Z.h - (P.narrow ? 10 : 11)
+    txt(pen, Z.x + 10, botLabelY, '새 자리 DNA', { size: 11, weight: 600, color: DNA_DARK })
+    const newDnaLabelA = phase(time, 8.8, 9.4)
+    if (newDnaLabelA > 0.02) {
+      txt(pen, Z.x + Z.w - 10, botLabelY, '새 DNA (5′ → 3′)', {
+        size: 11,
+        weight: 700,
+        align: 'right',
+        color: L1_FULL,
+        alpha: newDnaLabelA,
+      })
+    }
+  }
+
+  /* ---- 점선 확대 연결선 ---- */
+  function drawZoomConnector(pen, time) {
+    const Z = P.zoom
+    const F = P.full
+    const active = phase(time, 10.4, 11.0)
+    const alpha = mix(0.35, 0.72, active)
+    pen.save()
+    pen.strokeStyle = rgba(TEAL, alpha)
+    pen.lineWidth = 1.2
+    pen.setLineDash([3, 3])
+    pen.beginPath()
+    pen.moveTo(Z.x + 28, Z.y + Z.h)
+    pen.lineTo(F.barX, F.y)
+    pen.moveTo(Z.x + 165, Z.y + Z.h)
+    pen.lineTo(F.barX + 26, F.y)
+    pen.stroke()
+    pen.restore()
+  }
+
+  /* ---- 왼쪽 아래: 전체 L1 RNA (약 6,000 nt) 합성 구역 ---- */
+  function drawFullZone(pen, time) {
+    const F = P.full
+    const isSummary = time >= SUMMARY_T
+    const activeFade = 1 - phase(time, 28.70, 28.96)
+    const sumBlend = phase(time, SUMMARY_T, SUMMARY_T + 0.42)
+
+    // 구역 테두리
+    pen.save()
+    pen.fillStyle = '#FAFCFC'
+    rrect(pen, F.x, F.y, F.w, F.h, 6)
+    pen.fill()
+    pen.strokeStyle = 'rgba(38,56,58,0.12)'
+    pen.lineWidth = 1
+    rrect(pen, F.x + 0.5, F.y + 0.5, F.w - 1, F.h - 1, 6)
+    pen.stroke()
+    pen.restore()
+
+    // 현재 활성 자리 파악 (0..11)
+    let activeSch = null
+    if (time >= 10.5 && time < SUMMARY_T) {
+      activeSch = SCHEDULE[0]
+      for (const s of SCHEDULE) {
+        if (time >= s.rnaIn) activeSch = s
+      }
+    }
+    const activeSite = activeSch ? SITES[activeSch.idx] : null
+
+    // 구역 머리글
+    txt(pen, F.x + 10, F.y + (P.narrow ? 16 : 18), 'L1 RNA (약 6,000 nt) 합성', {
+      size: P.narrow ? 11 : 11.5,
+      weight: 700,
+    })
+    if (activeSite && activeFade > 0.02) {
+      txt(pen, F.x + F.w - 10, F.y + (P.narrow ? 16 : 18), `새 자리 ${activeSite.idx + 1}`, {
+        size: P.narrow ? 11 : 11.5,
+        weight: 700,
+        align: 'right',
+        color: TEAL,
+        alpha: activeFade,
+      })
+    }
+
+    // L1 RNA 출현 진행 (0.9~2.4초에 5′ → 3′ 방향으로 전사되어 나타남)
+    const rnaAppear = phase(time, 0.9, 2.3)
+
+    // 합성 진행 길이(bp)와 중단 후 5′ 옅어짐 계산
+    let synthBp = 0
+    let stopped = false
+    let haltFlash = 0
+    if (activeSch && !isSummary) {
+      const p = phase(time, activeSch.synthStart, activeSch.synthEnd)
+      synthBp = activeSite.bp * p
+      stopped = time >= activeSch.synthEnd
+      haltFlash = flash(time, activeSch.flashAt, activeSch.idx < 3 ? 0.85 : 0.28)
+    }
+
+    // L1 RNA 막대 위 이름표: 3′ poly(A)(윗줄+세로 지시선), 3′ UTR(아랫줄+짧은 꺾은 지시선), 5′ cap(오른쪽 정렬)
+    const capAlpha = phase(time, 0.9, 1.3)
+    const end3Alpha = phase(time, 2.0, 2.4)
+    const polyY = F.rnaY - (P.narrow ? 21 : 24)
+    const utrY = F.rnaY - (P.narrow ? 8 : 10)
+    const polyStubX = F.barX - 5
+    const utr3Mid = F.barX + (100 / TOTAL_BP) * F.barW
+    const utr3LabelX = F.barX + (P.narrow ? 46 : 48)
+
+    if (end3Alpha > 0.02) {
+      // 3′ poly(A) 이름표와 세로 지시선 (전사가 3′ 끝에 닿은 뒤 표시해 빈 공간 가리킴 방지)
+      txt(pen, F.barX - 10, polyY, '3′ poly(A)', { size: 11, weight: 600, color: L1_STOP, alpha: end3Alpha })
+      pen.save()
+      pen.globalAlpha = end3Alpha * 0.72
+      pen.strokeStyle = rgba(L1_STOP)
+      pen.lineWidth = 1
+      pen.beginPath()
+      pen.moveTo(polyStubX, polyY + 3)
+      pen.lineTo(polyStubX, F.rnaY + F.rnaH / 2 - 2)
+      pen.stroke()
+      pen.restore()
+
+      // 3′ UTR 이름표와 꺾은 지시선 (3′ poly(A) 아래 공간에 배치해 글자 관통 없음)
+      pen.save()
+      pen.globalAlpha = end3Alpha * 0.75
+      pen.strokeStyle = rgba(INK)
+      pen.lineWidth = 1
+      pen.beginPath()
+      pen.moveTo(utr3LabelX - 3, utrY - 4)
+      pen.lineTo(utr3Mid, utrY - 4)
+      pen.lineTo(utr3Mid, F.rnaY - 1)
+      pen.stroke()
+      pen.restore()
+      txt(pen, utr3LabelX, utrY, '3′ UTR', { size: 11, weight: 600, color: INK, alpha: end3Alpha })
+    }
+
+    if (capAlpha > 0.02) {
+      // 5′ cap (막대 위쪽 오른쪽 정렬)
+      txt(pen, F.barX + F.barW + 8, utrY, '5′ cap', {
+        size: 11,
+        weight: 600,
+        align: 'right',
+        color: INK,
+        alpha: capAlpha,
+      })
+    }
+
+    // 5′ 끝 (promoter) 세로 점선
+    const x5End = F.barX + F.barW
+    pen.save()
+    pen.strokeStyle = rgba(INK, 0.45)
+    pen.lineWidth = 1.15
+    pen.setLineDash([3, 2.5])
+    pen.beginPath()
+    pen.moveTo(x5End, F.rnaY - 2)
+    pen.lineTo(x5End, F.dnaY + F.dnaH + 4)
+    pen.stroke()
+    pen.restore()
+
+    // L1 RNA 전체 막대 (3′ UTR | ORF2 | ORF1 | 5′ UTR)
+    if (rnaAppear > 0.01) {
+      const copiedX = F.barX + (synthBp / TOTAL_BP) * F.barW
+      const dimUncopied = !isSummary && activeSite && stopped && !activeSite.intact
+
+      // 전사 애니메이션 클리핑 (5′ 오른쪽에서 3′ 왼쪽으로 펼쳐짐)
+      pen.save()
+      const revealW = (F.barW + 22) * rnaAppear
+      pen.beginPath()
+      pen.rect(F.barX + F.barW + 12 - revealW, F.rnaY - 8, revealW + 8, F.rnaH + 16)
+      pen.clip()
+
+      // poly(A) 짧은 꼬리 (3′ 왼쪽 끝)
+      pen.strokeStyle = rgba(L1_FULL, 0.9)
+      pen.lineWidth = 2.6
+      pen.lineCap = 'round'
+      pen.beginPath()
+      pen.moveTo(F.barX - 9, F.rnaY + F.rnaH / 2)
+      pen.lineTo(F.barX, F.rnaY + F.rnaH / 2)
+      pen.stroke()
+
+      // 각 구간 채움과 테두리 (미복사 구간은 배경 채움만 옅게 처리해 글자 대비를 균일하게 유지)
+      const uncopiedAlpha = mix(1, 0.34, activeFade)
+      const uncopiedTextAlpha = mix(1, 0.44, activeFade)
+      for (const r of REGIONS) {
+        const rx = F.barX + (r.start / TOTAL_BP) * F.barW
+        const rw = ((r.end - r.start) / TOTAL_BP) * F.barW
+        const baseFill = r.key === '3utr' || r.key === '5utr' ? '#F8CAA8' : rgba(L1_RNA)
+
+        if (dimUncopied && copiedX <= rx) {
+          pen.save()
+          pen.globalAlpha = uncopiedAlpha
+          pen.fillStyle = baseFill
+          pen.fillRect(rx, F.rnaY, rw, F.rnaH)
+          pen.strokeStyle = rgba(L1_FULL, 0.85)
+          pen.lineWidth = 1
+          pen.strokeRect(rx + 0.5, F.rnaY + 0.5, rw - 1, F.rnaH - 1)
+          pen.restore()
+        } else if (dimUncopied && copiedX > rx && copiedX < rx + rw) {
+          const splitW = copiedX - rx
+          pen.fillStyle = baseFill
+          pen.fillRect(rx, F.rnaY, splitW, F.rnaH)
+          pen.save()
+          pen.globalAlpha = uncopiedAlpha
+          pen.fillStyle = baseFill
+          pen.fillRect(copiedX, F.rnaY, rw - splitW, F.rnaH)
+          pen.restore()
+          pen.strokeStyle = rgba(L1_FULL, 0.85)
+          pen.lineWidth = 1
+          pen.strokeRect(rx + 0.5, F.rnaY + 0.5, rw - 1, F.rnaH - 1)
+        } else {
+          pen.fillStyle = baseFill
+          pen.fillRect(rx, F.rnaY, rw, F.rnaH)
+          pen.strokeStyle = rgba(L1_FULL, 0.85)
+          pen.lineWidth = 1
+          pen.strokeRect(rx + 0.5, F.rnaY + 0.5, rw - 1, F.rnaH - 1)
+        }
+
+        if (r.key !== '3utr') {
+          const fullyUncopied = dimUncopied && copiedX <= rx
+          txt(pen, rx + rw / 2, F.rnaY + F.rnaH / 2 + 4, r.label, {
+            size: 11,
+            weight: 700,
+            align: 'center',
+            color: INK,
+            alpha: fullyUncopied ? uncopiedTextAlpha : 1,
+          })
+        }
+      }
+
+      // 5′ cap 흰 원 (그림 24-1a, b 일치)
+      pen.fillStyle = '#ffffff'
+      pen.strokeStyle = rgba(INK)
+      pen.lineWidth = 1.4
+      pen.beginPath()
+      pen.arc(x5End + 4.5, F.rnaY + F.rnaH / 2, 4.3, 0, TAU)
+      pen.fill()
+      pen.stroke()
+      pen.restore()
+    }
+
+    // 새 DNA 합성 트랙 (진행 중) 또는 완성 요약 방향 화살표 (29.0초 이후)
+    // 배경 빈 트랙
+    pen.save()
+    pen.fillStyle = '#EFF3F4'
+    rrect(pen, F.barX, F.dnaY, F.barW, F.dnaH, 2.5)
+    pen.fill()
+    pen.restore()
+
+    if (!isSummary && activeSite && synthBp > 1 && activeFade > 0.01) {
+      const dnaW = (synthBp / TOTAL_BP) * F.barW
+      const fadeOut = activeFade
+      if (stopped && !activeSite.intact) {
+        drawTruncBar(pen, F.barX, F.dnaY, dnaW, F.dnaH, fadeOut, true)
+      } else {
+        drawIntactBar(pen, F.barX, F.dnaY, dnaW, F.dnaH, fadeOut, {
+          showDividers: false,
+          showPromoter: stopped && activeSite.intact,
+        })
+      }
+
+      // 중단 또는 완주 순간의 노란 형광 고리 (29.0초 이전만)
+      if (haltFlash > 0.02) {
+        const tipX = F.barX + dnaW
+        pen.save()
+        pen.fillStyle = rgba(MARK, haltFlash * 0.72)
+        pen.beginPath()
+        pen.arc(tipX, F.dnaY + F.dnaH / 2, 11 + (1 - haltFlash) * 4, 0, TAU)
+        pen.fill()
+        pen.restore()
+      }
+
+      // 움직이는 ORF2p (합성 중)
+      const orfVis = phase(time, activeSch.synthStart - 0.05, activeSch.synthStart + 0.1) * (1 - phase(time, activeSch.synthEnd + 0.18, activeSch.synthEnd + 0.35)) * fadeOut
+      if (orfVis > 0.02) {
+        const tipX = clamp((F.barX + dnaW - F.barX) / F.barW) * F.barW + F.barX
+        drawOrf2p(pen, tipX, F.dnaY + F.dnaH / 2, P.narrow ? 11 : 12.5, P.narrow ? 9 : 10, orfVis, 0.92)
+      }
+    }
+
+    // 29.0초 완성 요약 상태: 새 자리 12 막대를 치우고 3′ → 5′ 합성 방향 화살표와 ORF2p 요약
+    if (sumBlend > 0.01) {
+      const midY = F.dnaY + F.dnaH / 2
+      pen.save()
+      pen.globalAlpha = sumBlend
+      // 3′에서 5′ 쪽으로 진행하는 합성 화살표 (진한 주황, 끝 promoter 블록과 겹치지 않게 간격 확보)
+      pen.strokeStyle = rgba(L1_FULL)
+      pen.fillStyle = rgba(L1_FULL)
+      pen.lineWidth = 3
+      pen.beginPath()
+      pen.moveTo(F.barX + 2, midY)
+      pen.lineTo(x5End - 15, midY)
+      pen.stroke()
+      pen.beginPath()
+      pen.moveTo(x5End - 7, midY)
+      pen.lineTo(x5End - 16, midY - 4.8)
+      pen.lineTo(x5End - 16, midY + 4.8)
+      pen.closePath()
+      pen.fill()
+      // 5′ 끝 promoter 블록 표식
+      pen.fillStyle = rgba(INK)
+      pen.fillRect(x5End - 5, F.dnaY + 0.5, 5, F.dnaH - 1)
+      // 진행 경로 위에 작고 단정한 ORF2p 요약 아이콘
+      drawOrf2p(pen, F.barX + F.barW * 0.45, midY, 11, 8.5, sumBlend, 0.9)
+      pen.restore()
+    }
+
+    // 양방향 표지 (L1 RNA 읽기 3′ → 5′, 새 DNA 합성 5′ → 3′)
+    const dirLabel = P.narrow
+      ? 'RNA 읽기 (3′→5′), 새 DNA (5′→3′)'
+      : 'L1 RNA 읽기 (3′ → 5′), 새 DNA 합성 (5′ → 3′)'
+    txt(pen, F.x + F.w / 2, F.dirY, dirLabel, {
+      size: 11,
+      weight: 600,
+      align: 'center',
+      color: TEAL,
+    })
+
+    // 하단 상태 한 줄 (시각별 전환)
+    let statusStr = '원래 자리에서 L1 RNA 전사 (원본 유지)'
+    let statusColor = INK
+    if (time >= 4.0 && time < 8.5) {
+      statusStr = 'TTTT|AA 절단 후 3′ poly(A) 짝짓기'
+      statusColor = TEAL
+    } else if (time >= 8.5 && time < 10.7) {
+      statusStr = '새 자리 1: 3′ 끝에서 첫 4염기 합성'
+      statusColor = L1_FULL
+    } else if (!isSummary && activeSite) {
+      const done = time >= activeSch.synthEnd
+      if (!done) {
+        statusStr = `새 자리 ${activeSite.idx + 1}: 3′ 끝에서 5′ 쪽으로 합성 중`
+        statusColor = L1_FULL
+      } else if (activeSite.intact) {
+        statusStr = `새 자리 ${activeSite.idx + 1}: 5′ 끝 도달 (온전한 사본)`
+        statusColor = TEAL
+      } else {
+        statusStr = `새 자리 ${activeSite.idx + 1}: ${activeSite.region}에서 중단 (5′ 잘림)`
+        statusColor = L1_STOP
+      }
+    } else if (isSummary) {
+      statusStr = '3′ 끝에서 시작해 중단 시 5′ 쪽이 잘림'
+      statusColor = INK
+    }
+
+    // 상태 배경 띠
+    pen.save()
+    pen.fillStyle = '#EEF3F4'
+    rrect(pen, F.x + 8, F.statusY - 15, F.w - 16, 22, 4)
+    pen.fill()
+    pen.restore()
+    txt(pen, F.x + F.w / 2, F.statusY, statusStr, {
+      size: 11,
+      weight: 700,
+      align: 'center',
+      color: statusColor,
+    })
+  }
+
+  /* ---- 오른쪽 (좁은 배치 아래): 유전체에 쌓이는 L1 사본 (3′ 끝 정렬) ---- */
+  function drawRightCard(pen, time) {
+    const C = P.rightCard
+    const R = P.ruler
+    const O = P.orig
+    const RW = P.rows
+    const T = P.tally
+
+    // 카드 제목
+    txt(pen, C.x + (P.narrow ? 10 : 12), C.y + (P.narrow ? 19 : 22), '유전체에 쌓이는 L1 사본 (3′ 끝 정렬)', {
+      size: P.narrow ? 11.5 : 12.5,
+      weight: 700,
+    })
+
+    // 2단 구간 자 윗줄: 3′ 끝 / 5′ 끝 (promoter)
+    txt(pen, R.x, R.topY, '3′ 끝', { size: 11, weight: 700, align: 'left', color: INK })
+    txt(pen, R.x + R.w + 4, R.topY, '5′ 끝 (promoter)', {
+      size: 11,
+      weight: 700,
+      align: 'right',
+      color: INK,
+    })
+
+    // 2단 구간 자 아랫줄: 3′ UTR (짧은 지시선), ORF2, ORF1, 5′ UTR
+    const xOf = (bp) => R.x + (bp / TOTAL_BP) * R.w
+    const utr3Mid = xOf(100)
+    const utr3LabelX = R.x + 14
+    pen.save()
+    pen.strokeStyle = rgba(INK, 0.7)
+    pen.lineWidth = 1
+    pen.beginPath()
+    pen.moveTo(utr3LabelX - 2, R.botY - 3)
+    pen.lineTo(utr3Mid, R.botY - 3)
+    pen.lineTo(utr3Mid, R.lineTop + 1)
+    pen.stroke()
+    pen.restore()
+    txt(pen, utr3LabelX, R.botY, '3′ UTR', { size: 11, weight: 600, align: 'left', color: INK })
+    txt(pen, (xOf(200) + xOf(4025)) / 2 + 12, R.botY, 'ORF2', { size: 11, weight: 600, align: 'center', color: INK })
+    txt(pen, (xOf(4025) + xOf(5100)) / 2, R.botY, 'ORF1', { size: 11, weight: 600, align: 'center', color: INK })
+    txt(pen, (xOf(5100) + xOf(6000)) / 2 + 2, R.botY, '5′ UTR', { size: 11, weight: 600, align: 'center', color: INK })
+
+    // 구간 경계 세로 안내선 (전체 행 관통)
+    const gridBottom = RW.y0 + 12 * RW.pitch - 2
+    pen.save()
+    pen.strokeStyle = 'rgba(38,56,58,0.12)'
+    pen.lineWidth = 1
+    for (const bp of [0, 200, 4025, 5100]) {
+      const gx = xOf(bp)
+      pen.beginPath()
+      pen.moveTo(gx, R.lineTop)
+      pen.lineTo(gx, gridBottom)
+      pen.stroke()
+    }
+    // 5′ 끝 (promoter) 기준 점선
+    pen.strokeStyle = rgba(INK, 0.58)
+    pen.lineWidth = 1.25
+    pen.setLineDash([3.5, 2.5])
+    pen.beginPath()
+    pen.moveTo(xOf(TOTAL_BP), R.lineTop)
+    pen.lineTo(xOf(TOTAL_BP), gridBottom)
+    pen.stroke()
+    pen.restore()
+
+    // 원래 자리 L1 (유지됨) 행
+    // RNA 전사 출발 때마다 짧게 밝아지며 원래 사본이 그대로 유지됨을 표시 (29.0초 이전만)
+    let origGlow = 0
+    if (time < SUMMARY_T) {
+      for (const s of SCHEDULE) {
+        origGlow = Math.max(origGlow, flash(time, s.origPulse, s.idx < 3 ? 0.8 : 0.3))
+      }
+    }
+    if (origGlow > 0.02) {
+      pen.save()
+      pen.fillStyle = rgba(MARK, origGlow * 0.55)
+      rrect(pen, R.x - 3, O.y - 3, R.w + 6, O.h + 6, 4)
+      pen.fill()
+      pen.restore()
+    }
+    txt(pen, RW.labelX, O.y + O.h - 2, '원래 자리', { size: 11, weight: 700, align: 'right', color: INK })
+    drawIntactBar(pen, R.x, O.y, R.w, O.h, 1, { showDividers: true, showPromoter: true })
+    txt(pen, xOf(2100), O.y + O.h - 2.5, '유지됨', { size: 11, weight: 700, align: 'center', color: '#ffffff' })
+
+    // 구분선
+    pen.save()
+    pen.strokeStyle = 'rgba(38,56,58,0.2)'
+    pen.lineWidth = 1
+    pen.beginPath()
+    pen.moveTo(C.x + 12, O.divY)
+    pen.lineTo(C.x + C.w - 12, O.divY)
+    pen.stroke()
+    pen.restore()
+
+    // 새 자리 1..12 행 및 집계
+    let truncCount = 0
+    let fullCount = 0
+    for (let i = 0; i < 12; i++) {
+      const site = SITES[i]
+      const sch = SCHEDULE[i]
+      const rowY = RW.y0 + i * RW.pitch
+      const barY = rowY + Math.round((RW.pitch - RW.barH) / 2)
+      const land = phase(time, sch.landStart, sch.landEnd)
+      const landed = land > 0.01
+
+      if (land >= 0.65) {
+        if (site.intact) fullCount++
+        else truncCount++
+      }
+
+      // 빈 트랙 배경
+      pen.save()
+      pen.fillStyle = '#F2F5F6'
+      rrect(pen, R.x, barY, R.w, RW.barH, 2)
+      pen.fill()
+      pen.restore()
+
+      // 행 이름표 (온전한 새 사본이 안착되면 청록 원 표식 + 청록 글자 강조)
+      const rowLabel = P.narrow ? `자리 ${i + 1}` : `새 자리 ${i + 1}`
+      const isIntactShown = site.intact && landed
+      txt(pen, RW.labelX, barY + RW.barH - 1.5, rowLabel, {
+        size: 11,
+        weight: isIntactShown ? 700 : 500,
+        align: 'right',
+        color: isIntactShown ? TEAL : [66, 82, 85],
+      })
+
+      if (isIntactShown) {
+        pen.save()
+        pen.font = `700 11px ${P.font}`
+        const lw = pen.measureText(rowLabel).width
+        pen.fillStyle = rgba(TEAL, land)
+        pen.beginPath()
+        pen.arc(RW.labelX - lw - 7.5, barY + RW.barH / 2, 3.5, 0, TAU)
+        pen.fill()
+        pen.restore()
+      }
+
+      // 안착된 사본 막대
+      if (landed) {
+        const targetW = (site.bp / TOTAL_BP) * R.w
+        const curW = targetW * mix(0.25, 1, land)
+        if (site.intact) {
+          drawIntactBar(pen, R.x, barY, curW, RW.barH, land, {
+            showDividers: true,
+            showPromoter: land > 0.7,
+          })
+        } else {
+          drawTruncBar(pen, R.x, barY, curW, RW.barH, land, true)
+        }
+
+        // 안착 직후 짧은 노란 형광 테두리 (29.0초 이전만)
+        const landGlow = time < SUMMARY_T ? flash(time, sch.landEnd - 0.1, i < 3 ? 0.55 : 0.22) : 0
+        if (landGlow > 0.02) {
+          pen.save()
+          pen.strokeStyle = rgba(MARK, landGlow)
+          pen.lineWidth = 2.4
+          rrect(pen, R.x - 1.5, barY - 1.5, targetW + 3, RW.barH + 3, 3)
+          pen.stroke()
+          pen.restore()
+        }
+      }
+    }
+
+    // 하단 집계 상자 (2줄 고정)
+    pen.save()
+    pen.fillStyle = '#F5F8F8'
+    rrect(pen, T.x, T.y, T.w, T.h, 6)
+    pen.fill()
+    pen.strokeStyle = 'rgba(38,56,58,0.12)'
+    pen.lineWidth = 1
+    rrect(pen, T.x + 0.5, T.y + 0.5, T.w - 1, T.h - 1, 6)
+    pen.stroke()
+    pen.restore()
+
+    const sx = T.x + 12
+    const sw = 18
+    const sh = 10
+    const tfSize = P.narrow ? 11 : 12
+    drawTruncBar(pen, sx, T.y1 - sh + 1, sw, sh, 1, true)
+    txt(pen, sx + sw + 9, T.y1, `5′ 잘린 사본 (promoter 없음): ${truncCount}개`, {
+      size: tfSize,
+      weight: 600,
+      color: L1_STOP,
+    })
+
+    drawIntactBar(pen, sx, T.y2 - sh + 1, sw, sh, 1, { showDividers: false, showPromoter: true })
+    txt(pen, sx + sw + 9, T.y2, `온전한 사본 (promoter 유지): ${fullCount}개`, {
+      size: tfSize,
+      weight: 700,
+      color: TEAL,
+    })
+  }
+
+  /* ---- 하단 범례 ---- */
+  function drawLegend(pen) {
+    const { W, narrow, legend } = P
+
+    const drawItem = (type, x, y) => {
+      if (type === 'orf2p') {
+        drawOrf2p(pen, x + 8, y - 4, 8, 6.2, 1, 0.92)
+        txt(pen, x + 20, y, 'ORF2p', { size: 11, weight: 600 })
+        return 58
+      }
+      if (type === 'rna') {
+        pen.fillStyle = rgba(L1_RNA)
+        pen.fillRect(x, y - 8, 16, 8)
+        pen.strokeStyle = rgba(L1_FULL)
+        pen.lineWidth = 1
+        pen.strokeRect(x + 0.5, y - 7.5, 15, 7)
+        txt(pen, x + 21, y, 'L1 RNA', { size: 11, weight: 600 })
+        return 62
+      }
+      if (type === 'intact') {
+        drawIntactBar(pen, x, y - 9, 18, 9, 1, { showDividers: false, showPromoter: true })
+        txt(pen, x + 23, y, '온전한 L1 (promoter 유지)', { size: 11, weight: 600 })
+        return 152
+      }
+      if (type === 'trunc') {
+        drawTruncBar(pen, x, y - 9, 16, 9, 1, true)
+        txt(pen, x + 22, y, '5′ 잘린 L1 (비활성)', { size: 11, weight: 600 })
+        return 118
+      }
+      if (type === 'bases') {
+        txt(pen, x, y, '염기:', { size: 11, weight: 600 })
+        let bx = x + 31
+        for (const b of ['A', 'C', 'G', 'T']) {
+          drawBaseTile(pen, bx + 7, y - 4, b, { size: 14, fontSize: 11 })
+          bx += 16
+        }
+        txt(pen, bx + 1, y, '(U)', { size: 11, weight: 600, color: L1_STOP })
+        return 116
+      }
+      return 0
+    }
+
+    if (narrow) {
+      const gap = 12
+      const row1W = 58 + gap + 62 + gap + 116
+      let x1 = (W - row1W) / 2
+      x1 += drawItem('orf2p', x1, legend.y1) + gap
+      x1 += drawItem('rna', x1, legend.y1) + gap
+      drawItem('bases', x1, legend.y1)
+
+      const row2W = 152 + 14 + 118
+      let x2 = (W - row2W) / 2
+      x2 += drawItem('intact', x2, legend.y2) + 14
+      drawItem('trunc', x2, legend.y2)
+    } else {
+      const gap = 16
+      const totalW = 58 + 62 + 152 + 118 + 116 + gap * 4
+      let x = (W - totalW) / 2
+      for (const item of ['orf2p', 'rna', 'intact', 'trunc', 'bases']) {
+        x += drawItem(item, x, legend.y1) + gap
+      }
+    }
+  }
+
+  /* ---- 전체 그리기 ---- */
+  function paint(pen, time) {
+    const { W, H, leftCard, rightCard } = P
+    pen.globalAlpha = 1
+    pen.setLineDash([])
+    pen.fillStyle = BG
+    pen.fillRect(0, 0, W, H)
+
+    drawHeader(pen, time)
+    drawCard(pen, leftCard)
+    drawCard(pen, rightCard)
+
+    // 왼쪽 카드 제목
+    txt(pen, leftCard.x + (P.narrow ? 10 : 12), leftCard.y + (P.narrow ? 19 : 22), '새 자리 reverse transcription (RNA 3′ → 5′)', {
+      size: P.narrow ? 11.5 : 12.5,
+      weight: 700,
+    })
+
+    drawZoomZone(pen, time)
+    drawZoomConnector(pen, time)
+    drawFullZone(pen, time)
+    drawRightCard(pen, time)
+    drawLegend(pen)
+  }
+
+  /* ---- 재생기 등록 ---- */
+  conceptAnimation({
+    seconds: END,
+    size: ({ narrow }) => (narrow ? [350, 826] : [722, 506]),
+    setup,
+    paint,
+    caption(time) {
+      if (time < 4.0) return '인간 유전체의 온전한 LINE-1(L1, 약 6,000 염기쌍) 사본에서 약 6,000 뉴클레오타이드 길이의 L1 RNA가 만들어진다. 원래 자리의 L1 사본은 그대로 남는다.'
+      if (time < 8.5) return 'ORF2p가 새 자리 DNA 한 가닥의 TTTT와 AA 사이를 자른다. 잘린 3′ 끝에 L1 RNA의 3′ poly(A) 꼬리가 반대 방향으로 짝을 이루어 새 DNA 합성의 시작점이 된다.'
+      if (time < 13.5) return 'ORF2p는 L1 RNA를 3′ 끝에서 5′ 쪽으로 거꾸로 읽으며 새 DNA를 5′에서 3′ 쪽으로 만든다. 합성이 ORF2 중간에서 멈추면 3′ 쪽만 남고 5′ UTR의 promoter가 없는 사본이 들어간다.'
+      if (time < 17.5) return '둘째 자리에서는 ORF1까지 복사되었지만 5′ UTR에 닿기 전에 멈췄다. 내부 RNA polymerase II promoter가 빠져 있으므로 이 사본도 스스로 전사되지 못한다.'
+      if (time < 22.0) return '셋째 자리에서는 합성이 5′ UTR 끝까지 이어져 약 6,000 염기쌍의 온전한 사본이 만들어졌다. Promoter와 ORF1, ORF2를 모두 지니므로 다시 전사될 수 있다.'
+      if (time < 29.0) return '같은 과정을 아홉 차례 더 반복해 새 사본 12개를 3′ 끝 기준으로 나란히 세웠다. 대부분은 5′ 끝 전에 멈춰 짧은 사본으로 남고 드문 사본만 온전하게 들어간다.'
+      return '새 자리 DNA의 절단 끝이 L1 RNA의 3′ 끝에서 합성을 시작하므로 도중에 멈춘 사본은 모두 5′ 쪽이 잘린다. 그 결과 유전체에는 움직이지 못하는 5′ 잘린 L1 사본이 많이 쌓인다.'
+    },
+    alt: () => '인간 유전체의 온전한 LINE-1 사본에서 만들어진 L1 RNA가 target-primed reverse transcription으로 새 자리 12곳에 들어가는 모의 과정. 새 자리 DNA의 5′-TTTT|AA-3′ 절단 끝에 L1 RNA의 3′ poly(A) 꼬리가 반대 방향으로 짝을 이루고 3′에서 5′ 쪽으로 거꾸로 읽으며 새 DNA를 합성한다. 원래 자리 L1은 유지되고 새 자리 12곳 가운데 10곳은 5′ UTR promoter에 닿기 전에 멈춰 잘린 사본으로, 2곳은 온전한 사본으로 남는다.',
+  })
+})()
+</script>
+</body>
+</html>

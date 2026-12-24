@@ -13,6 +13,14 @@ TE에는 여러 종류가 있다. LINE(Long Interspersed Nuclear Element)의 온
 
 **그림 24-1. LINE-1과 Alu가 자기 사본을 만드는 과정.** (a) 세포 하나에서 일어나는 retrotransposition. ① 핵에서 RNA polymerase II가 온전한 L1(약 6,000 염기쌍)을, RNA polymerase III가 Alu(약 300 염기쌍)를 전사한다. RNA polymerase II가 만든 L1 RNA에는 5′ cap(흰 원)이 있고 RNA polymerase III가 만든 Alu RNA에는 없다. ② 두 RNA가 세포질로 나간다. ③ Ribosome(회색)이 L1 RNA에서 RNA에 붙는 ORF1 단백질(ORF1p, 노랑)과 DNA를 자르고 RNA를 DNA로 옮겨 적는 ORF2 단백질(ORF2p, 초록)을 만든다. 두 단백질은 주로 자기를 만든 L1 RNA에 붙어 ribonucleoprotein(리보핵단백질, RNP)이 된다. Alu RNA는 SRP9/14(연보라)와 결합한 채 ribosome 근처에서 ORF2p를 얻는다고 제안되었다(점선). 이 만남이 세포질과 핵 가운데 어디에서 일어나는지는 아직 모른다. ④ RNP가 핵으로 돌아가는 경로는 잘 알려지지 않았다. ⑤ 새 자리에 사본이 들어간다. 점선 상자 안의 과정을 (b)에 확대했다. (b) ORF2p가 새 자리의 DNA 한 가닥을 TTTT와 AA 사이에서 자른다. 잘린 가닥의 3′ 끝에서 시작해 L1 RNA(연한 주황)를 주형으로 새 DNA(진한 주황)를 만든다. 둘째 가닥이 만들어지는 과정은 잘 알려지지 않았고 새 사본은 5′ 쪽이 없는 경우가 많다. Alu RNA도 같은 방식으로 들어가는 것으로 보인다. (c) DNA transposon은 transposase가 잘라 내어 새 자리에 붙이므로 원래 자리가 빈다. Retrotransposon은 RNA를 거친 사본을 새 자리에 넣으므로 원래 사본이 남는다. 요소와 분자의 크기는 실제 비율이 아니다. (Cordaux & Batzer 2009의 Box 1을 바탕으로 다시 그림)
 
+<iframe src="../assets/animations/l1-tprt-truncation.html" title="LINE-1의 target-primed reverse transcription과 5′ 절단 누적" loading="lazy" style="display:block;width:100%;height:605px;margin:1.5em 0 1em;border:0">
+
+![LINE-1의 target-primed reverse transcription과 5′ 절단 누적(모의 데이터)](../assets/animations/l1-tprt-truncation.png)
+
+</iframe>
+
+위 애니메이션은 인간 유전체의 온전한 LINE-1(L1, 약 6,000 염기쌍)이 target-primed reverse transcription(TPRT)으로 새 자리 12곳에 사본을 넣는 과정을 계산한 모의 데이터다. ORF2p가 새 자리 DNA 한 가닥의 5′-TTTT|AA-3′ 사이를 자르면 잘린 3′ 끝에 L1 RNA의 3′ poly(A) 꼬리가 반대 방향으로 짝을 이루고 그 끝에서 L1 RNA를 3′에서 5′ 쪽(3′ UTR, ORF2, ORF1, 5′ UTR)으로 거꾸로 읽으며 새 DNA를 5′에서 3′ 쪽으로 만든다. 합성이 5′ UTR에 닿기 전에 멈추면 3′ 쪽만 남고 내부 RNA polymerase II promoter가 없는 5′ 잘린 사본이 들어가 스스로 다시 전사되지 못한다. 원리를 보이기 위해 100 염기쌍마다 일정한 중단 확률(0.030)을 가정한 단순 모형으로 계산하면 새 자리 12곳 중 10곳이 5′ 잘린 사본으로, 2곳이 약 6,000 염기쌍의 온전한 사본으로 남는다. 실제 유전체에서도 대부분의 L1 사본은 5′ 쪽이 잘리거나 내부가 재배열되거나 mutation이 쌓여 더는 움직이지 못하며(Cordaux & Batzer 2009) 둘째 가닥이 합성되어 유전체에 통합되는 세부 경로는 아직 잘 알려지지 않았다.
+
 
 # 인간, 침팬지, 보노보 lineage의 Alu 증가
 
