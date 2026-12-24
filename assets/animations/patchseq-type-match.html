@@ -1,0 +1,1519 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Patch-seq로 한 세포의 발화, transcriptome, 형태를 연결하는 과정</title>
+</head>
+<body>
+<noscript><img src="patchseq-type-match.png" alt="사람 MTG 제2~3층 뉴런 15개를 Patch-seq로 차례로 재어 transcriptome, 전기 특성, 형태에서 다섯 glutamatergic 유형이 서로 대응하는 결과" style="width:100%"></noscript>
+<script src="player.js"></script>
+<script>
+/*
+ * 10장. Patch-seq로 한 뉴런의 전기 특성, transcriptome, 형태를 연결해 다섯 유형의 대응을 확인하는 과정.
+ *
+ * 사람 middle temporal gyrus(MTG) 제2~3층 acute slice의 glutamatergic 뉴런 15개를 세포마다 새 glass pipette으로
+ * 차례로 잰다. Whole-cell break-in 뒤 발화를 기록하면서 동시에 biocytin으로 dendrite를 채우고, 기록 뒤 cytosol과
+ * 핵을 빨아들여 RNA를 snRNA-seq 기준 지도에 대응시킨다. 모든 기록 뒤 절편을 고정해 biocytin을 염색하면 같은 유형 색이
+ * dendrite 형태에도 대응함이 드러난다. 모든 값은 Berg et al. (2021)과 Cadwell et al. (2016)의 방향을 반영한 모의
+ * 데이터이며, 기준 유형 배정(유클리드 거리), RC 수동 전압 강하와 적응 발화 파형, 절편 속 뉴런 형태, FREM3 깊이 연결
+ * 화살표와 COL22A1 분리 윤곽은 모두 아래 코드에서 계산해 그린다.
+ */
+(() => {
+  const { clamp, mix, phase, seeded } = motion
+  const INK = [38, 56, 58]
+  const MUTED = [92, 108, 112]
+  const MARK = [255, 205, 72]
+  const BIOCYTIN = [230, 159, 0]
+  const RNA_COL = [60, 84, 136]
+  const GLASS = [214, 228, 238]
+  const LAYER2 = [245, 241, 236]
+  const UNSET_FILL = [220, 227, 229]
+  const UNSET_DOT = [142, 155, 158]
+  const TAU = Math.PI * 2
+  const rgba = ([r, g, b], a = 1) => `rgba(${r},${g},${b},${a})`
+
+  /* ---- 다섯 glutamatergic 유형 (색각 이상 구분 + 다섯 기호 모양 병용) ---- */
+
+  const TYPES = [
+    { key: 'LTK', color: [38, 115, 101], shape: 'circle', ref: [0.17, 0.66], rx: 0.11, ry: 0.14, rot: -0.15 },
+    { key: 'GLP2R', color: [74, 144, 217], shape: 'square', ref: [0.27, 0.30], rx: 0.11, ry: 0.135, rot: 0.2 },
+    { key: 'FREM3', color: [230, 108, 82], shape: 'triangle', ref: [0.51, 0.51], rx: 0.155, ry: 0.15, rot: -0.5 },
+    { key: 'CARM1P1', color: [69, 42, 117], shape: 'diamond', ref: [0.80, 0.31], rx: 0.12, ry: 0.135, rot: 0.15 },
+    { key: 'COL22A1', color: [143, 29, 16], shape: 'invTriangle', ref: [0.84, 0.68], rx: 0.11, ry: 0.14, rot: -0.1 },
+  ]
+  const TYPE_IDX = Object.fromEntries(TYPES.map((t, i) => [t.key, i]))
+
+  /* ---- 모의 데이터 생성 및 코드 계산 ---- */
+
+  // 15개 세포: 대표 세포 1(LTK), 2(CARM1P1), 3(COL22A1) + 무리 1(LTK 2, GLP2R 2) + 무리 2(FREM3 4) + 무리 3(CARM1P1 2, COL22A1 2)
+  // 강조 5개 세포(id 0, 1, 2, 7, 10)의 절편 가로축(sx)을 서로 분리해 apical dendrite가 다른 세포체와 겹치지 않게 배치
+  const RAW = [
+    // 대표 세포 1~3
+    { id: 0, badge: '1', featured: true, target: 'LTK', sx: 0.20, depth: 0.25, rna: [0.14, 0.67], ex: 0.16, ey: 0.58, mx: 0.18, my: 0.72, seed: 101 },
+    { id: 1, badge: '2', featured: true, target: 'CARM1P1', sx: 0.34, depth: 0.84, rna: [0.76, 0.29], ex: 0.90, ey: 0.24, mx: 0.91, my: 0.31, seed: 202 },
+    { id: 2, badge: '3', featured: true, target: 'COL22A1', sx: 0.56, depth: 0.83, rna: [0.79, 0.68], ex: 0.56, ey: 0.72, mx: 0.25, my: 0.13, seed: 303 },
+    // 무리 1 (21.0~22.5s): 얕은 제2층 LTK 2, GLP2R 2
+    { id: 3, target: 'LTK', sx: 0.44, depth: 0.22, rna: [0.19, 0.70], ex: 0.22, ey: 0.53, mx: 0.26, my: 0.70, seed: 404 },
+    { id: 4, target: 'LTK', sx: 0.75, depth: 0.23, rna: [0.22, 0.63], ex: 0.28, ey: 0.48, mx: 0.33, my: 0.65, seed: 505 },
+    { id: 5, target: 'GLP2R', sx: 0.12, depth: 0.32, rna: [0.24, 0.33], ex: 0.22, ey: 0.42, mx: 0.29, my: 0.59, seed: 606 },
+    { id: 6, target: 'GLP2R', sx: 0.49, depth: 0.32, rna: [0.31, 0.27], ex: 0.30, ey: 0.38, mx: 0.37, my: 0.56, seed: 707 },
+    // 무리 2 (22.5~24.0s): 제2~3층 전체 FREM3 4 (깊이 순, 얕은 1개와 깊은 1개 선명 강조)
+    { id: 7, featured: true, target: 'FREM3', sx: 0.66, depth: 0.29, rna: [0.42, 0.59], ex: 0.36, ey: 0.50, mx: 0.44, my: 0.64, seed: 808 },
+    { id: 8, target: 'FREM3', sx: 0.24, depth: 0.48, rna: [0.48, 0.53], ex: 0.49, ey: 0.41, mx: 0.56, my: 0.53, seed: 909 },
+    { id: 9, target: 'FREM3', sx: 0.73, depth: 0.59, rna: [0.55, 0.48], ex: 0.62, ey: 0.31, mx: 0.68, my: 0.43, seed: 1010 },
+    { id: 10, featured: true, target: 'FREM3', sx: 0.86, depth: 0.78, rna: [0.61, 0.43], ex: 0.74, ey: 0.22, mx: 0.79, my: 0.33, seed: 1111 },
+    // 무리 3 (24.0~25.5s): 깊은 제3층 CARM1P1 2, COL22A1 2
+    { id: 11, target: 'CARM1P1', sx: 0.14, depth: 0.77, rna: [0.82, 0.34], ex: 0.80, ey: 0.13, mx: 0.81, my: 0.24, seed: 1212 },
+    { id: 12, target: 'CARM1P1', sx: 0.44, depth: 0.89, rna: [0.86, 0.28], ex: 0.87, ey: 0.17, mx: 0.88, my: 0.26, seed: 1313 },
+    { id: 13, target: 'COL22A1', sx: 0.46, depth: 0.73, rna: [0.85, 0.65], ex: 0.63, ey: 0.74, mx: 0.12, my: 0.18, seed: 1414 },
+    { id: 14, target: 'COL22A1', sx: 0.72, depth: 0.88, rna: [0.89, 0.70], ex: 0.69, ey: 0.67, mx: 0.17, my: 0.11, seed: 1515 },
+  ]
+
+  // 1) 코드 계산: RNA 기준 좌표에서 다섯 snRNA-seq 기준 중심까지의 유클리드 거리로 유형 배정
+  const assignType = ([rx, ry]) => {
+    let best = 0
+    let minD = Infinity
+    TYPES.forEach((t, i) => {
+      const d = Math.hypot(rx - t.ref[0], ry - t.ref[1])
+      if (d < minD) {
+        minD = d
+        best = i
+      }
+    })
+    return best
+  }
+
+  // 2) 코드 계산: RC 수동 응답 + 적응 발화 파형 생성
+  function buildTrace(ex, ey) {
+    const steps = 240
+    const rIn = 0.18 + 0.95 * ey
+    const tau = 0.02 + 0.016 * ey
+    const isi0 = mix(0.118, 0.025, ex)
+    const adaptRate = mix(0.12, 0.34, ex)
+    const spikes = []
+    let tk = 0.412 + (1 - ex) * 0.022
+    let idx = 0
+    while (tk < 0.865) {
+      spikes.push(tk)
+      tk += isi0 * (1 + adaptRate * idx)
+      idx++
+    }
+    const pts = []
+    for (let i = 0; i <= steps; i++) {
+      const u = i / steps
+      let v = 0
+      if (u >= 0.1 && u < 0.28) {
+        v = -0.68 * rIn * (1 - Math.exp(-(u - 0.1) / tau))
+      } else if (u >= 0.28 && u < 0.4) {
+        const vEnd = -0.68 * rIn * (1 - Math.exp(-0.18 / tau))
+        v = vEnd * Math.exp(-(u - 0.28) / tau)
+      } else if (u >= 0.4 && u < 0.88) {
+        const dep = 0.24 * (1 - Math.exp(-(u - 0.4) / 0.018))
+        let sp = 0
+        for (const s of spikes) {
+          const dt = u - s
+          if (dt > -0.009 && dt < 0.018) {
+            if (dt < 0) sp = Math.max(sp, Math.exp(-((dt / 0.0042) ** 2)))
+            else if (dt < 0.007) sp = Math.max(sp, Math.exp(-((dt / 0.0038) ** 2)))
+            else sp -= 0.14 * Math.exp(-(((dt - 0.009) / 0.006) ** 2))
+          }
+        }
+        v = dep + sp * 0.92
+      } else if (u >= 0.88) {
+        v = 0.18 * Math.exp(-(u - 0.88) / 0.025)
+      }
+      pts.push([u, v])
+    }
+    return pts
+  }
+
+  // 3) 코드 계산: 각 세포의 수지상돌기 가지 기하를 형태 좌표(mx, my)와 깊이(depth)에서 계산
+  function buildMorphology(c) {
+    const r = seeded(c.seed)
+    const basalSpan = mix(0.048, 0.195, c.mx) // 절편 너비 비율
+    const basalCount = c.mx < 0.28 ? 3 : c.mx < 0.6 ? 4 : 5
+    const basals = []
+    for (let k = 0; k < basalCount; k++) {
+      const side = k % 2 === 0 ? -1 : 1
+      const tier = Math.floor(k / 2)
+      const len = basalSpan * mix(0.68, 1.05, r()) * (tier === 0 ? 1 : 0.78)
+      const drop = mix(0.032, 0.075, r()) * (0.65 + 0.55 * c.mx)
+      const midX = side * len * 0.52
+      const midY = drop * mix(0.35, 0.65, r())
+      const endX = side * len
+      const endY = drop
+      const branch = [[0, 0], [midX, midY], [endX, endY]]
+      const twigs = []
+      if (c.mx > 0.24 || k < 2) {
+        const forkAt = 0.55 + 0.15 * r()
+        const fx = endX * forkAt
+        const fy = endY * forkAt
+        twigs.push({ pts: [[fx, fy], [fx + side * len * 0.34, fy + drop * (r() < 0.5 ? -0.35 : 0.45)]], at: forkAt })
+        if (c.mx > 0.58) {
+          twigs.push({ pts: [[midX * 0.8, midY * 0.8], [midX * 0.8 + side * len * 0.28, midY + drop * 0.52]], at: 0.42 })
+        }
+      }
+      basals.push({ main: branch, twigs })
+    }
+    // Apical dendrite: L1은 depth 0~0.17. my < 0.20(COL22A1)은 L1에 닿기 전 제3층 위쪽에서 종료, 0.20~0.45(CARM1P1, 깊은 FREM3)는 L1 성긴 가지, >=0.45는 L1 풍성한 가지
+    const L1_BOT = 0.17
+    const stemEndDepth =
+      c.my < 0.20
+        ? Math.min(c.depth - 0.14, 0.42 + mix(0.03, 0.12, 1 - c.my / 0.20))
+        : L1_BOT - mix(0.025, 0.065, clamp((c.my - 0.20) / 0.65))
+    const sway1 = (r() - 0.5) * 0.022
+    const sway2 = (r() - 0.5) * 0.022
+    const stem = [
+      [0, 0],
+      [sway1, (stemEndDepth - c.depth) * 0.36],
+      [sway2, (stemEndDepth - c.depth) * 0.72],
+      [sway2 * 0.5, stemEndDepth - c.depth],
+    ]
+    const obliques = []
+    const stemLen = c.depth - stemEndDepth
+    const obCount = c.my < 0.20 ? 1 : stemLen > 0.42 ? 3 : 2
+    for (let k = 0; k < obCount; k++) {
+      const f = 0.32 + 0.22 * k
+      const side = k % 2 === 0 ? -1 : 1
+      const ox = mix(sway1, sway2, f)
+      const oy = -stemLen * f
+      const olen = mix(0.022, 0.055, c.mx) * (c.my < 0.20 ? 0.65 : 1)
+      obliques.push({ pts: [[ox, oy], [ox + side * olen, oy - 0.025 - 0.015 * r()]], at: f })
+    }
+    const tufts = []
+    const subTufts = []
+    const topX = sway2 * 0.5
+    const topY = stemEndDepth - c.depth
+    if (c.my >= 0.20) {
+      const rich = c.my >= 0.45
+      const nTuft = rich ? (c.my > 0.66 ? 5 : 4) : 2
+      const spread = rich ? mix(0.065, 0.115, clamp((c.my - 0.45) / 0.35)) : 0.042
+      for (let k = 0; k < nTuft; k++) {
+        const frac = nTuft === 1 ? 0 : (k / (nTuft - 1)) * 2 - 1
+        const tx = topX + frac * spread * mix(0.85, 1.12, r())
+        const ty = Math.max(0.02 - c.depth, topY - mix(0.045, 0.095, rich ? 0.65 + 0.35 * r() : 0.35 * r()))
+        const mx2 = (topX + tx) * 0.5 + frac * 0.012
+        const my2 = (topY + ty) * 0.5
+        tufts.push([[topX, topY], [mx2, my2], [tx, ty]])
+        if (rich && Math.abs(frac) > 0.35) {
+          subTufts.push([[mx2, my2], [tx - frac * 0.028, Math.max(0.025 - c.depth, ty - 0.018)]])
+        }
+      }
+    } else {
+      // COL22A1: 제1층에 닿기 전에 단순하게 끝남
+      tufts.push([[topX, topY], [topX - 0.018, topY - 0.026]])
+      tufts.push([[topX, topY], [topX + 0.016, topY - 0.022]])
+    }
+    // Soma 크기: basal 너비와 낮은 input resistance(큰 막면적) 반영
+    const somaScale = clamp(0.55 * c.mx + 0.45 * (1 - c.ey))
+    return { basals, stem, obliques, tufts, subTufts, somaScale }
+  }
+
+  const CELLS = RAW.map((c) => {
+    const type = assignType(c.rna)
+    const rJit = seeded(c.seed + 77)
+    const jitter = () => (rJit() - 0.5) * 0.012
+    const cell = {
+      ...c,
+      type,
+      rna: [c.rna[0] + jitter(), c.rna[1] + jitter()],
+      trace: buildTrace(c.ex, c.ey),
+    }
+    // 미세 지터 뒤에도 같은 기준 유형에 배정되는지 검증
+    cell.type = assignType(cell.rna)
+    cell.morph = buildMorphology(cell)
+    return cell
+  })
+
+  // 4) 코드 계산: FREM3 깊이 순서 연결 경로 및 COL22A1 분리 윤곽 타원
+  const FREM3_ORDERED = CELLS.filter((c) => c.type === TYPE_IDX.FREM3).sort((a, b) => a.depth - b.depth)
+  const COL22A1_CELLS = CELLS.filter((c) => c.type === TYPE_IDX.COL22A1)
+
+  function contourFromPoints(pts, padX, padY) {
+    const cx = pts.reduce((s, p) => s + p[0], 0) / pts.length
+    const cy = pts.reduce((s, p) => s + p[1], 0) / pts.length
+    let rx = 0
+    let ry = 0
+    for (const [x, y] of pts) {
+      rx = Math.max(rx, Math.abs(x - cx))
+      ry = Math.max(ry, Math.abs(y - cy))
+    }
+    return { cx, cy, rx: rx + padX, ry: ry + padY }
+  }
+  const COL_EPHYS = contourFromPoints(COL22A1_CELLS.map((c) => [c.ex, c.ey]), 0.075, 0.078)
+  const COL_MORPH = contourFromPoints(COL22A1_CELLS.map((c) => [c.mx, c.my]), 0.068, 0.072)
+
+  /* ---- 시각표(초) ---- */
+
+  const T = {
+    c1Start: 4.5, c1Break: 5.3, c1RecEnd: 8.8, c1Asp: 9.0, c1Out: 10.2, c1Map: 11.5, c1Done: 12.5,
+    c2Start: 12.5, c2Break: 13.1, c2RecEnd: 14.9, c2Asp: 15.0, c2Out: 15.8, c2Map: 16.3, c2Done: 17.0,
+    c3Start: 17.0, c3Break: 17.6, c3RecEnd: 19.2, c3Asp: 19.3, c3Out: 20.0, c3Map: 20.4, c3Done: 21.0,
+    b1: 21.0, b2: 22.5, b3: 24.0, bEnd: 25.5,
+    fixStart: 25.5, fixEnd: 27.6, morphEnd: 29.5,
+    finalStart: 30.0, end: 35.0,
+  }
+
+  // 각 세포의 측정/매핑/형태 기록 시각
+  const SCHEDULE = CELLS.map((c) => {
+    if (c.id === 0) return { enter: 4.5, breakAt: 5.3, fillFrom: 5.6, fillTo: 8.6, ephysAt: 8.2, aspFrom: 9.0, aspTo: 10.2, outFrom: 10.2, outTo: 11.0, rnaFrom: 10.7, mapAt: 11.6, morphAt: 26.5 }
+    if (c.id === 1) return { enter: 12.5, breakAt: 13.05, fillFrom: 13.2, fillTo: 14.8, ephysAt: 14.5, aspFrom: 15.0, aspTo: 15.75, outFrom: 15.75, outTo: 16.3, rnaFrom: 15.9, mapAt: 16.4, morphAt: 27.0 }
+    if (c.id === 2) return { enter: 17.0, breakAt: 17.55, fillFrom: 17.7, fillTo: 19.1, ephysAt: 18.8, aspFrom: 19.3, aspTo: 19.95, outFrom: 19.95, outTo: 20.45, rnaFrom: 20.05, mapAt: 20.5, morphAt: 27.5 }
+    const bIdx = c.id <= 6 ? 0 : c.id <= 10 ? 1 : 2
+    const k = (c.id - 3) % 4
+    const b0 = 21.0 + bIdx * 1.5
+    const slot = 0.375
+    const t0 = b0 + k * slot
+    return {
+      batch: bIdx,
+      enter: t0,
+      breakAt: t0 + 0.08,
+      fillFrom: t0 + 0.08,
+      fillTo: t0 + 0.24,
+      ephysAt: t0 + 0.2,
+      aspFrom: t0 + 0.23,
+      aspTo: t0 + 0.3,
+      outFrom: t0 + 0.3,
+      outTo: t0 + slot,
+      rnaFrom: t0 + 0.26,
+      mapAt: t0 + 0.33,
+      morphAt: 27.8 + (c.id - 3) * 0.125,
+    }
+  })
+
+  /* ---- 배치 ---- */
+
+  let P
+  function setup({ narrow, font }) {
+    if (narrow) {
+      P = {
+        W: 350, H: 960, narrow: true, font,
+        slice: { x: 12, y: 30, w: 326, h: 196, top: 48, bot: 218, left: 32, right: 328 },
+        rec: { x: 12, y: 236, w: 326, h: 124 },
+        rna: { x: 12, y: 370, w: 326, h: 146, plot: { x: 24, y: 396, w: 302, h: 110 } },
+        ephys: { x: 12, y: 526, w: 326, h: 178, plot: { x: 28, y: 566, w: 294, h: 114 } },
+        morph: { x: 12, y: 714, w: 326, h: 178, plot: { x: 28, y: 754, w: 294, h: 114 } },
+        legend: { x: 12, y: 900, w: 326, h: 54 },
+      }
+    } else {
+      P = {
+        W: 722, H: 540, narrow: false, font,
+        slice: { x: 12, y: 32, w: 252, h: 306, top: 52, bot: 328, left: 32, right: 256 },
+        rec: { x: 12, y: 348, w: 252, h: 150 },
+        rna: { x: 276, y: 32, w: 434, h: 184, plot: { x: 290, y: 56, w: 406, h: 150 } },
+        ephys: { x: 276, y: 226, w: 212, h: 272, plot: { x: 290, y: 268, w: 184, h: 204 } },
+        morph: { x: 498, y: 226, w: 212, h: 272, plot: { x: 512, y: 268, w: 184, h: 204 } },
+        legend: { x: 12, y: 506, w: 698, h: 26 },
+      }
+    }
+  }
+
+  /* ---- 공용 그리기 도구 ---- */
+
+  function txt(pen, x, y, str, alpha = 1, { size = 11.5, weight = 600, align = 'left', color = INK, baseline = 'alphabetic' } = {}) {
+    if (alpha <= 0.005) return
+    pen.save()
+    pen.font = `${weight} ${size}px ${P.font}`
+    pen.textAlign = align
+    pen.textBaseline = baseline
+    pen.fillStyle = rgba(color, alpha)
+    pen.fillText(str, x, y)
+    pen.restore()
+  }
+
+  function roundRect(pen, x, y, w, h, r) {
+    pen.beginPath()
+    pen.moveTo(x + r, y)
+    pen.arcTo(x + w, y, x + w, y + h, r)
+    pen.arcTo(x + w, y + h, x, y + h, r)
+    pen.arcTo(x, y + h, x, y, r)
+    pen.arcTo(x, y, x + w, y, r)
+    pen.closePath()
+  }
+
+  function card(pen, { x, y, w, h }, highlight = 0) {
+    pen.save()
+    pen.shadowColor = 'rgba(38,56,58,0.09)'
+    pen.shadowBlur = 7
+    pen.shadowOffsetY = 2
+    pen.fillStyle = '#ffffff'
+    roundRect(pen, x, y, w, h, 7)
+    pen.fill()
+    pen.restore()
+
+    pen.save()
+    roundRect(pen, x, y, w, h, 7)
+    pen.strokeStyle = rgba(INK, 0.15)
+    pen.lineWidth = 1
+    pen.stroke()
+    if (highlight > 0.01) {
+      roundRect(pen, x - 0.5, y - 0.5, w + 1, h + 1, 7.5)
+      pen.strokeStyle = rgba(MARK, highlight)
+      pen.lineWidth = 3
+      pen.stroke()
+    }
+    pen.restore()
+  }
+
+  /** 다섯 유형 기호 (면적 균형) */
+  function drawShape(pen, shape, x, y, r, fill, stroke = '#ffffff', lw = 1.2, alpha = 1) {
+    if (alpha <= 0.005) return
+    pen.save()
+    pen.globalAlpha *= alpha
+    pen.fillStyle = fill
+    pen.strokeStyle = stroke
+    pen.lineWidth = lw
+    pen.lineJoin = 'round'
+    pen.beginPath()
+    if (shape === 'circle') {
+      pen.arc(x, y, r, 0, TAU)
+    } else if (shape === 'square') {
+      const s = r * 1.66
+      pen.rect(x - s / 2, y - s / 2, s, s)
+    } else if (shape === 'triangle') {
+      const h = r * 1.22
+      pen.moveTo(x, y - h * 1.05)
+      pen.lineTo(x + h * 1.02, y + h * 0.78)
+      pen.lineTo(x - h * 1.02, y + h * 0.78)
+      pen.closePath()
+    } else if (shape === 'diamond') {
+      const d = r * 1.28
+      pen.moveTo(x, y - d)
+      pen.lineTo(x + d, y)
+      pen.lineTo(x, y + d)
+      pen.lineTo(x - d, y)
+      pen.closePath()
+    } else if (shape === 'invTriangle') {
+      const h = r * 1.22
+      pen.moveTo(x, y + h * 1.05)
+      pen.lineTo(x + h * 1.02, y - h * 0.78)
+      pen.lineTo(x - h * 1.02, y - h * 0.78)
+      pen.closePath()
+    }
+    pen.fill()
+    if (lw > 0) pen.stroke()
+    pen.restore()
+  }
+
+  /** 숫자 배지 1, 2, 3 */
+  function drawBadge(pen, x, y, num, color, alpha = 1) {
+    if (alpha <= 0.005) return
+    pen.save()
+    pen.globalAlpha *= alpha
+    pen.fillStyle = '#ffffff'
+    pen.strokeStyle = rgba(color, 0.9)
+    pen.lineWidth = 1.2
+    pen.beginPath()
+    pen.arc(x, y, 7.2, 0, TAU)
+    pen.fill()
+    pen.stroke()
+    txt(pen, x, y + 0.5, num, 1, { size: 11, weight: 700, align: 'center', baseline: 'middle', color })
+    pen.restore()
+  }
+
+  /** 부분 경로 그리기 (frac ∈ [0, 1]) */
+  function strokePartial(pen, pts, frac) {
+    if (frac <= 0 || pts.length < 2) return
+    const segs = []
+    let total = 0
+    for (let i = 1; i < pts.length; i++) {
+      const len = Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1])
+      segs.push(len)
+      total += len
+    }
+    let rem = total * clamp(frac)
+    pen.beginPath()
+    pen.moveTo(pts[0][0], pts[0][1])
+    for (let i = 1; i < pts.length; i++) {
+      const len = segs[i - 1]
+      if (rem >= len) {
+        pen.lineTo(pts[i][0], pts[i][1])
+        rem -= len
+      } else {
+        const f = len > 0 ? rem / len : 0
+        pen.lineTo(mix(pts[i - 1][0], pts[i][0], f), mix(pts[i - 1][1], pts[i][1], f))
+        break
+      }
+    }
+    pen.stroke()
+  }
+
+  const plotXY = (plot, u, v) => [plot.x + u * plot.w, plot.y + (1 - v) * plot.h]
+
+  const sliceXY = (sx, depth) => {
+    const s = P.slice
+    return [mix(s.left, s.right, sx), mix(s.top, s.bot, depth)]
+  }
+
+  /* ---- 1. 절편(Acute slice) 그리기 ---- */
+
+  function drawPipette(pen, tipX, tipY, angle, { alpha = 1, suction = 0, breakGlow = 0, biocytinFlow = 0, time = 0 } = {}) {
+    if (alpha <= 0.005) return
+    pen.save()
+    pen.globalAlpha *= alpha
+    pen.translate(tipX, tipY)
+    pen.rotate(angle)
+    // 유리 피펫 본체 (오른쪽 위로 길게 뻗음, 끝이 tipX, tipY에서 평평하게 끝남)
+    const L = 210
+    const rTip = 3.2
+    const rBack = 14
+    pen.fillStyle = rgba(GLASS, 0.88)
+    pen.strokeStyle = rgba(INK, 0.9)
+    pen.lineWidth = 1.25
+    pen.beginPath()
+    pen.moveTo(0, -rTip)
+    pen.lineTo(L, -rBack)
+    pen.lineTo(L, rBack)
+    pen.lineTo(0, rTip)
+    pen.closePath()
+    pen.fill()
+    pen.stroke()
+
+    // 피펫 안쪽 중심선 / 은염화은 전극선 힌트
+    pen.strokeStyle = rgba(INK, 0.25)
+    pen.lineWidth = 1
+    pen.beginPath()
+    pen.moveTo(22, 0)
+    pen.lineTo(L - 4, 0)
+    pen.stroke()
+
+    // Biocytin 입자 흐름 (피펫 -> 세포)
+    if (biocytinFlow > 0.01) {
+      pen.fillStyle = rgba(BIOCYTIN, biocytinFlow)
+      for (let k = 0; k < 5; k++) {
+        const u = ((k * 0.22 + (1 - ((time * 0.9) % 1))) % 1)
+        const px = 4 + u * 54
+        const py = Math.sin(k * 2.7 + time * 5) * (rTip * 0.55 + u * 2.2)
+        pen.beginPath()
+        pen.arc(px, py, 2.0, 0, TAU)
+        pen.fill()
+      }
+    }
+
+    // 음압 흡인 표시 (세포 -> 피펫 내부로 cytosol/핵/RNA 이동)
+    if (suction > 0.01) {
+      const pull = clamp(suction)
+      // 붉은/보라 핵+RNA 덩어리가 피펫 끝 안으로 끌려 들어감
+      pen.fillStyle = rgba(RNA_COL, 0.88 * Math.sin(pull * Math.PI))
+      pen.beginPath()
+      pen.ellipse(6 + pull * 28, 0, 5.2, 2.5, 0, 0, TAU)
+      pen.fill()
+      // 피펫 뒤쪽 작은 음압 화살표
+      pen.strokeStyle = rgba(RNA_COL, 0.9)
+      pen.fillStyle = rgba(RNA_COL, 0.9)
+      pen.lineWidth = 1.5
+      pen.beginPath()
+      pen.moveTo(24, -10)
+      pen.lineTo(44, -10)
+      pen.stroke()
+      pen.beginPath()
+      pen.moveTo(47, -10)
+      pen.lineTo(41, -13.5)
+      pen.lineTo(41, -6.5)
+      pen.closePath()
+      pen.fill()
+    }
+
+    // Break-in 막 열림 표시 (끝부분 membrane 접합부에 짧은 반짝임)
+    if (breakGlow > 0.01) {
+      pen.strokeStyle = rgba(BIOCYTIN, breakGlow)
+      pen.lineWidth = 2.2
+      pen.beginPath()
+      pen.moveTo(-1, -rTip - 2.5)
+      pen.lineTo(-1, rTip + 2.5)
+      pen.stroke()
+      pen.strokeStyle = '#ffffff'
+      pen.lineWidth = 1.6
+      pen.beginPath()
+      pen.moveTo(0, -rTip * 0.7)
+      pen.lineTo(0, rTip * 0.7)
+      pen.stroke()
+    }
+
+    pen.restore()
+  }
+
+  function drawPyramidalSoma(pen, x, y, r, fill, stroke, lw = 1.2, alpha = 1) {
+    pen.save()
+    pen.globalAlpha *= alpha
+    pen.fillStyle = fill
+    pen.strokeStyle = stroke
+    pen.lineWidth = lw
+    pen.lineJoin = 'round'
+    pen.beginPath()
+    pen.moveTo(x, y - r * 1.32)
+    pen.quadraticCurveTo(x + r * 0.95, y + r * 0.1, x + r * 0.92, y + r * 0.82)
+    pen.quadraticCurveTo(x, y + r * 1.05, x - r * 0.92, y + r * 0.82)
+    pen.quadraticCurveTo(x - r * 0.95, y + r * 0.1, x, y - r * 1.32)
+    pen.closePath()
+    pen.fill()
+    pen.stroke()
+    pen.restore()
+  }
+
+  function drawCellDendrites(pen, c, fillFrac, color, alpha, widthMul) {
+    if (fillFrac <= 0.005 || alpha <= 0.005) return
+    const s = P.slice
+    const sw = s.right - s.left
+    const sh = s.bot - s.top
+    const [cx, cy] = sliceXY(c.sx, c.depth)
+    const toPt = ([dx, dy]) => [cx + dx * sw, cy + dy * sh]
+
+    pen.save()
+    pen.globalAlpha *= alpha
+    pen.strokeStyle = rgba(color, 1)
+    pen.lineCap = 'round'
+    pen.lineJoin = 'round'
+
+    // Apical stem: fillFrac 0 -> 0.54 동안 줄기 끝까지 연속 채움
+    const STEM_END = 0.54
+    const stemPts = c.morph.stem.map(toPt)
+    pen.lineWidth = 1.65 * widthMul
+    strokePartial(pen, stemPts, clamp(fillFrac / STEM_END))
+
+    // Obliques: 부모 줄기가 부착 위치(ob.at)에 도달한 뒤에만 분기 성장
+    pen.lineWidth = 1.05 * widthMul
+    for (const ob of c.morph.obliques) {
+      const startAt = STEM_END * ob.at
+      const obFrac = clamp((fillFrac - startAt) / 0.28)
+      if (obFrac > 0) strokePartial(pen, ob.pts.map(toPt), obFrac)
+    }
+
+    // 1차 Apical tuft: 줄기가 topY에 도달한 0.54 이후 성장 (0.54 -> 0.82)
+    const TUFT_DUR = 0.28
+    const tuftFrac = clamp((fillFrac - STEM_END) / TUFT_DUR)
+    if (tuftFrac > 0) {
+      pen.lineWidth = 1.15 * widthMul
+      for (const tf of c.morph.tufts) strokePartial(pen, tf.map(toPt), tuftFrac)
+    }
+
+    // 2차 Apical tuft 갈래: 1차 tuft가 중간 분기점(50%)에 도달한 0.68 이후에만 성장 (0.68 -> 1.0)
+    const subStart = STEM_END + TUFT_DUR * 0.5
+    const subFrac = clamp((fillFrac - subStart) / (1 - subStart))
+    if (subFrac > 0) {
+      pen.lineWidth = 1.0 * widthMul
+      for (const st of c.morph.subTufts) strokePartial(pen, st.map(toPt), subFrac)
+    }
+
+    // Basal dendrites: 주 가지 0 -> 0.64 동안 성장, 곁가지(twigs)는 주 가지가 분기점(tw.at)에 닿은 뒤 성장
+    const BAS_END = 0.64
+    const basFrac = clamp(fillFrac / BAS_END)
+    for (const b of c.morph.basals) {
+      pen.lineWidth = 1.25 * widthMul
+      strokePartial(pen, b.main.map(toPt), basFrac)
+      pen.lineWidth = 0.95 * widthMul
+      for (const tw of b.twigs) {
+        const twStart = BAS_END * tw.at
+        const twFrac = clamp((fillFrac - twStart) / (1 - twStart))
+        if (twFrac > 0) strokePartial(pen, tw.pts.map(toPt), twFrac)
+      }
+    }
+    pen.restore()
+  }
+
+  function drawSlice(pen, time) {
+    const s = P.slice
+    card(pen, s)
+
+    const sw = s.right - s.left
+    const sh = s.bot - s.top
+    const yL1 = s.top + sh * 0.17
+    const yL2 = s.top + sh * 0.36
+    const yDeep = s.top + sh * 0.66
+
+    pen.save()
+    roundRect(pen, s.x + 1, s.y + 1, s.w - 2, s.h - 2, 6)
+    pen.clip()
+
+    // 층 띠 (1층 흰색, 2층 #F5F1EC, 3층 흰색)
+    pen.fillStyle = rgba(LAYER2)
+    pen.fillRect(s.x + 2, yL1, s.w - 4, yL2 - yL1)
+
+    // Pia 실선
+    pen.strokeStyle = rgba(INK, 0.85)
+    pen.lineWidth = 1.7
+    pen.beginPath()
+    pen.moveTo(s.x + 10, s.top)
+    pen.lineTo(s.x + s.w - 10, s.top)
+    pen.stroke()
+
+    // 층 경계선
+    pen.strokeStyle = rgba(INK, 0.35)
+    pen.lineWidth = 1
+    pen.setLineDash([4, 3])
+    for (const y of [yL1, yL2]) {
+      pen.beginPath()
+      pen.moveTo(s.x + 10, y)
+      pen.lineTo(s.x + s.w - 10, y)
+      pen.stroke()
+    }
+    // 얕은 3층 / 깊은 3층 구분 점선
+    pen.strokeStyle = rgba(INK, 0.18)
+    pen.setLineDash([2, 4])
+    pen.beginPath()
+    pen.moveTo(s.x + 26, yDeep)
+    pen.lineTo(s.x + s.w - 10, yDeep)
+    pen.stroke()
+    pen.setLineDash([])
+
+    // 층 이름표
+    txt(pen, s.x + 12, s.top - 6, 'Pia', 1, { size: 11, weight: 700 })
+    txt(pen, s.x + 16, (s.top + yL1) / 2 + 4, '1', 0.9, { size: 11.5, weight: 700, align: 'center' })
+    txt(pen, s.x + 16, (yL1 + yL2) / 2 + 4, '2', 0.9, { size: 11.5, weight: 700, align: 'center' })
+    txt(pen, s.x + 16, (yL2 + s.bot) / 2 + 4, '3', 0.9, { size: 11.5, weight: 700, align: 'center' })
+
+    // 고정 및 biocytin 염색 띠 (25.5~27.6s)
+    const sweep = phase(time, T.fixStart, T.fixEnd)
+    const sweepY = mix(s.top - 18, s.bot + 24, sweep)
+    if (sweep > 0 && sweep < 1) {
+      const grad = pen.createLinearGradient(0, sweepY - 26, 0, sweepY + 14)
+      grad.addColorStop(0, rgba(BIOCYTIN, 0))
+      grad.addColorStop(0.55, rgba(BIOCYTIN, 0.22))
+      grad.addColorStop(1, rgba(BIOCYTIN, 0))
+      pen.fillStyle = grad
+      pen.fillRect(s.x + 2, sweepY - 26, s.w - 4, 40)
+    }
+
+    // 수지상돌기 먼저 그리기 (비강조 세포 먼저, 강조 세포 나중)
+    const drawOrder = [...CELLS.filter((c) => !c.featured), ...CELLS.filter((c) => c.featured)]
+    for (const c of drawOrder) {
+      const sc = SCHEDULE[c.id]
+      const fillFrac = phase(time, sc.fillFrom, sc.fillTo)
+      if (fillFrac <= 0) continue
+      const [cx, cy] = sliceXY(c.sx, c.depth)
+      // 고정/염색 통과 비율
+      const stained = time < T.fixStart ? 0 : clamp((sweepY - (cy - 18)) / 36)
+      const col = [
+        Math.round(mix(BIOCYTIN[0], TYPES[c.type].color[0], stained)),
+        Math.round(mix(BIOCYTIN[1], TYPES[c.type].color[1], stained)),
+        Math.round(mix(BIOCYTIN[2], TYPES[c.type].color[2], stained)),
+      ]
+      const isLiveTarget =
+        (c.id === 0 && time >= T.c1Start && time < T.c1Done) ||
+        (c.id === 1 && time >= T.c2Start && time < T.c2Done) ||
+        (c.id === 2 && time >= T.c3Start && time < T.c3Done)
+      const alpha = isLiveTarget
+        ? 0.96
+        : stained > 0
+          ? c.featured
+            ? mix(0.75, 0.92, stained)
+            : mix(0.32, 0.22, stained)
+          : c.featured
+            ? 0.72
+            : 0.34
+      const wMul = isLiveTarget ? 1.12 : c.featured ? (P.narrow ? 0.95 : 1.05) : 0.65
+      drawCellDendrites(pen, c, fillFrac, col, alpha, wMul)
+    }
+
+    // 세포체(soma) 그리기
+    for (const c of drawOrder) {
+      const sc = SCHEDULE[c.id]
+      const [cx, cy] = sliceXY(c.sx, c.depth)
+      const baseR = mix(P.narrow ? 3.8 : 4.3, P.narrow ? 6.2 : 7.4, c.morph.somaScale)
+      // 흡인 시 눈에 띄게 줄어듦, 고정 후 형태 복원 시 안정적 크기 유지
+      const shrink = phase(time, sc.aspFrom, sc.aspTo)
+      const recover = phase(time, T.fixStart + 0.4, T.fixEnd)
+      const rNow = baseR * mix(1, 0.72, shrink * (1 - 0.55 * recover))
+
+      const mapped = phase(time, sc.mapAt, sc.mapAt + 0.35)
+      const tc = TYPES[c.type].color
+      const somaCol = [
+        Math.round(mix(UNSET_FILL[0], tc[0], mapped)),
+        Math.round(mix(UNSET_FILL[1], tc[1], mapped)),
+        Math.round(mix(UNSET_FILL[2], tc[2], mapped)),
+      ]
+      const isLive =
+        (c.id === 0 && time >= T.c1Start && time < T.c1Done) ||
+        (c.id === 1 && time >= T.c2Start && time < T.c2Done) ||
+        (c.id === 2 && time >= T.c3Start && time < T.c3Done)
+
+      // 절편 속 현재 측정 세포: 짙은 잉크색 이중 외곽 고리(biocytin 주황과 겹치지 않음)
+      if (isLive) {
+        pen.save()
+        pen.strokeStyle = rgba(INK, 0.85)
+        pen.lineWidth = 1.6
+        pen.beginPath()
+        pen.arc(cx, cy, rNow + 5.2, 0, TAU)
+        pen.stroke()
+        pen.strokeStyle = rgba(INK, 0.35)
+        pen.lineWidth = 1
+        pen.beginPath()
+        pen.arc(cx, cy, rNow + 8.4, 0, TAU)
+        pen.stroke()
+        pen.restore()
+      }
+
+      drawPyramidalSoma(pen, cx, cy, rNow, rgba(somaCol), rgba(INK, mapped > 0.5 ? 0.85 : 0.7), isLive ? 1.5 : 1.1)
+
+      // 대표 세포 1, 2, 3 번호 배지
+      if (c.badge && (time >= sc.enter + 0.3 || time >= T.finalStart)) {
+        const ba = phase(time, sc.enter + 0.3, sc.enter + 0.7)
+        const bx = c.id === 0 ? cx - rNow - 9 : c.id === 1 ? cx - rNow - 9 : cx + rNow + 9
+        const by = c.id === 2 ? cy + 7 : cy + 2
+        drawBadge(pen, bx, by, c.badge, mapped > 0.5 ? tc : INK, ba)
+      }
+    }
+
+    // Glass pipette 그리기 (세포마다 새 pipette이 들어오고 회수 후 화면 밖으로 퇴장)
+    const drawLivePipette = (cellId, enterFrom, enterTo, outFrom, outTo, breakAt, aspFrom, aspTo, fillFrom, fillTo) => {
+      if (time < enterFrom || time > outTo + 0.05) return
+      const c = CELLS[cellId]
+      const [cx, cy] = sliceXY(c.sx, c.depth)
+      const baseR = mix(P.narrow ? 3.8 : 4.3, P.narrow ? 6.2 : 7.4, c.morph.somaScale)
+      const angle = -0.52
+      // 세포 바깥쪽 membrane 접합점 (세포를 찌르지 않음)
+      const contactX = cx + Math.cos(angle) * (baseR * 0.96)
+      const contactY = cy + Math.sin(angle) * (baseR * 0.96)
+      const offDist = s.x + s.w - contactX + 35
+      const enterP = phase(time, enterFrom, enterTo)
+      const exitP = phase(time, outFrom, outTo)
+      const slide = (1 - enterP) + exitP
+      const tipX = contactX + Math.cos(angle) * offDist * slide
+      const tipY = contactY + Math.sin(angle) * offDist * slide
+      const breakGlow = Math.sin(clamp((time - breakAt) / 0.55) * Math.PI)
+      const bioFlow = time >= fillFrom && time <= fillTo ? phase(time, fillFrom, fillFrom + 0.25) * (1 - phase(time, fillTo - 0.25, fillTo)) : 0
+      const suc = time >= aspFrom && time <= aspTo ? clamp((time - aspFrom) / (aspTo - aspFrom)) : 0
+      drawPipette(pen, tipX, tipY, angle, { alpha: 1, suction: suc, breakGlow, biocytinFlow: bioFlow, time })
+      // 임시 이름표
+      if (cellId === 0) {
+        const gpA = phase(time, 4.7, 5.1) * (1 - phase(time, 10.2, 10.6))
+        if (P.narrow) {
+          txt(pen, s.x + s.w - 10, s.top - 6, 'Glass pipette', gpA, { size: 11, weight: 600, align: 'right' })
+        } else {
+          txt(pen, s.x + s.w * 0.44, s.top - 6, 'Glass pipette', gpA, { size: 11, weight: 600, align: 'center' })
+        }
+        const brA = phase(time, 5.25, 5.5) * (1 - phase(time, 7.3, 7.8))
+        if (brA > 0.01) {
+          // 넓은 배치에서는 세포 1 아래쪽 빈 자리(이웃 세포 id=5, 6, 8과 겹치지 않음), 좁은 배치에서는 오른쪽 빈 자리에 표시
+          const bx = P.narrow ? Math.min(s.x + s.w - 64, contactX + 10) : cx - 2
+          const by = P.narrow ? contactY + 21 : cy + 38
+          pen.save()
+          pen.globalAlpha *= brA
+          pen.fillStyle = 'rgba(255,255,255,0.92)'
+          roundRect(pen, bx - 4, by - 11, 56, 15, 4)
+          pen.fill()
+          txt(pen, bx, by, 'Break-in', 1, { size: 11, weight: 700, color: [184, 122, 0] })
+          pen.restore()
+        }
+      }
+    }
+
+    drawLivePipette(0, 4.5, 5.2, 10.2, 11.0, 5.3, 9.0, 10.2, 5.6, 8.6)
+    drawLivePipette(1, 12.5, 13.0, 15.75, 16.3, 13.05, 15.0, 15.75, 13.2, 14.8)
+    drawLivePipette(2, 17.0, 17.5, 19.95, 20.45, 17.55, 19.3, 19.95, 17.7, 19.1)
+
+    // 무리 1, 2, 3: 세포마다 새 pipette이 들어와 측정하고 회수한 뒤 화면 밖으로 퇴장
+    const batches = [
+      { ids: [3, 4, 5, 6], b0: 21.0 },
+      { ids: [7, 8, 9, 10], b0: 22.5 },
+      { ids: [11, 12, 13, 14], b0: 24.0 },
+    ]
+    for (const b of batches) {
+      if (time < b.b0 || time >= b.b0 + 1.5) continue
+      const slot = 1.5 / b.ids.length
+      const k = Math.min(b.ids.length - 1, Math.floor((time - b.b0) / slot))
+      const tLocal = time - (b.b0 + k * slot)
+      const c = CELLS[b.ids[k]]
+      const [cx, cy] = sliceXY(c.sx, c.depth)
+      const baseR = mix(P.narrow ? 3.8 : 4.3, P.narrow ? 6.2 : 7.4, c.morph.somaScale)
+      const angle = -0.52
+      const contactX = cx + Math.cos(angle) * (baseR * 0.96)
+      const contactY = cy + Math.sin(angle) * (baseR * 0.96)
+      const offDist = s.x + s.w - contactX + 35
+      const slide = (1 - phase(tLocal, 0, 0.09)) + phase(tLocal, slot - 0.09, slot)
+      const tipX = contactX + Math.cos(angle) * offDist * slide
+      const tipY = contactY + Math.sin(angle) * offDist * slide
+      drawPipette(pen, tipX, tipY, angle, {
+        alpha: 0.94,
+        biocytinFlow: tLocal > 0.09 && tLocal < 0.24 ? 0.85 : 0,
+        suction: tLocal >= 0.22 && tLocal <= 0.30 ? (tLocal - 0.22) / 0.08 : 0,
+        time,
+      })
+    }
+
+    // Biocytin 이름표 (4.5~25.5s 동안 절편 왼쪽 아래 빈 곳에 흰 배경과 함께 표시해 RNA 이동과 겹침 방지)
+    const bioLbl = phase(time, 5.8, 6.3) * (1 - phase(time, T.fixStart, T.fixStart + 0.5))
+    if (bioLbl > 0.01) {
+      const bx = s.x + 10
+      const by = s.y + s.h - 21
+      pen.save()
+      pen.globalAlpha *= bioLbl
+      pen.fillStyle = 'rgba(255,255,255,0.92)'
+      pen.strokeStyle = rgba(BIOCYTIN, 0.55)
+      pen.lineWidth = 1
+      roundRect(pen, bx, by, 58, 16, 4)
+      pen.fill()
+      pen.stroke()
+      txt(pen, bx + 29, by + 8.5, 'Biocytin', 1, { size: 11, weight: 700, align: 'center', baseline: 'middle', color: [184, 122, 0] })
+      pen.restore()
+    }
+
+    // 고정 및 biocytin 염색 배너 (25.5~29.8s)
+    const fixLbl = phase(time, T.fixStart, T.fixStart + 0.4) * (1 - phase(time, 29.4, 29.9))
+    if (fixLbl > 0.01) {
+      const bw = 158
+      const bh = 22
+      const bx = s.x + (s.w - bw) / 2
+      const by = s.top + 6
+      pen.save()
+      pen.globalAlpha *= fixLbl
+      pen.fillStyle = 'rgba(255,255,255,0.93)'
+      pen.strokeStyle = rgba(BIOCYTIN, 0.85)
+      pen.lineWidth = 1.2
+      roundRect(pen, bx, by, bw, bh, 11)
+      pen.fill()
+      pen.stroke()
+      txt(pen, bx + bw / 2, by + 11.5, '절편 고정과 biocytin 염색', 1, { size: 11, weight: 700, align: 'center', baseline: 'middle', color: INK })
+      pen.restore()
+    }
+
+    pen.restore()
+  }
+
+  /* ---- 2. 왼쪽 아래 기록 창 ---- */
+
+  function drawTracePath(pen, pts, x0, y0, w, h, prog, color, lw = 1.5, alpha = 1) {
+    if (prog <= 0.005 || alpha <= 0.005) return
+    const n = Math.max(2, Math.floor(pts.length * clamp(prog)))
+    pen.save()
+    pen.globalAlpha *= alpha
+    pen.strokeStyle = rgba(color, 1)
+    pen.lineWidth = lw
+    pen.lineJoin = 'round'
+    pen.lineCap = 'round'
+    pen.beginPath()
+    for (let i = 0; i < n; i++) {
+      const [u, v] = pts[i]
+      // v 범위 대략 [-0.75, +1.15] -> y0..y0+h에 매핑
+      const px = x0 + u * w
+      const py = y0 + h * (0.64 - v * 0.48)
+      if (i === 0) pen.moveTo(px, py)
+      else pen.lineTo(px, py)
+    }
+    pen.stroke()
+    pen.restore()
+  }
+
+  function drawStimulusBar(pen, x0, yMid, w, amp, prog, alpha = 1) {
+    if (prog <= 0.005 || alpha <= 0.005) return
+    const pts = [
+      [0, 0], [0.1, 0], [0.1, 1], [0.28, 1], [0.28, 0],
+      [0.4, 0], [0.4, -1], [0.88, -1], [0.88, 0], [1, 0],
+    ].map(([u, d]) => [x0 + u * w, yMid + d * amp])
+    pen.save()
+    pen.globalAlpha *= alpha
+    pen.strokeStyle = rgba(MUTED, 0.9)
+    pen.lineWidth = 1.3
+    strokePartial(pen, pts, prog)
+    pen.restore()
+  }
+
+  function drawRecordingCard(pen, time) {
+    const r = P.rec
+    // 노란 형광 테두리는 활성 기록 동안에만 켜고 25.5초 이후(최종 화면/PNG 포함) 완전히 끈다
+    const liveBorder =
+      (time >= T.c1Break && time < T.c1Asp + 0.15 ? phase(time, T.c1Break, T.c1Break + 0.25) * (1 - phase(time, T.c1Asp - 0.15, T.c1Asp + 0.15)) : 0) +
+      (time >= T.c2Break && time < T.c2Asp + 0.15 ? phase(time, T.c2Break, T.c2Break + 0.25) * (1 - phase(time, T.c2Asp - 0.15, T.c2Asp + 0.15)) : 0) +
+      (time >= T.c3Break && time < T.c3Asp + 0.15 ? phase(time, T.c3Break, T.c3Break + 0.25) * (1 - phase(time, T.c3Asp - 0.15, T.c3Asp + 0.15)) : 0) +
+      (time >= T.b1 && time < T.bEnd ? phase(time, T.b1, T.b1 + 0.2) * (1 - phase(time, T.bEnd - 0.25, T.bEnd)) * 0.8 : 0)
+    card(pen, r, clamp(liveBorder))
+
+    // 모드 1: 대기 (0~4.5s)
+    if (time < T.c1Start) {
+      txt(pen, r.x + 12, r.y + 19, '현재 세포의 전기 기록', 0.85, { size: 11.5, weight: 700 })
+      const x0 = r.x + 14
+      const w = r.w - 28
+      const yBase = r.y + r.h * 0.52
+      pen.strokeStyle = rgba(INK, 0.2)
+      pen.lineWidth = 1.2
+      pen.setLineDash([4, 4])
+      pen.beginPath()
+      pen.moveTo(x0, yBase)
+      pen.lineTo(x0 + w, yBase)
+      pen.stroke()
+      pen.setLineDash([])
+      txt(pen, r.x + r.w / 2, yBase + 22, '기록 대기', 0.7, { size: 11, weight: 400, align: 'center', color: MUTED })
+      return
+    }
+
+    // 모드 2: 단일 대표 세포 1, 2, 3 기록 (4.5~21.0s)
+    if (time < T.b1) {
+      let cId = 0
+      let recFrom = 5.6
+      let recTo = 8.6
+      let mapAt = 11.6
+      let aspAt = 9.0
+      if (time >= T.c3Start) {
+        cId = 2; recFrom = 17.7; recTo = 19.1; mapAt = 20.5; aspAt = 19.3
+      } else if (time >= T.c2Start) {
+        cId = 1; recFrom = 13.2; recTo = 14.8; mapAt = 16.4; aspAt = 15.0
+      }
+      const c = CELLS[cId]
+      const prog = phase(time, recFrom, recTo)
+      const mapped = phase(time, mapAt, mapAt + 0.35)
+      const ended = phase(time, aspAt, aspAt + 0.35)
+      const tc = TYPES[c.type].color
+      const trCol = [
+        Math.round(mix(INK[0], tc[0], mapped)),
+        Math.round(mix(INK[1], tc[1], mapped)),
+        Math.round(mix(INK[2], tc[2], mapped)),
+      ]
+
+      txt(pen, r.x + 12, r.y + 19, '현재 세포의 전기 기록', 1, { size: 11.5, weight: 700 })
+      const tagStr = mapped > 0.5 ? `${c.badge} ${TYPES[c.type].key}` : `세포 ${c.badge}`
+      txt(pen, r.x + r.w - 12, r.y + 19, tagStr, 1, { size: 11.5, weight: 700, align: 'right', color: mapped > 0.5 ? tc : MUTED })
+
+      const x0 = r.x + 12
+      const w = r.w - 24
+      const yMemLbl = r.y + (P.narrow ? 34 : 37)
+      const yTrace = yMemLbl + 4
+      const hTrace = P.narrow ? 48 : 62
+      const yStimLbl = yTrace + hTrace + (P.narrow ? 11 : 14)
+      const yStim = yStimLbl + (P.narrow ? 9 : 11)
+
+      txt(pen, x0, yMemLbl, 'Membrane potential', 0.9, { size: 11, weight: 600, color: MUTED })
+      if (ended > 0.05) {
+        txt(pen, x0 + w, yMemLbl, '기록 종료', ended * 0.9, { size: 11, weight: 600, align: 'right', color: RNA_COL })
+      }
+      // 기준선
+      pen.strokeStyle = rgba(INK, 0.14)
+      pen.lineWidth = 1
+      pen.beginPath()
+      pen.moveTo(x0, yTrace + hTrace * 0.64)
+      pen.lineTo(x0 + w, yTrace + hTrace * 0.64)
+      pen.stroke()
+
+      drawTracePath(pen, c.trace, x0, yTrace, w, hTrace, prog, trCol, 1.6)
+      txt(pen, x0, yStimLbl, '전류 자극', 0.85, { size: 11, weight: 600, color: MUTED })
+      drawStimulusBar(pen, x0, yStim, w, P.narrow ? 5.5 : 6.5, prog, 0.95)
+      return
+    }
+
+    // 모드 3: 나머지 12개 세포 측정 진행 표시 (21.0~29.9s; 25.5~30.0s에서 3줄 비교로 부드럽게 전환)
+    const toFinal = phase(time, 29.4, 30.1)
+    if (toFinal < 0.99) {
+      const a = 1 - toFinal
+      pen.save()
+      pen.globalAlpha *= a
+      const doneCount = CELLS.filter((c) => time >= SCHEDULE[c.id].mapAt).length
+      const title = time < T.bEnd ? '나머지 12개 세포 측정 중' : '15개 세포 전기 기록 완료'
+      txt(pen, r.x + 12, r.y + 20, title, 1, { size: 11.5, weight: 700 })
+      const batchName = time < T.b2 ? '얕은 2층' : time < T.b3 ? '2~3층 전체 (FREM3)' : time < T.bEnd ? '깊은 3층' : '염색 복원 중'
+      txt(pen, r.x + 12, r.y + 44, batchName, 0.9, { size: 11.5, weight: 600, color: MUTED })
+      txt(pen, r.x + r.w - 12, r.y + 44, `측정 완료 ${doneCount}/15`, 1, { size: 12, weight: 700, align: 'right', color: INK })
+
+      // 깔끔한 진행 막대 (15칸)
+      const bx = r.x + 12
+      const by = r.y + (P.narrow ? 58 : 66)
+      const bw = r.w - 24
+      const bh = 16
+      const gap = 2.5
+      const cw = (bw - gap * 14) / 15
+      for (let i = 0; i < 15; i++) {
+        const sc = SCHEDULE[i]
+        const filled = time >= sc.mapAt
+        pen.fillStyle = filled ? rgba(TYPES[CELLS[i].type].color, 0.9) : rgba(INK, 0.12)
+        roundRect(pen, bx + i * (cw + gap), by, cw, bh, 2.5)
+        pen.fill()
+      }
+      txt(pen, r.x + 12, by + bh + 22, '세포마다 새 glass pipette으로 측정', 0.85, { size: 11, weight: 400, color: MUTED })
+      pen.restore()
+    }
+
+    // 모드 4: 최종 정지 화면 (30.0~35.0s 및 PNG) — 세 대표 세포의 파형 가로 3줄 비교
+    if (toFinal > 0.01) {
+      pen.save()
+      pen.globalAlpha *= toFinal
+      txt(pen, r.x + 12, r.y + 18, '대표 세포의 파형', 1, { size: 11.5, weight: 700 })
+      const reps = [
+        { id: 0, label: '1 LTK' },
+        { id: 1, label: '2 CARM1P1' },
+        { id: 2, label: '3 COL22A1' },
+      ]
+      const lblX = r.x + 10
+      const trX = r.x + 84
+      const trW = r.w - 94
+      const topY = r.y + 24
+      const rowH = P.narrow ? 28 : 35
+      // 음의 펄스 / 양의 자극 구간 옅은 배경 띠
+      pen.fillStyle = 'rgba(38,56,58,0.045)'
+      pen.fillRect(trX + trW * 0.1, topY, trW * 0.18, rowH * 3 - 2)
+      pen.fillRect(trX + trW * 0.4, topY, trW * 0.48, rowH * 3 - 2)
+
+      reps.forEach((rep, idx) => {
+        const c = CELLS[rep.id]
+        const tc = TYPES[c.type].color
+        const ry = topY + idx * rowH
+        // 옅은 행 구분선
+        if (idx > 0) {
+          pen.strokeStyle = rgba(INK, 0.09)
+          pen.lineWidth = 1
+          pen.beginPath()
+          pen.moveTo(r.x + 10, ry)
+          pen.lineTo(r.x + r.w - 10, ry)
+          pen.stroke()
+        }
+        txt(pen, lblX, ry + rowH * 0.56, rep.label, 1, { size: 11, weight: 700, baseline: 'middle', color: tc })
+        drawTracePath(pen, c.trace, trX, ry + 2, trW, rowH - 4, 1, tc, 1.45)
+      })
+      // 아래 공용 전류 자극 기준선
+      const stimY = topY + rowH * 3 + (P.narrow ? 7 : 10)
+      txt(pen, lblX, stimY + 1, '전류 자극', 0.85, { size: 11, weight: 400, baseline: 'middle', color: MUTED })
+      drawStimulusBar(pen, trX, stimY, trW, P.narrow ? 4.2 : 5, 1, 0.85)
+      pen.restore()
+    }
+  }
+
+  /* ---- 3. 오른쪽 위 1. Transcriptome (snRNA-seq 기준) ---- */
+
+  function drawTranscriptomeCard(pen, time) {
+    const box = P.rna
+    const pl = box.plot
+    card(pen, box)
+    txt(pen, box.x + 12, box.y + 19, '1. Transcriptome (snRNA-seq 기준)', 1, { size: 12, weight: 700 })
+
+    // 옅은 좌표 테두리
+    pen.strokeStyle = rgba(INK, 0.12)
+    pen.lineWidth = 1
+    roundRect(pen, pl.x, pl.y, pl.w, pl.h, 4)
+    pen.stroke()
+
+    // 다섯 snRNA-seq 기준 무리 윤곽과 이름표
+    const refAlpha = phase(time, 0.2, 1.0)
+    TYPES.forEach((t) => {
+      const [cx, cy] = plotXY(pl, t.ref[0], t.ref[1])
+      const rx = t.rx * pl.w
+      const ry = t.ry * pl.h
+      pen.save()
+      pen.translate(cx, cy)
+      pen.rotate(t.rot)
+      pen.fillStyle = rgba(t.color, 0.11 * refAlpha)
+      pen.strokeStyle = rgba(t.color, 0.42 * refAlpha)
+      pen.lineWidth = 1.2
+      pen.setLineDash([4, 3])
+      pen.beginPath()
+      pen.ellipse(0, 0, rx, ry, 0, 0, TAU)
+      pen.fill()
+      pen.stroke()
+      pen.restore()
+    })
+
+    // 기준 무리 이름표 (테두리선과 점선 타원 모두와 넉넉히 띄워 배치)
+    const labelPos = [
+      [0.17, 0.90, 'center'], // LTK (위쪽)
+      [0.27, 0.08, 'center'], // GLP2R (아래쪽)
+      [0.46, 0.87, 'center'], // FREM3 (위쪽 타원 밖)
+      [0.80, 0.08, 'center'], // CARM1P1 (아래쪽)
+      [0.84, 0.90, 'center'], // COL22A1 (위쪽)
+    ]
+    TYPES.forEach((t, i) => {
+      const [u, v, align] = labelPos[i]
+      const [lx, ly] = plotXY(pl, u, v)
+      txt(pen, lx, ly, t.key, refAlpha, { size: 11, weight: 700, align, baseline: 'middle', color: t.color })
+    })
+
+    // 매핑된 세포 점
+    for (const c of CELLS) {
+      const sc = SCHEDULE[c.id]
+      const pop = phase(time, sc.mapAt, sc.mapAt + 0.35)
+      if (pop <= 0) continue
+      const [px, py] = plotXY(pl, c.rna[0], c.rna[1])
+      const t = TYPES[c.type]
+      // 방금 찍힌 점의 노란 형광 고리 (30초 이전에 완전히 사라짐)
+      const ring = time < T.finalStart - 0.1 ? Math.sin(clamp((time - sc.mapAt) / 0.85) * Math.PI) : 0
+      if (ring > 0.01) {
+        pen.strokeStyle = rgba(MARK, ring)
+        pen.lineWidth = 2.6
+        pen.beginPath()
+        pen.arc(px, py, 9.2, 0, TAU)
+        pen.stroke()
+      }
+      drawShape(pen, t.shape, px, py, 5.2 * mix(0.6, 1, pop), rgba(t.color), '#ffffff', 1.2, pop)
+      if (c.badge) {
+        // 모든 대표 세포 1, 2, 3은 무리의 가장 왼쪽 점으로 배치해 왼쪽 빈 공간에 배지를 둠
+        drawBadge(pen, px - 14, py, c.badge, t.color, pop)
+      }
+    }
+  }
+
+  /* ---- 4. 오른쪽 아래 2. 전기 특성 & 3. 형태 ---- */
+
+  function drawAxes(pen, pl, yLabel, xLabel) {
+    pen.strokeStyle = rgba(INK, 0.55)
+    pen.lineWidth = 1.2
+    pen.beginPath()
+    pen.moveTo(pl.x, pl.y)
+    pen.lineTo(pl.x, pl.y + pl.h)
+    pen.lineTo(pl.x + pl.w, pl.y + pl.h)
+    pen.stroke()
+    // 옅은 상단/우측 닫힘선
+    pen.strokeStyle = rgba(INK, 0.1)
+    pen.lineWidth = 1
+    pen.beginPath()
+    pen.moveTo(pl.x, pl.y)
+    pen.lineTo(pl.x + pl.w, pl.y)
+    pen.lineTo(pl.x + pl.w, pl.y + pl.h)
+    pen.stroke()
+    // 세로축 이름 (회전 없이 세로축 위쪽 수평 1줄)
+    txt(pen, pl.x - 2, pl.y - 7, yLabel, 0.92, { size: 11, weight: 600, color: MUTED })
+    // 가로축 이름
+    txt(pen, pl.x + pl.w / 2, pl.y + pl.h + 17, xLabel, 0.92, { size: 11, weight: 600, align: 'center', color: MUTED })
+  }
+
+  function drawFrem3Arrow(pen, pl, pts, alpha) {
+    if (alpha <= 0.005) return
+    const xy = pts.map(([u, v]) => plotXY(pl, u, v))
+    pen.save()
+    pen.globalAlpha *= alpha
+    pen.strokeStyle = rgba(TYPES[TYPE_IDX.FREM3].color, 0.85)
+    pen.fillStyle = rgba(TYPES[TYPE_IDX.FREM3].color, 0.9)
+    pen.lineWidth = 1.8
+    pen.setLineDash([4, 2.5])
+    pen.beginPath()
+    xy.forEach(([x, y], i) => (i === 0 ? pen.moveTo(x, y) : pen.lineTo(x, y)))
+    pen.stroke()
+    pen.setLineDash([])
+    // 마지막 구간 끝에 화살촉 (점 직전에 멈춤)
+    const [x1, y1] = xy[xy.length - 2]
+    const [x2, y2] = xy[xy.length - 1]
+    const ang = Math.atan2(y2 - y1, x2 - x1)
+    const tipX = x2 - Math.cos(ang) * 8.5
+    const tipY = y2 - Math.sin(ang) * 8.5
+    pen.translate(tipX, tipY)
+    pen.rotate(ang)
+    pen.beginPath()
+    pen.moveTo(2, 0)
+    pen.lineTo(-7, -4.2)
+    pen.lineTo(-7, 4.2)
+    pen.closePath()
+    pen.fill()
+    pen.restore()
+  }
+
+  function drawColContour(pen, pl, cont, alpha) {
+    if (alpha <= 0.005) return
+    const [cx, cy] = plotXY(pl, cont.cx, cont.cy)
+    const rx = cont.rx * pl.w
+    const ry = cont.ry * pl.h
+    pen.save()
+    pen.globalAlpha *= alpha
+    pen.fillStyle = rgba(TYPES[TYPE_IDX.COL22A1].color, 0.08)
+    pen.strokeStyle = rgba(TYPES[TYPE_IDX.COL22A1].color, 0.6)
+    pen.lineWidth = 1.3
+    pen.setLineDash([4, 3])
+    pen.beginPath()
+    pen.ellipse(cx, cy, rx, ry, 0, 0, TAU)
+    pen.fill()
+    pen.stroke()
+    pen.restore()
+  }
+
+  function drawEphysCard(pen, time) {
+    const box = P.ephys
+    const pl = box.plot
+    card(pen, box)
+    txt(pen, box.x + 12, box.y + 19, '2. 전기 특성', 1, { size: 12, weight: 700 })
+    drawAxes(pen, pl, '↑ Input resistance', '초기 발화율 →')
+
+    // 완성 강조 요소 (FREM3 깊이 화살표, COL22A1 분리 윤곽, 닻 이름표 4곳)
+    const emp = phase(time, T.finalStart - 0.5, T.finalStart + 0.4)
+    drawColContour(pen, pl, COL_EPHYS, emp)
+    drawFrem3Arrow(pen, pl, FREM3_ORDERED.map((c) => [c.ex, c.ey]), emp)
+
+    if (emp > 0.01) {
+      const [lx1, ly1] = plotXY(pl, 0.04, 0.78)
+      txt(pen, lx1, ly1, 'LTK, GLP2R', emp, { size: 11, weight: 700, baseline: 'middle', color: TYPES[0].color })
+      const [lx2, ly2] = plotXY(pl, 0.63, 0.90)
+      txt(pen, lx2, ly2, 'COL22A1', emp, { size: 11, weight: 700, align: 'center', baseline: 'middle', color: TYPES[4].color })
+      const [lx3, ly3] = plotXY(pl, 0.96, P.narrow ? 0.49 : 0.42)
+      txt(pen, lx3, ly3, 'CARM1P1', emp, { size: 11, weight: 700, align: 'right', baseline: 'middle', color: TYPES[3].color })
+      if (P.narrow) {
+        const [lx4, ly4] = plotXY(pl, 0.05, 0.14)
+        txt(pen, lx4, ly4, 'FREM3 (2층→깊은 3층)', emp, { size: 11, weight: 700, baseline: 'middle', color: TYPES[2].color })
+      } else {
+        const [lx4, ly4] = plotXY(pl, 0.05, 0.19)
+        txt(pen, lx4, ly4, 'FREM3', emp, { size: 11, weight: 700, color: TYPES[2].color })
+        txt(pen, lx4, ly4 + 14, '(2층→깊은 3층)', emp, { size: 11, weight: 600, color: TYPES[2].color })
+      }
+    }
+
+    // 15개 세포 점
+    for (const c of CELLS) {
+      const sc = SCHEDULE[c.id]
+      const on = phase(time, sc.ephysAt, sc.ephysAt + 0.32)
+      if (on <= 0) continue
+      const mapped = phase(time, sc.mapAt, sc.mapAt + 0.35)
+      const [px, py] = plotXY(pl, c.ex, c.ey)
+      const t = TYPES[c.type]
+      // 노란 형광 고리: 처음 찍힐 때와 방금 유형 매핑될 때만, 30초 전 완전히 사라짐
+      let ring = 0
+      if (time < T.finalStart - 0.1) {
+        ring = Math.max(
+          Math.sin(clamp((time - sc.ephysAt) / 0.75) * Math.PI),
+          Math.sin(clamp((time - sc.mapAt) / 0.85) * Math.PI)
+        )
+      }
+      if (ring > 0.01) {
+        pen.strokeStyle = rgba(MARK, ring)
+        pen.lineWidth = 2.6
+        pen.beginPath()
+        pen.arc(px, py, 9, 0, TAU)
+        pen.stroke()
+      }
+      const col = [
+        Math.round(mix(UNSET_DOT[0], t.color[0], mapped)),
+        Math.round(mix(UNSET_DOT[1], t.color[1], mapped)),
+        Math.round(mix(UNSET_DOT[2], t.color[2], mapped)),
+      ]
+      const shape = mapped > 0.5 ? t.shape : 'circle'
+      drawShape(pen, shape, px, py, 5.1 * mix(0.65, 1, on), rgba(col), '#ffffff', 1.2, on)
+
+      if (c.badge) {
+        // 이웃 점과 겹치지 않는 바깥쪽 빈 자리에 배지 배치
+        const bx = c.id === 0 ? px - 10 : c.id === 1 ? px - 9 : px - 15
+        const by = c.id === 0 ? py + 13 : c.id === 1 ? py - 12 : py + 2
+        drawBadge(pen, bx, by, c.badge, mapped > 0.5 ? t.color : UNSET_DOT, on)
+      }
+    }
+  }
+
+  function drawMorphCard(pen, time) {
+    const box = P.morph
+    const pl = box.plot
+    card(pen, box)
+    txt(pen, box.x + 12, box.y + 19, '3. 형태 (biocytin 복원)', 1, { size: 12, weight: 700 })
+    drawAxes(pen, pl, '↑ 1층 내 apical 가지', 'Basal dendrite 너비 →')
+
+    // 완성 강조 요소
+    const emp = phase(time, T.finalStart - 0.4, T.finalStart + 0.4)
+    drawColContour(pen, pl, COL_MORPH, emp)
+    drawFrem3Arrow(pen, pl, FREM3_ORDERED.map((c) => [c.mx, c.my]), emp)
+
+    if (emp > 0.01) {
+      const [lx1, ly1] = plotXY(pl, 0.04, 0.89)
+      txt(pen, lx1, ly1, 'LTK, GLP2R', emp, { size: 11, weight: 700, baseline: 'middle', color: TYPES[0].color })
+      const [lx2, ly2] = plotXY(pl, 0.19, 0.35)
+      txt(pen, lx2, ly2, 'COL22A1', emp, { size: 11, weight: 700, align: 'center', baseline: 'middle', color: TYPES[4].color })
+      const [lx3, ly3] = plotXY(pl, 0.96, 0.09)
+      txt(pen, lx3, ly3, 'CARM1P1', emp, { size: 11, weight: 700, align: 'right', baseline: 'middle', color: TYPES[3].color })
+      if (P.narrow) {
+        const [lx4, ly4] = plotXY(pl, 0.96, 0.85)
+        txt(pen, lx4, ly4, 'FREM3 (2층→깊은 3층)', emp, { size: 11, weight: 700, align: 'right', baseline: 'middle', color: TYPES[2].color })
+      } else {
+        const [lx4, ly4] = plotXY(pl, 0.96, 0.78)
+        txt(pen, lx4, ly4, 'FREM3', emp, { size: 11, weight: 700, align: 'right', color: TYPES[2].color })
+        txt(pen, lx4, ly4 + 14, '(2층→깊은 3층)', emp, { size: 11, weight: 600, align: 'right', color: TYPES[2].color })
+      }
+    }
+
+    // 15개 세포 점 (고정/염색 후 차례로 표시)
+    for (const c of CELLS) {
+      const sc = SCHEDULE[c.id]
+      const on = phase(time, sc.morphAt, sc.morphAt + 0.35)
+      if (on <= 0) continue
+      const [px, py] = plotXY(pl, c.mx, c.my)
+      const t = TYPES[c.type]
+      // 노란 형광 고리는 29.9초 전에 완전히 소멸
+      const ring = time < T.finalStart - 0.05 ? Math.sin(clamp((time - sc.morphAt) / 0.55) * Math.PI) * (1 - phase(time, 29.6, 29.95)) : 0
+      if (ring > 0.01) {
+        pen.strokeStyle = rgba(MARK, ring)
+        pen.lineWidth = 2.6
+        pen.beginPath()
+        pen.arc(px, py, 9, 0, TAU)
+        pen.stroke()
+      }
+      drawShape(pen, t.shape, px, py, 5.1 * mix(0.65, 1, on), rgba(t.color), '#ffffff', 1.2, on)
+
+      if (c.badge) {
+        // 이웃 점과 겹치지 않는 바깥쪽 빈 자리에 배지 배치
+        const bx = c.id === 0 ? px - 10 : c.id === 1 ? px - 1 : px + 15
+        const by = c.id === 0 ? py + 13 : c.id === 1 ? py - 14 : py - 1
+        drawBadge(pen, bx, by, c.badge, t.color, on)
+      }
+    }
+  }
+
+  /* ---- 5. 회수한 RNA 묶음의 이동 (절편 -> 1. Transcriptome) ---- */
+
+  function drawRnaFlight(pen, time) {
+    for (const cId of [0, 1, 2]) {
+      const sc = SCHEDULE[cId]
+      const f = phase(time, sc.rnaFrom, sc.mapAt)
+      if (f <= 0 || f >= 1) continue
+      const c = CELLS[cId]
+      const [sx, sy] = sliceXY(c.sx, c.depth)
+      const [tx, ty] = plotXY(P.rna.plot, c.rna[0], c.rna[1])
+      const x = mix(sx + 28, tx, f)
+      const y = mix(sy - 14, ty, f) - Math.sin(f * Math.PI) * 28
+      const alpha = Math.sin(f * Math.PI)
+      pen.save()
+      pen.globalAlpha *= clamp(alpha * 2.2)
+      pen.strokeStyle = rgba(RNA_COL, 0.95)
+      pen.lineWidth = 2
+      pen.lineCap = 'round'
+      for (const dy of [-4, 0, 4]) {
+        pen.beginPath()
+        for (let i = -8; i <= 8; i += 2) {
+          const wy = y + dy + Math.sin(i * 0.55 + dy) * 1.8
+          if (i === -8) pen.moveTo(x + i, wy)
+          else pen.lineTo(x + i, wy)
+        }
+        pen.stroke()
+      }
+      if (cId === 0) txt(pen, x, y - 10, 'RNA', 1, { size: 11, weight: 700, align: 'center', color: RNA_COL })
+      pen.restore()
+    }
+  }
+
+  /* ---- 6. 하단 범례 ---- */
+
+  function drawLegend(pen, time) {
+    const lg = P.legend
+    // 진행 중(4.5~29.9s)에는 임시 표식(유형 미지정, Biocytin) 표시, 최종 정지 화면(30~35s, PNG)에서는 5유형만 남김
+    const tempA = phase(time, T.c1Start, T.c1Start + 0.5) * (1 - phase(time, 29.4, 29.95))
+
+    pen.save()
+    pen.fillStyle = 'rgba(255,255,255,0.88)'
+    pen.strokeStyle = rgba(INK, 0.12)
+    pen.lineWidth = 1
+    roundRect(pen, lg.x, lg.y, lg.w, lg.h, 6)
+    pen.fill()
+    pen.stroke()
+    pen.restore()
+
+    if (P.narrow) {
+      // 3줄 배치: 1줄 단위+임시 표식, 2줄 LTK/GLP2R/FREM3, 3줄 CARM1P1/COL22A1
+      const y1 = lg.y + 13
+      const y2 = lg.y + 30
+      const y3 = lg.y + 45
+      if (tempA > 0.02) {
+        txt(pen, lg.x + 10, y1, '기호 하나가 세포 하나', 1, { size: 11, weight: 600, baseline: 'middle', color: MUTED })
+        drawShape(pen, 'circle', lg.x + 144, y1, 4.2, rgba(UNSET_DOT), '#ffffff', 1, tempA)
+        txt(pen, lg.x + 152, y1, '유형 미지정', tempA, { size: 11, weight: 600, baseline: 'middle', color: MUTED })
+        pen.save()
+        pen.globalAlpha *= tempA
+        pen.strokeStyle = rgba(BIOCYTIN)
+        pen.lineWidth = 2.4
+        pen.beginPath()
+        pen.moveTo(lg.x + 236, y1)
+        pen.lineTo(lg.x + 250, y1)
+        pen.stroke()
+        pen.restore()
+        txt(pen, lg.x + 255, y1, 'Biocytin', tempA, { size: 11, weight: 700, baseline: 'middle', color: [184, 122, 0] })
+      } else {
+        txt(pen, lg.x + lg.w / 2, y1, '기호 하나가 세포 하나', 1, { size: 11, weight: 600, align: 'center', baseline: 'middle', color: MUTED })
+      }
+      const row2 = [
+        [0, lg.x + 40],
+        [1, lg.x + 124],
+        [2, lg.x + 224],
+      ]
+      for (const [ti, x] of row2) {
+        const t = TYPES[ti]
+        drawShape(pen, t.shape, x, y2, 4.5, rgba(t.color), '#ffffff', 1)
+        txt(pen, x + 9, y2 + 0.5, t.key, 1, { size: 11, weight: 700, baseline: 'middle', color: t.color })
+      }
+      const row3 = [
+        [3, lg.x + 76],
+        [4, lg.x + 190],
+      ]
+      for (const [ti, x] of row3) {
+        const t = TYPES[ti]
+        drawShape(pen, t.shape, x, y3, 4.5, rgba(t.color), '#ffffff', 1)
+        txt(pen, x + 9, y3 + 0.5, t.key, 1, { size: 11, weight: 700, baseline: 'middle', color: t.color })
+      }
+      return
+    }
+
+    // 넓은 배치: 1줄
+    const cy = lg.y + lg.h / 2 + 0.5
+    if (tempA > 0.02) {
+      let x = lg.x + 12
+      txt(pen, x, cy, '기호 하나가 세포 하나', 1, { size: 11, weight: 600, baseline: 'middle', color: MUTED })
+      x += 124
+      const widths = [49, 64, 65, 79, 78]
+      TYPES.forEach((t, i) => {
+        drawShape(pen, t.shape, x, cy, 4.5, rgba(t.color), '#ffffff', 1)
+        txt(pen, x + 8.5, cy, t.key, 1, { size: 11, weight: 700, baseline: 'middle', color: t.color })
+        x += widths[i]
+      })
+      // 구분선
+      pen.strokeStyle = rgba(INK, 0.2 * tempA)
+      pen.lineWidth = 1
+      pen.beginPath()
+      pen.moveTo(x - 4, lg.y + 6)
+      pen.lineTo(x - 4, lg.y + lg.h - 6)
+      pen.stroke()
+      x += 10
+      drawShape(pen, 'circle', x, cy, 4.3, rgba(UNSET_DOT), '#ffffff', 1, tempA)
+      txt(pen, x + 8, cy, '유형 미지정', tempA, { size: 11, weight: 600, baseline: 'middle', color: MUTED })
+      x += 78
+      pen.save()
+      pen.globalAlpha *= tempA
+      pen.strokeStyle = rgba(BIOCYTIN)
+      pen.lineWidth = 2.4
+      pen.beginPath()
+      pen.moveTo(x, cy)
+      pen.lineTo(x + 14, cy)
+      pen.stroke()
+      pen.restore()
+      txt(pen, x + 19, cy, 'Biocytin', tempA, { size: 11, weight: 700, baseline: 'middle', color: [184, 122, 0] })
+    } else {
+      // 최종 정지 화면: 중앙 정렬 5유형만
+      let x = lg.x + 92
+      txt(pen, x, cy, '기호 하나가 세포 하나', 1, { size: 11, weight: 600, baseline: 'middle', color: MUTED })
+      x += 140
+      const widths = [62, 76, 78, 92, 84]
+      TYPES.forEach((t, i) => {
+        drawShape(pen, t.shape, x, cy, 4.7, rgba(t.color), '#ffffff', 1)
+        txt(pen, x + 10, cy, t.key, 1, { size: 11.5, weight: 700, baseline: 'middle', color: t.color })
+        x += widths[i]
+      })
+    }
+  }
+
+  /* ---- 메인 그리기 ---- */
+
+  function paint(pen, time) {
+    const { W, H, narrow } = P
+    pen.globalAlpha = 1
+    pen.setLineDash([])
+    pen.fillStyle = '#e9eeee'
+    pen.fillRect(0, 0, W, H)
+
+    // 상단 표시줄
+    const headSize = narrow ? 12 : 13
+    txt(pen, 12, narrow ? 20 : 22, '사람 MTG 제2~3층', 1, { size: headSize, weight: 700 })
+    txt(pen, W - 12, narrow ? 20 : 22, '모의 데이터', 1, { size: narrow ? 11.5 : 12.5, weight: 400, align: 'right', color: MUTED })
+
+    drawSlice(pen, time)
+    drawRecordingCard(pen, time)
+    drawTranscriptomeCard(pen, time)
+    drawEphysCard(pen, time)
+    drawMorphCard(pen, time)
+    drawRnaFlight(pen, time)
+    drawLegend(pen, time)
+  }
+
+  conceptAnimation({
+    seconds: T.end,
+    size: ({ narrow }) => (narrow ? [350, 960] : [722, 540]),
+    setup,
+    paint,
+    caption(time) {
+      if (time < T.c1Start) return 'snRNA-seq는 조직을 풀어 핵만 분리해 다섯 유형을 나누므로 발화와 형태는 남지 않는다.'
+      if (time < T.c1Asp) return '새 glass pipette을 membrane에 붙이고 끝만 열어(break-in) 발화를 재면서 biocytin을 채운다.'
+      if (time < T.c2Start) return '같은 pipette으로 cytosol과 핵을 회수해 RNA를 맞추면 전기 특성 점에 LTK가 붙는다.'
+      if (time < T.c3Start) return '깊은 제3층의 큰 뉴런은 같은 전류에 전압 변화가 작고 자극 직후 빠르게 발화하며 CARM1P1에 맞는다.'
+      if (time < T.b1) return '옆의 다른 뉴런은 input resistance가 높아 전압 변화가 크고 dendrite가 단순하며 COL22A1에 맞는다.'
+      if (time < T.fixStart) return '새 pipette으로 남은 12개 세포를 층별로 차례로 재면 전기 특성에서도 유형끼리 모인다.'
+      if (time < T.finalStart) return '기록을 마친 절편을 고정해 biocytin을 염색하면 같은 유형 색이 dendrite 형태에도 대응한다.'
+      return '세 측정을 한 세포에 묶으면 다섯 유형이 서로 대응하고 FREM3는 깊이를 따라 이어지며 COL22A1은 갈린다.'
+    },
+    alt: () => '사람 MTG 제2~3층 acute slice의 뉴런 15개를 Patch-seq로 차례로 재어 발화, transcriptome, 형태를 연결한다. 다섯 glutamatergic 유형(LTK, GLP2R, FREM3, CARM1P1, COL22A1)이 세 공간에서 서로 대응하며 FREM3는 깊이를 따라 이어지고 COL22A1은 높은 input resistance와 단순한 dendrite로 갈린다. 모의 데이터.',
+  })
+})()
+</script>
+</body>
+</html>
