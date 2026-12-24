@@ -1,0 +1,521 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>한 피질에 모이는 두 뉴런의 출생지</title>
+</head>
+<body>
+<noscript><img src="two-birthplaces.png" alt="VZ와 SVZ에서 올라온 excitatory neuron과 MGE에서 옆으로 이동해 온 inhibitory neuron이 cortical plate에 섞인 모습" style="width:100%"></noscript>
+<script src="player.js"></script>
+<script>
+/*
+ * 6장 첫 절의 끝. 피질에 나란히 놓인 excitatory neuron과 inhibitory neuron의 출생지.
+ *
+ * 왼쪽은 태아 대뇌 반구의 단면, 오른쪽은 네모로 두른 피질 벽을 확대한 창이다. 두 화면은 같은 세포를
+ * 같은 시각에 그린다. Excitatory neuron은 바로 아래에서 radial glia를 따라 올라오고, inhibitory
+ * neuron은 MGE에서 나와 벽을 따라 옆으로 간 뒤 방향을 바꾸어 cortical plate로 들어온다. 지나온 길이
+ * 자취로 남는다. 노란 후광은 따라가는 세포 하나다. 단면의 좌표는 그림 6-4a에서 왔다.
+ */
+(() => {
+  const { clamp, mix, phase, seeded } = motion
+  const INK = [38, 56, 58]
+  const MARK = [255, 205, 72]
+  const EN = [230, 75, 53] // cell:excitatory_neuron
+  const IN = [60, 84, 136] // cell:inhibitory_neuron
+  const RG = [0, 160, 135] // cell:radial_glia
+  const rgba = ([r, g, b], a = 1) => `rgba(${r},${g},${b},${a})`
+  const dark = (c) => c.map((v) => v * 0.62)
+
+  // 시각(초)
+  const SECONDS = 32
+  const OPEN = [1.6, 3] // 확대한 창이 열리는 때
+  const REST = 26 // 움직임이 끝나고 자취를 보이는 때
+
+  /* ---- 단면의 모양. 단위는 그림 6-4a의 168 x 236 상자 ---- */
+
+  const bezier = ([a, b, c, d], t) => {
+    const s = 1 - t
+    return [0, 1].map((k) => s * s * s * a[k] + 3 * s * s * t * b[k] + 3 * s * t * t * c[k] + t * t * t * d[k])
+  }
+  // 피질 벽의 네 면. u는 가쪽(0)에서 안쪽(2)으로 간다.
+  const VENTRICLE = [[[76, 122], [72, 110], [78, 94], [90, 82]], [[90, 82], [106, 66], [132, 64], [142, 84]]]
+  const GERMINAL = [[[54, 122], [50, 98], [62, 72], [84, 58]], [[84, 58], [106, 44], [140, 48], [150, 74]]]
+  const PLATE = [[[30, 115], [32, 74], [58, 39], [97, 31]], [[97, 31], [126, 25], [153, 32], [162, 54]]]
+  const PIA = [[[6, 112], [8, 58], [44, 14], [92, 6]], [[92, 6], [126, 0], [158, 10], [162, 34]]]
+  const FACES = [VENTRICLE, GERMINAL, PLATE, PIA]
+  // 한 점에서 부챗살로 뻗은 선이 네 면과 만나는 자리로 u를 맞춘다. 그래서 u가 같은 자리는 한 직선에 놓인다.
+  const HUB = [112, 126]
+  const angle = ([x, y]) => (Math.atan2(HUB[1] - y, x - HUB[0]) * 180) / Math.PI
+  const spread = (a) => (a < -90 ? a + 360 : a)
+  const RAYS = FACES.map((face) => face.flatMap((part, i) => Array.from({ length: 200 + i }, (_, k) => bezier(part, k / 200))).map((q) => ({ q, a: spread(angle(q)) })))
+  function on(k, u) {
+    const goal = 186 - 63 * u
+    const list = RAYS[k]
+    let i = 1
+    while (i < list.length - 1 && list[i].a > goal) i++
+    const [m, n] = [list[i - 1], list[i]]
+    const t = clamp((goal - m.a) / (n.a - m.a || 1))
+    return [mix(m.q[0], n.q[0], t), mix(m.q[1], n.q[1], t)]
+  }
+  /** 벽 안의 자리. d는 0(ventricle 표면), 1(VZ/SVZ의 바깥 면), 2(cortical plate의 안쪽 면), 3(pia) */
+  function wall(u, d) {
+    const k = Math.min(2, Math.floor(d))
+    const [a, b] = [on(k, u), on(k + 1, u)]
+    return [mix(a[0], b[0], d - k), mix(a[1], b[1], d - k)]
+  }
+  const MZ = 2.72 // cortical plate와 MZ의 경계
+  /** 피질 띠가 배쪽 가쪽 모서리까지 내려간 부분. t는 u = 0에서 0, 모서리에서 1 */
+  const TAIL = [[[30, 115], [29, 137], [37, 157], [49.5, 170]], [[6, 112], [4.6, 142.6], [13.2, 168.7], [27.4, 184.6]]]
+  const tail = (t, d) => bezier(TAIL[0].map((q, i) => [0, 1].map((k) => mix(q[k], TAIL[1][i][k], d - 2))), t)
+
+  const line = (face) => `M ${face[0][0]} C ${face[0].slice(1)} C ${face[1].slice(1)}`
+  const back = (face) => `C ${[face[1][2], face[1][1], face[1][0]]} C ${[face[0][2], face[0][1], face[0][0]]}`
+  const SHAPE = {
+    outline: new Path2D('M 162 34 C 158 10 126 0 92 6 C 44 14 8 58 6 112 C 4 150 18 182 44 198 C 70 214 112 222 162 212 Z'),
+    // 배쪽 가쪽 모서리에서 끝나는 피질 띠
+    plate: new Path2D(`${line(PIA)} L 162 54 ${back(PLATE)} C 29 137 37 157 49.5 170 L 27.4 184.6 C 13.2 168.7 4.6 142.6 6 112 Z`),
+    germinal: new Path2D('M 150 74 C 140 48 106 44 84 58 C 62 72 50 98 54 122 C 56 134 66 140 76 136 L 92 122 C 80 104 100 74 122 78 C 136 82 140 104 143 128 C 145 134 149 134 150 128 C 154 112 155 92 150 74 Z'),
+    ventricle: new Path2D('M 142 84 C 132 64 106 66 90 82 C 78 94 72 110 76 122 C 88 112 102 116 106 128 C 118 130 124 144 122 160 C 128 170 138 170 140 158 C 144 132 148 104 142 84 Z'),
+    mge: new Path2D('M 106 128 C 118 130 124 144 122 160 C 116 174 98 176 88 166 C 82 158 82 150 88 147 C 92 140 98 132 106 128 Z'),
+    lge: new Path2D('M 76 122 C 88 112 102 116 106 128 C 104 142 90 150 76 146 C 68 140 68 128 76 122 Z'),
+  }
+
+  /* ---- 세포 ---- */
+
+  const GLIA = Array.from({ length: 13 }, (_, i) => 0.29 + 0.12 * i)
+  const BOX = { x: 71, y: -1, w: 62, h: 84 } // 확대하는 부분
+
+  /** 꺾은선을 길이로 읽는다. */
+  function track(points) {
+    const at = [0]
+    for (let i = 1; i < points.length; i++) at.push(at[i - 1] + Math.hypot(points[i][0] - points[i - 1][0], points[i][1] - points[i - 1][1]))
+    const length = at[at.length - 1]
+    const find = (s) => {
+      let i = 1
+      while (i < at.length - 1 && at[i] < s) i++
+      const t = clamp((s - at[i - 1]) / (at[i] - at[i - 1] || 1))
+      const [p, q] = [points[i - 1], points[i]]
+      return { i, x: mix(p[0], q[0], t), y: mix(p[1], q[1], t) }
+    }
+    return {
+      points, length,
+      place(s) {
+        const p = find(s)
+        const [a, b] = [find(Math.max(0, s - 2.5)), find(Math.min(length, s + 2.5))]
+        return { ...p, turn: Math.atan2(b.y - a.y, b.x - a.x) }
+      },
+    }
+  }
+
+  const cells = []
+  ;(() => {
+    const random = seeded(11)
+    // Excitatory neuron. 먼저 태어난 세포가 안쪽, 나중에 태어난 세포가 바깥쪽에 멈춘다.
+    for (const [row, depth, from, span] of [[0, 2.14, 4, 3.4], [1, 2.45, 8, 6.5]]) {
+      GLIA.forEach((u, i) => {
+        const beside = row ? 0.012 : -0.022 // radial glia의 돌기 바로 옆
+        const start = 0.66 + 0.22 * random()
+        const end = depth + 0.06 * random()
+        const points = Array.from({ length: 40 }, (_, k) => wall(u + beside, mix(start, end, k / 39)))
+        const born = from + span * (((i * 5) % 13) / 13)
+        cells.push({ kind: 'en', born, stop: born + 3.4, path: track(points) })
+      })
+    }
+    // Inhibitory neuron. u, d는 자리 잡는 곳이고 lane은 옆으로 가는 깊이다.
+    const gap = (i) => 0.236 + 0.12 * i // 돌기와 돌기의 사이
+    // [자리, 깊이, 옆으로 가는 깊이, 방향을 바꾸는 시각, 따라가는 세포]
+    const deep = [
+      [gap(9), 2.46, 0.5, 20, true], [gap(8), 2.38, 0.74, 19], [gap(11), 2.3, 0.34, 21.2], [gap(12), 2.46, 0.62, 22.4],
+      [gap(0), 2.36, 0.42, 16.4], [gap(1), 2.5, 0.8, 17.6], [gap(3), 2.22, 0.3, 17.2], [gap(4), 2.42, 0.7, 18.6], [gap(6), 2.3, 0.44, 18.2], [gap(7), 2.44, 0.58, 20.4],
+    ]
+    const shallow = [[gap(10), 2.46, 2.86, 21.8], [gap(5), 2.46, 2.88, 19.6]]
+    const add = (list, gate) => list.forEach(([u, d, lane, turn, lead], i) => {
+      const raw = gate(i, lane)
+      const bend = 0.12 // 방향을 바꾸기 시작하는 거리
+      const n = Math.max(2, Math.ceil((u - bend) / 0.01))
+      for (let k = 0; k <= n; k++) {
+        const v = mix(0, u - bend, k / n)
+        raw.push(wall(v, lane + (lane > 2 ? 0.01 : 0.05) * Math.sin(9 * v + 2 * i)))
+      }
+      const at = raw.length
+      const p = [raw[at - 1], wall(u - 0.02, lane), wall(u, mix(lane, d, 0.35)), wall(u, d)]
+      for (let k = 1; k <= 40; k++) raw.push(bezier(p, k / 40))
+      // 길의 꺾인 곳을 둥글게 한다.
+      const even = track(raw)
+      const fine = Array.from({ length: 260 }, (_, k) => even.place((even.length * k) / 259))
+      const points = fine.map((_, k) => {
+        const w = Math.min(9, k, 259 - k)
+        const near = fine.slice(k - w, k + w + 1)
+        return [near.reduce((a, q) => a + q.x, 0) / near.length, near.reduce((a, q) => a + q.y, 0) / near.length]
+      })
+      const path = track(points)
+      const straight = path.length * (track(raw.slice(0, at)).length / even.length)
+      cells.push({ kind: 'in', born: Math.max(10.6, turn - straight / 18), turn, stop: turn + 3, straight, path, lead })
+    })
+    const pass = (q) => Array.from({ length: 40 }, (_, k) => bezier(q, k / 40))
+    add(deep, (i, lane) => {
+      const enter = wall(0, lane)
+      return pass([[92 + 24 * random(), 151 + 16 * random()], [70, 158 + (i % 3) * 3], [enter[0] - 2, 148], enter])
+    })
+    add(shallow, (i, lane) => [...pass([[98 + 9 * i, 169 - 3 * i], [78, 180], [52, 190 + i], tail(0.92, lane)]), ...Array.from({ length: 30 }, (_, k) => tail(0.92 * (1 - k / 30), lane))])
+  })()
+
+  /** 세포가 지나온 길이와 자리 잡은 정도 */
+  function state(cell, time) {
+    if (cell.kind === 'en') return { s: cell.path.length * phase(time, cell.born, cell.stop), rest: phase(time, cell.stop - 0.5, cell.stop + 0.4) }
+    if (time < cell.turn) {
+      const t = clamp((time - cell.born) / (cell.turn - cell.born))
+      return { s: cell.straight * (t < 0.08 ? (t * t) / 0.16 : t - 0.04) / 0.96, rest: 0 }
+    }
+    const t = clamp((time - cell.turn) / (cell.stop - cell.turn))
+    return { s: mix(cell.straight, cell.path.length, 1 - (1 - t) ** 1.7), rest: phase(time, cell.stop - 0.7, cell.stop + 0.2) }
+  }
+
+  /* ---- 그리기 ---- */
+
+  function branch(pen, points) {
+    pen.beginPath()
+    pen.moveTo(...points[0])
+    if (points.length === 3) pen.quadraticCurveTo(...points[1], ...points[2])
+    else pen.lineTo(...points[1])
+    pen.stroke()
+  }
+  /** 이동 중인 세포. 앞쪽 돌기가 갈라져 있다. +x가 앞이다. */
+  function mover(pen, color) {
+    pen.strokeStyle = rgba(color)
+    pen.lineWidth = 0.75
+    pen.lineCap = 'round'
+    branch(pen, [[1.5, 0], [4.5, 0.2]])
+    pen.lineWidth = 0.5
+    branch(pen, [[4.5, 0.2], [5.6, -0.2], [6.6, -1.2]])
+    branch(pen, [[4.5, 0.2], [5.7, 0.4], [6.7, 1.2]])
+    branch(pen, [[-1.8, 0], [-3.2, 0.1], [-4.6, 0]])
+    pen.fillStyle = rgba(color)
+    pen.beginPath()
+    pen.ellipse(0, 0, 2.7, 1.45, 0, 0, 7)
+    pen.fill()
+    nucleus(pen, color, 0, 0, 0.95, 0.72)
+  }
+  function nucleus(pen, color, x, y, a, b) {
+    pen.fillStyle = color === IN ? 'rgba(222,228,242,0.95)' : rgba(dark(color))
+    pen.beginPath()
+    pen.ellipse(x, y, a, b, 0, 0, 7)
+    pen.fill()
+  }
+  /** 자리 잡은 excitatory neuron. +x가 피질 표면 쪽이다. */
+  function pyramidal(pen, color) {
+    pen.strokeStyle = rgba(color)
+    pen.lineCap = 'round'
+    pen.lineWidth = 0.7
+    branch(pen, [[1.6, 0], [4.4, 0]])
+    pen.lineWidth = 0.45
+    branch(pen, [[4.4, 0], [5.4, -0.5], [6, -1.4]])
+    branch(pen, [[4.4, 0], [5.4, 0.5], [6, 1.4]])
+    branch(pen, [[-1.3, 1.5], [-1.9, 2.4], [-2, 3.2]])
+    branch(pen, [[-1.3, -1.5], [-1.9, -2.4], [-2, -3.2]])
+    branch(pen, [[-1.4, 0], [-3.8, 0]])
+    pen.fillStyle = rgba(color)
+    pen.beginPath()
+    pen.moveTo(2.6, 0)
+    pen.quadraticCurveTo(0.2, 1, -1.5, 2.1)
+    pen.quadraticCurveTo(-2, 0, -1.5, -2.1)
+    pen.quadraticCurveTo(0.2, -1, 2.6, 0)
+    pen.fill()
+    nucleus(pen, color, -0.4, 0, 0.72, 0.72)
+  }
+  /** 자리 잡은 inhibitory neuron */
+  function settled(pen, color) {
+    pen.strokeStyle = rgba(color)
+    pen.lineCap = 'round'
+    pen.lineWidth = 0.5
+    for (let k = 0; k < 5; k++) {
+      const a = 0.5 + (k * 2 * Math.PI) / 5
+      const to = (r, b) => [r * Math.cos(a + b), r * Math.sin(a + b)]
+      branch(pen, [to(1.4, 0), to(3, 0.12)])
+      branch(pen, [to(3, 0.12), to(4.1, 0.4)])
+      branch(pen, [to(3, 0.12), to(4.2, -0.12)])
+    }
+    pen.fillStyle = rgba(color)
+    pen.beginPath()
+    pen.arc(0, 0, 1.95, 0, 7)
+    pen.fill()
+    nucleus(pen, color, 0, 0, 0.85, 0.85)
+  }
+
+  function drawTrail(pen, cell, s, alpha, width) {
+    if (s <= 0 || alpha <= 0) return
+    const { points } = cell.path
+    const end = cell.path.place(s)
+    pen.strokeStyle = rgba(cell.kind === 'en' ? EN : IN, alpha)
+    pen.lineWidth = width
+    pen.lineCap = 'butt'
+    pen.lineJoin = 'round'
+    pen.beginPath()
+    pen.moveTo(...points[0])
+    for (let k = 1; k < end.i; k++) pen.lineTo(...points[k])
+    pen.lineTo(end.x, end.y)
+    pen.stroke()
+  }
+
+  function halo(pen, cell, time, size) {
+    const alpha = phase(time, cell.born, cell.born + 0.5) * (1 - phase(time, REST - 0.6, REST + 0.6))
+    if (alpha <= 0) return
+    const p = cell.path.place(state(cell, time).s)
+    const glow = pen.createRadialGradient(p.x, p.y, 0, p.x, p.y, 8 * size)
+    glow.addColorStop(0, rgba(MARK, alpha))
+    glow.addColorStop(0.6, rgba(MARK, 0.75 * alpha))
+    glow.addColorStop(1, rgba(MARK, 0))
+    pen.fillStyle = glow
+    pen.beginPath()
+    pen.arc(p.x, p.y, 8 * size, 0, 7)
+    pen.fill()
+  }
+  function drawCell(pen, cell, time, size) {
+    const { s, rest } = state(cell, time)
+    const seen = phase(time, cell.born, cell.born + 0.5) * (cell.kind === 'en' ? 1 - 0.4 * phase(time, 11, 12) * (1 - phase(time, 18.5, 19.5)) : 1)
+    if (seen <= 0) return
+    const p = cell.path.place(s)
+    const color = cell.kind === 'en' ? EN : IN
+    pen.save()
+    pen.translate(p.x, p.y)
+    pen.rotate(p.turn)
+    pen.scale(size, size)
+    pen.globalAlpha = seen * (1 - rest)
+    if (rest < 1) mover(pen, color)
+    pen.globalAlpha = seen * rest
+    if (cell.kind === 'in') pen.scale(0.78, 0.78)
+    if (rest > 0) (cell.kind === 'en' ? pyramidal : settled)(pen, color)
+    pen.restore()
+  }
+
+  function drawGlia(pen, u, thick, alpha) {
+    pen.save()
+    pen.globalAlpha = alpha
+    const foot = wall(u, 0)
+    const soma = wall(u, 0.36)
+    pen.strokeStyle = rgba(RG, 0.75)
+    pen.lineWidth = thick
+    pen.lineCap = 'butt'
+    pen.beginPath()
+    pen.moveTo(...foot)
+    for (let d = 0.05; d <= 3.001; d += 0.05) pen.lineTo(...wall(u, Math.min(3, d)))
+    pen.stroke()
+    const [a, b] = [wall(u, 0.2), wall(u, 0.5)]
+    pen.save()
+    pen.translate(...soma)
+    pen.rotate(Math.atan2(b[1] - a[1], b[0] - a[0]))
+    pen.fillStyle = '#6cc7b8'
+    pen.strokeStyle = rgba(dark(RG))
+    pen.lineWidth = 0.18
+    pen.beginPath()
+    pen.moveTo(-4.2, 0)
+    pen.bezierCurveTo(-2.6, 0.2, -2.4, 1.6, 0, 1.6)
+    pen.bezierCurveTo(2.4, 1.6, 2.6, 0.2, 4.6, 0)
+    pen.bezierCurveTo(2.6, -0.2, 2.4, -1.6, 0, -1.6)
+    pen.bezierCurveTo(-2.4, -1.6, -2.6, -0.2, -4.2, 0)
+    pen.fill()
+    pen.stroke()
+    pen.fillStyle = rgba(RG)
+    pen.beginPath()
+    pen.ellipse(0, 0, 1.2, 0.8, 0, 0, 7)
+    pen.fill()
+    pen.restore()
+    pen.restore()
+  }
+
+  /** 같은 단면을 어느 배율에서든 그린다. k는 화면 단위로 잰 1 좌표의 크기다. */
+  function drawBrain(pen, time, k, size) {
+    const edge = 0.9 / k
+    const shape = (path, fill, weight = edge) => {
+      pen.fillStyle = fill
+      pen.fill(path)
+      pen.strokeStyle = rgba(INK, 0.85)
+      pen.lineWidth = weight
+      pen.stroke(path)
+    }
+    pen.lineJoin = 'round'
+    shape(SHAPE.outline, '#fbf5ef', edge * 1.4)
+    shape(SHAPE.plate, '#f3e3d3')
+    pen.strokeStyle = rgba(INK, 0.45)
+    pen.lineWidth = edge * 0.8
+    pen.beginPath()
+    for (let t = 1; t > 0; t -= 0.05) pen.lineTo(...tail(t, MZ))
+    for (let u = 0; u <= 2.001; u += 0.04) pen.lineTo(...wall(Math.min(2, u), MZ))
+    pen.stroke()
+    shape(SHAPE.germinal, '#e3eef2')
+    shape(SHAPE.ventricle, '#cfe3f0')
+    shape(SHAPE.lge, '#e4e4e4')
+    shape(SHAPE.mge, '#ccb0aa')
+    const reveal = phase(time, REST - 0.4, REST + 1.6)
+    for (const u of GLIA) drawGlia(pen, u, Math.max(0.42, 0.9 / k), 1 - 0.45 * reveal)
+    for (const kind of ['en', 'in']) {
+      for (const cell of cells) {
+        if (cell.kind !== kind) continue
+        const { s } = state(cell, time)
+        drawTrail(pen, cell, s, mix(0.3, kind === 'en' ? 0.95 : 0.85, reveal), mix(1, size > 1 ? 1.4 : 2, reveal) / k)
+        if (reveal > 0) {
+          // 자취가 시작한 자리
+          pen.fillStyle = rgba(kind === 'en' ? EN : IN, reveal)
+          pen.beginPath()
+          pen.arc(...cell.path.points[0], (size > 1 ? 2 : 3.4) / k, 0, 7)
+          pen.fill()
+        }
+      }
+    }
+    for (const cell of cells) if (cell.lead) halo(pen, cell, time, size)
+    for (const cell of cells) if (!cell.lead) drawCell(pen, cell, time, size)
+    for (const cell of cells) if (cell.lead) drawCell(pen, cell, time, size)
+  }
+
+  let P
+  function setup({ narrow }) {
+    P = narrow
+      ? { W: 350, H: 742, whole: { x: 58, y: 26, k: 1.38 }, zoom: { x: 8, y: 372, k: 4.05 }, legend: { x: 10, y: 732, gap: 12 } }
+      : { W: 722, H: 462, whole: { x: 8, y: 26, k: 1.8 }, zoom: { x: 346, y: 28, k: 4.68 }, legend: { x: 346, y: 446, gap: 20 } }
+    P.zoom.w = BOX.w * P.zoom.k
+    P.zoom.h = BOX.h * P.zoom.k
+    // 확대한 창의 오른쪽 끝에서 층의 경계가 놓인 높이
+    const right = BOX.x + BOX.w
+    const height = (d) => {
+      let best = [1e9, 0]
+      for (let u = 0.8; u < 2; u += 0.005) {
+        const p = wall(u, d)
+        if (Math.abs(p[0] - right) < best[0]) best = [Math.abs(p[0] - right), p[1]]
+      }
+      return P.zoom.y + (best[1] - BOX.y) * P.zoom.k
+    }
+    P.layers = [['MZ', (height(MZ) + height(3)) / 2], ['Cortical plate', (height(2) + height(MZ)) / 2], ['VZ/SVZ', (height(0.02) + height(1)) / 2], ['Ventricle', (height(0.02) + P.zoom.y + P.zoom.h) / 2]]
+  }
+
+  function text(pen, view, words, x, y, { size = 12, align = 'left', weight = 400, color = INK, alpha = 1 } = {}) {
+    pen.font = `${weight} ${size}px ${view.font}`
+    pen.textAlign = align
+    pen.fillStyle = rgba(color, alpha)
+    pen.fillText(words, x, y)
+  }
+
+  function paint(pen, time, view) {
+    const { W, H, whole, zoom, legend } = P
+    pen.fillStyle = '#e9eeee'
+    pen.fillRect(0, 0, W, H)
+
+    pen.save()
+    pen.translate(whole.x, whole.y)
+    pen.scale(whole.k, whole.k)
+    drawBrain(pen, time, whole.k, 1.12)
+    pen.restore()
+    const spot = (x, y) => [whole.x + x * whole.k, whole.y + y * whole.k]
+    text(pen, view, 'MGE', ...spot(107, 143), { align: 'center', weight: 600, size: 12 })
+    text(pen, view, 'LGE', ...spot(88, 134), { align: 'center', size: 11 })
+    text(pen, view, 'Ventricle', ...spot(121, 108), { align: 'center', size: 11 })
+    text(pen, view, '사람 태아 대뇌 반구의 단면(모식도)', view.narrow ? 10 : 12, 17, { size: 12, weight: 600 })
+
+    const open = phase(time, ...OPEN)
+    if (open > 0) {
+      const [bx, by] = spot(BOX.x, BOX.y)
+      const [bw, bh] = [BOX.w * whole.k, BOX.h * whole.k]
+      pen.save()
+      pen.globalAlpha = open
+      pen.strokeStyle = rgba(INK, 0.35)
+      pen.lineWidth = 0.9
+      pen.beginPath()
+      if (view.narrow) {
+        pen.moveTo(bx, by + bh); pen.lineTo(zoom.x, zoom.y)
+        pen.moveTo(bx + bw, by + bh); pen.lineTo(zoom.x + zoom.w, zoom.y)
+      } else {
+        pen.moveTo(bx + bw, by); pen.lineTo(zoom.x, zoom.y)
+        pen.moveTo(bx + bw, by + bh); pen.lineTo(zoom.x, zoom.y + zoom.h)
+      }
+      pen.stroke()
+      pen.strokeStyle = rgba(INK, 0.95)
+      pen.lineWidth = 1.5
+      pen.strokeRect(bx, by, bw, bh)
+
+      pen.save()
+      pen.shadowColor = 'rgba(28,52,56,0.22)'
+      pen.shadowBlur = 14
+      pen.shadowOffsetY = 3
+      pen.fillStyle = '#fff'
+      pen.fillRect(zoom.x, zoom.y, zoom.w, zoom.h)
+      pen.restore()
+      pen.beginPath()
+      pen.rect(zoom.x, zoom.y, zoom.w, zoom.h)
+      pen.save()
+      pen.clip()
+      pen.translate(zoom.x, zoom.y)
+      pen.scale(zoom.k, zoom.k)
+      pen.translate(-BOX.x, -BOX.y)
+      pen.globalAlpha = 1
+      drawBrain(pen, time, zoom.k, 1)
+      pen.restore()
+      if (open < 1) {
+        // 겹친 도형이 비치지 않게, 다 그린 창을 바탕색으로 덮었다가 걷는다.
+        pen.save()
+        pen.globalAlpha = 1 - open
+        pen.fillStyle = '#e9eeee'
+        pen.fillRect(zoom.x, zoom.y, zoom.w, zoom.h)
+        pen.restore()
+      }
+      pen.strokeStyle = rgba(INK, 0.95)
+      pen.lineWidth = 1.5
+      pen.strokeRect(zoom.x, zoom.y, zoom.w, zoom.h)
+      const side = zoom.x + zoom.w + 7
+      for (const [name, y] of P.layers) {
+        if (name === 'Cortical plate' && view.narrow) {
+          text(pen, view, 'Cortical', side, y - 3, { size: 11.5 })
+          text(pen, view, 'plate', side, y + 11, { size: 11.5 })
+        } else text(pen, view, name, side, y + 4, { size: 11.5 })
+      }
+      if (!view.narrow) text(pen, view, '네모 부분 확대', zoom.x, 17, { size: 12, weight: 600 })
+      pen.restore()
+    }
+
+    // 세포 이름
+    let x = legend.x
+    for (const [name, color, draw] of [['Radial glia', RG, null], ['Excitatory neuron', EN, pyramidal], ['Inhibitory neuron', IN, mover]]) {
+      pen.save()
+      pen.translate(x + 9, legend.y - 4)
+      if (draw) {
+        pen.rotate(draw === pyramidal ? -Math.PI / 2 : 0)
+        pen.scale(1.55, 1.55)
+        draw(pen, color)
+      } else {
+        pen.strokeStyle = rgba(RG)
+        pen.lineWidth = 1.5
+        pen.beginPath()
+        pen.moveTo(0, -9)
+        pen.lineTo(0, 9)
+        pen.stroke()
+        pen.fillStyle = rgba(RG)
+        pen.beginPath()
+        pen.ellipse(0, 2, 2.7, 5, 0, 0, 7)
+        pen.fill()
+      }
+      pen.restore()
+      const gap = draw === mover ? 23 : draw ? 17 : 15
+      text(pen, view, name, x + gap, legend.y, { size: view.narrow ? 11 : 12 })
+      x += gap + pen.measureText(name).width + legend.gap
+    }
+  }
+
+  const CAPTIONS = [
+    [0, (n) => `사람 태아의 대뇌 반구를 자른 단면이다. 네모로 두른 피질 벽을 ${n ? '아래' : '오른쪽'}에 확대했다.`],
+    [4, () => 'Excitatory neuron은 cortical plate 아래의 VZ와 SVZ에서 태어난다. Radial glia의 돌기를 따라 cortical plate까지 올라간다.'],
+    [11, () => '같은 시기에 피질의 inhibitory neuron은 대부분 멀리 떨어진 ganglionic eminence에서 태어난다. 이 단면에서는 MGE에서 나온 세포가 피질 벽을 따라 옆으로 이동한다.'],
+    [19, () => '옆으로 가던 세포가 방향을 바꾸어 cortical plate로 들어가고 excitatory neuron 사이에 자리 잡는다. 방향을 바꾸는 과정은 주로 마우스 연구에서 밝혀졌다.'],
+    [REST, () => 'Cortical plate에서 이웃한 excitatory neuron과 inhibitory neuron은 태어난 곳이 다르다. 붉은 자취는 바로 아래의 VZ와 SVZ에서, 남색 자취는 멀리 있는 MGE에서 시작한다.'],
+  ]
+
+  conceptAnimation({
+    seconds: SECONDS,
+    size: ({ narrow }) => (narrow ? [350, 742] : [722, 462]),
+    setup,
+    paint,
+    caption: (time, { narrow }) => CAPTIONS.filter(([at]) => time >= at).pop()[1](narrow),
+    alt: () => 'Excitatory neuron은 VZ와 SVZ에서 radial glia를 따라 올라오고 inhibitory neuron은 MGE에서 피질 벽을 따라 옆으로 이동해 같은 cortical plate에 자리 잡는다.',
+  })
+})()
+</script>
+</body>
+</html>
