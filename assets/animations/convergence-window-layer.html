@@ -1,0 +1,1352 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>발달 시기 창 훑기와 태아 피질 층별 연결성 수렴</title>
+</head>
+<body>
+<noscript><img src="convergence-window-layer.png" alt="전 생애 발현 정점이 다른 위험 유전자들이 태아 중기 인간 PFC-MSC 시기 3–5와 4–6 창에서 co-expression network로 수렴하고 태아 피질 9개 층 가운데 CPi에서만 연결 강도가 permutation 기준을 넘는다" style="width:100%"></noscript>
+<script src="player.js"></script>
+<script>
+/*
+ * 20장. 시공간적 수렴: 유전자들이 모이는 시기와 장소.
+ *
+ * Willsey et al. (2013)의 시공간적 수렴 분석 원리를 인간 PFC-MSC 15개 발달 시기와
+ * 수정 후 15-21주(15-21 PCW) 태아 피질 9개 층을 가정한 40개 유전자 모의 데이터로 계산한다.
+ * 모든 발현 행렬, 창별 Pearson 상관계수(|r| >= 0.7), co-expression network,
+ * 단측 hypergeometric test P값, 층별 평균 발현과 쌍별 연결 강도(Σr),
+ * 2,000회 permutation test 99.44% 기준선은 고정 씨앗(20269)으로 코드가 직접 계산한다.
+ */
+(() => {
+  const { clamp, mix, phase, seeded } = motion
+  const TAU = Math.PI * 2
+
+  /* ---- 색상 ---- */
+  const BG = '#e9eeee'
+  const INK = [38, 56, 58]
+  const TEAL = [45, 106, 106]
+  const PURPLE = [136, 57, 239] // study:willsey
+  const PASD = [92, 126, 178]
+  const MARK = [255, 205, 72]
+  const MUTED = [184, 197, 199]
+  const EDGE_IDLE = [159, 176, 179]
+  const BG_LINE = [203, 213, 215]
+  const RG_COL = [0, 160, 135]
+  const IPC_COL = [230, 159, 0]
+  const NEURON_COL = [230, 75, 53]
+  const GREY_CELL = [184, 197, 199]
+  const rgba = ([r, g, b], a = 1) => `rgba(${r},${g},${b},${a})`
+
+  /* ---- 통계 계산 도구 ---- */
+  function makeNormal(rng) {
+    let spare = null
+    return () => {
+      if (spare !== null) {
+        const v = spare
+        spare = null
+        return v
+      }
+      let u = 0
+      let v = 0
+      while (u === 0) u = rng()
+      while (v === 0) v = rng()
+      const r = Math.sqrt(-2 * Math.log(u))
+      spare = r * Math.sin(TAU * v)
+      return r * Math.cos(TAU * v)
+    }
+  }
+
+  function pearson(a, b) {
+    const n = a.length
+    let ma = 0
+    let mb = 0
+    for (let i = 0; i < n; i++) {
+      ma += a[i]
+      mb += b[i]
+    }
+    ma /= n
+    mb /= n
+    let num = 0
+    let da = 0
+    let db = 0
+    for (let i = 0; i < n; i++) {
+      const xa = a[i] - ma
+      const xb = b[i] - mb
+      num += xa * xb
+      da += xa * xa
+      db += xb * xb
+    }
+    return da > 0 && db > 0 ? num / Math.sqrt(da * db) : 0
+  }
+
+  function logChoose(n, k) {
+    if (k < 0 || k > n) return -Infinity
+    let s = 0
+    for (let i = 1; i <= k; i++) s += Math.log(n - k + i) - Math.log(i)
+    return s
+  }
+
+  function hypergeomP(N, K, m, x) {
+    if (x <= 0) return 1
+    let p = 0
+    const den = logChoose(N, m)
+    for (let k = x; k <= Math.min(K, m); k++) {
+      p += Math.exp(logChoose(K, k) + logChoose(N - K, m - k) - den)
+    }
+    return Math.min(1, p)
+  }
+
+  /* ---- 모의 데이터 생성 및 실시간 통계 계산 (씨앗 20269) ---- */
+  const rng = seeded(20269)
+  const randn = makeNormal(rng)
+
+  const P_CNT = 15
+  const PER = 4
+  const S_CNT = P_CNT * PER
+  const G_CNT = 40
+  const BONF = -Math.log10(0.05 / 13) // 2.415
+
+  const WIN_META = [
+    { label: '1–3', age: '4–13 PCW' },
+    { label: '2–4', age: '8–16 PCW' },
+    { label: '3–5', age: '10–19 PCW' },
+    { label: '4–6', age: '13–24 PCW' },
+    { label: '5–7', age: '16–38 PCW' },
+    { label: '6–8', age: '19 PCW–6개월' },
+    { label: '7–9', age: '24 PCW–1세' },
+    { label: '8–10', age: '출생–6세' },
+    { label: '9–11', age: '6개월–12세' },
+    { label: '10–12', age: '1–20세' },
+    { label: '11–13', age: '6–40세' },
+    { label: '12–14', age: '12–60세' },
+    { label: '13–15', age: '20–60세+' },
+  ]
+
+  const baseCurve = [
+    (p) => 0.77 - 0.56 / (1 + Math.exp(-(p - 5.2) * 0.72)), // S1: 초기 높고 출생 후 감소
+    (p) => 0.2 + 0.5 * Math.exp(-(((p - 3.6) / 2.2) ** 2)), // S2: 태아 중기 정점
+    (p) => 0.17 + 0.6 / (1 + Math.exp(-(p - 5.6) * 0.72)), // S3: 태아 중기 이후 상승
+    () => 0.45, // 평탄한 독립 배경 유전자
+  ]
+
+  const K = 0.52
+  const midDriver = Array.from({ length: S_CNT }, () => randn())
+  const earlyDriver = Array.from({ length: S_CNT }, () => randn())
+  const lateDriver = Array.from({ length: S_CNT }, () => randn())
+  const adultDriver = Array.from({ length: S_CNT }, () => randn())
+
+  const genes = Array.from({ length: G_CNT }, (_, g) => {
+    const isSeed = g < 3
+    const isPASD = g >= 3 && g < 11
+    const isConvPASD = g >= 3 && g <= 8
+    const curveIdx = isSeed
+      ? g
+      : g <= 8
+        ? (g - 3) % 3
+        : g === 9
+          ? 0
+          : g === 10
+            ? 2
+            : g <= 16
+              ? (g - 11) % 3
+              : g <= 22
+                ? (g - 17) % 3
+                : g <= 28
+                  ? (g - 23) % 3
+                  : g <= 30
+                    ? g === 29
+                      ? 1
+                      : 2
+                    : 3
+    const vals = new Array(S_CNT)
+    for (let s = 0; s < S_CNT; s++) {
+      const p = Math.floor(s / PER)
+      let v = baseCurve[curveIdx](p)
+      const inEarly = p <= 1
+      const inMid35 = p >= 2 && p <= 4
+      const inP6 = p === 5
+      const inLate = p >= 6 && p <= 9
+      const inAdult = p >= 10
+      if (isSeed) {
+        if (inMid35) v += 0.2 * K * midDriver[s]
+        else if (inP6) v += 0.17 * K * midDriver[s]
+        if (inEarly && g === 0) v += 0.26 * K * earlyDriver[s]
+        if (inEarly && g === 1) v += 0.25 * K * earlyDriver[s]
+        if (inEarly && g === 2) v += 0.24 * K * earlyDriver[s]
+        if (p === 2 && g <= 1) v += 0.18 * K * earlyDriver[s]
+        if (inLate && g === 1) v += 0.23 * K * lateDriver[s]
+        if (inLate && g === 0) v += 0.13 * K * lateDriver[s]
+        if (inAdult && g === 2) v += 0.23 * K * adultDriver[s]
+        if (inAdult && g === 1) v += 0.14 * K * adultDriver[s]
+        if (p === 9 && g === 2) v += 0.17 * K * adultDriver[s]
+        v += 0.028 * K * randn()
+      } else if (isConvPASD) {
+        const p6w = g === 8 ? 0.0 : 0.16
+        if (inMid35) v += (g === 8 && p === 4 ? 0.11 : 0.195) * K * midDriver[s]
+        else if (inP6) v += p6w * K * midDriver[s]
+        const noise = inMid35 ? 0.044 : inP6 ? (g === 8 ? 0.34 : 0.046) : inEarly ? 0.48 : 0.24
+        v += noise * K * randn()
+      } else if (isPASD) {
+        v += 0.22 * K * randn()
+      } else if (g >= 11 && g <= 16) {
+        if (inEarly) v += 0.26 * K * earlyDriver[s]
+        if (p === 2) v += 0.2 * K * earlyDriver[s]
+        if (p === 3 && g <= 15) v += 0.22 * K * midDriver[s]
+        v += 0.042 * K * randn()
+      } else if (g >= 17 && g <= 22) {
+        if (inLate) v += 0.23 * K * lateDriver[s]
+        v += 0.045 * K * randn()
+      } else if (g >= 23 && g <= 28) {
+        if (inAdult) v += 0.23 * K * adultDriver[s]
+        if (p === 9) v += 0.17 * K * adultDriver[s]
+        v += 0.045 * K * randn()
+      } else if (g === 29 || g === 30) {
+        if (g === 29) {
+          if (inMid35) v += 0.195 * K * midDriver[s]
+          if (inP6) v += 0.17 * K * midDriver[s]
+        } else {
+          if (p === 3) v += 0.04 * K * midDriver[s]
+          if (p === 4) v += 0.12 * K * midDriver[s]
+          if (inP6) v += 0.22 * K * midDriver[s]
+        }
+        v += 0.046 * K * randn()
+      } else {
+        v += 0.16 * K * randn()
+      }
+      vals[s] = Math.max(0.05, Math.min(0.88, v))
+    }
+    return { g, isSeed, isPASD, isConvPASD, curveIdx, vals }
+  })
+
+  // 1A 배경 곡선 대표 12개(과밀 방지)
+  const BG_SHOW = [11, 12, 17, 18, 23, 24, 29, 30, 31, 32, 33, 34]
+
+  // 13개 시기 창 co-expression network와 hypergeometric test
+  const windows = WIN_META.map((meta, w) => {
+    const s0 = w * PER
+    const s1 = (w + 3) * PER
+    const slice = (g) => genes[g].vals.slice(s0, s1)
+    const nbrSet = new Set()
+    for (let seed = 0; seed < 3; seed++) {
+      const scored = []
+      for (let g = 3; g < G_CNT; g++) {
+        const r = pearson(slice(seed), slice(g))
+        if (Math.abs(r) >= 0.7) scored.push([g, Math.abs(r)])
+      }
+      scored.sort((a, b) => b[1] - a[1])
+      scored.slice(0, 4).forEach(([g]) => nbrSet.add(g))
+    }
+    // pASD 먼저, 배경 뒤로 정렬해 바깥 고리가 정돈되게 한다
+    const nbrs = [...nbrSet].sort((a, b) => Number(genes[b].isPASD) - Number(genes[a].isPASD) || a - b)
+    const nodes = [0, 1, 2, ...nbrs]
+    const edges = []
+    for (let i = 0; i < nodes.length; i++) {
+      for (let j = i + 1; j < nodes.length; j++) {
+        const u = nodes[i]
+        const v = nodes[j]
+        const r = pearson(slice(u), slice(v))
+        if (Math.abs(r) >= 0.7) edges.push({ i, j, u, v, r, hasSeed: u < 3 || v < 3 })
+      }
+    }
+    const m = nbrs.length
+    const x = nbrs.filter((g) => genes[g].isPASD).length
+    const p = hypergeomP(37, 8, m, x)
+    const nlp = -Math.log10(p)
+    return { w, ...meta, nbrs, nodes, edges, m, x, bg: m - x, p, nlp, sig: nlp >= BONF }
+  })
+
+  // 2부: 가장 강한 시기 3–5 네트워크를 9개 태아 피질 층에 적용
+  const W35 = windows[2]
+  const netNodes = W35.nodes
+  const netSet = new Set(netNodes)
+  const PAIRS = (netNodes.length * (netNodes.length - 1)) / 2 // 45쌍
+
+  const LAYER_CFG = [
+    { name: 'SG', tint: '#FCF0EE', netMean: 0.23, bgMean: 0.25, coupled: false },
+    { name: 'MZ', tint: '#FCF0EE', netMean: 0.32, bgMean: 0.3, coupled: false },
+    { name: 'CPo', tint: '#FCF0EE', netMean: 0.81, bgMean: 0.52, coupled: false },
+    { name: 'CPi', tint: '#FCF0EE', netMean: 0.83, bgMean: 0.54, coupled: true },
+    { name: 'SP', tint: '#FCF0EE', netMean: 0.62, bgMean: 0.44, coupled: false },
+    { name: 'IZ', tint: '#FCF0EE', netMean: 0.55, bgMean: 0.42, coupled: false },
+    { name: 'SZo', tint: '#E7F4F1', netMean: 0.31, bgMean: 0.38, coupled: false },
+    { name: 'SZi', tint: '#E7F4F1', netMean: 0.28, bgMean: 0.36, coupled: false },
+    { name: 'VZ', tint: '#E7F4F1', netMean: 0.27, bgMean: 0.35, coupled: false },
+  ]
+  const L_SAMP = 12
+  const PERM_N = 2000
+
+  const layers = LAYER_CFG.map((cfg, idx) => {
+    const cpiDriver = Array.from({ length: L_SAMP }, () => randn())
+    const mat = Array.from({ length: G_CNT }, (_, g) => {
+      const inNet = netSet.has(g)
+      const mu = inNet ? cfg.netMean + (rng() - 0.5) * 0.04 : cfg.bgMean + (rng() - 0.5) * 0.14
+      return Array.from({ length: L_SAMP }, (_, s) => {
+        let v = mu
+        if (cfg.coupled && inNet) v += 0.105 * cpiDriver[s] + 0.036 * randn()
+        else v += 0.09 * randn()
+        return Math.max(0.02, Math.min(0.98, v))
+      })
+    })
+    const corr = Array.from({ length: G_CNT }, () => new Float64Array(G_CNT))
+    for (let i = 0; i < G_CNT; i++) {
+      for (let j = i + 1; j < G_CNT; j++) {
+        const r = pearson(mat[i], mat[j])
+        corr[i][j] = corr[j][i] = r
+      }
+    }
+    const meanExpr =
+      netNodes.reduce((acc, g) => acc + mat[g].reduce((a, b) => a + b, 0) / L_SAMP, 0) / netNodes.length
+    const pairEdges = []
+    let sumR = 0
+    for (let i = 0; i < netNodes.length; i++) {
+      for (let j = i + 1; j < netNodes.length; j++) {
+        const u = netNodes[i]
+        const v = netNodes[j]
+        const r = corr[u][v]
+        sumR += r
+        pairEdges.push({ i, j, u, v, r, hasSeed: u < 3 || v < 3 })
+      }
+    }
+    const permVals = new Float64Array(PERM_N)
+    let ge = 0
+    const pool = Array.from({ length: G_CNT }, (_, i) => i)
+    const k = netNodes.length
+    for (let p = 0; p < PERM_N; p++) {
+      for (let i = 0; i < k; i++) {
+        const j = i + Math.floor(rng() * (G_CNT - i))
+        const tmp = pool[i]
+        pool[i] = pool[j]
+        pool[j] = tmp
+      }
+      let s = 0
+      for (let i = 0; i < k; i++) {
+        for (let j = i + 1; j < k; j++) s += corr[pool[i]][pool[j]]
+      }
+      permVals[p] = s
+      if (s >= sumR) ge++
+    }
+    permVals.sort()
+    const permThresh = permVals[Math.floor(PERM_N * (1 - 0.05 / 9))] // 99.44% (보정 P = 0.05)
+    const pCorr = Math.min(1, ((ge + 1) / (PERM_N + 1)) * 9)
+    return {
+      idx,
+      ...cfg,
+      meanExpr,
+      sumR,
+      avgR: sumR / PAIRS,
+      permThresh,
+      pCorr,
+      sig: sumR > permThresh,
+      pairEdges,
+    }
+  })
+
+  /* ---- 시각 일정 (35초) ---- */
+  const END = 35
+  // 1부 13개 창의 시작과 끝 시각
+  const WIN_TIMES = [
+    [4.5, 6.9], // 0: 1-3
+    [6.9, 9.5], // 1: 2-4
+    [9.5, 12.5], // 2: 3-5 (3초 머묾)
+    [12.5, 15.5], // 3: 4-6 (3초 머묾)
+    [15.5, 15.92], // 4: 5-7
+    [15.92, 16.34], // 5: 6-8
+    [16.34, 16.75], // 6: 7-9
+    [16.75, 17.16], // 7: 8-10
+    [17.16, 17.57], // 8: 9-11
+    [17.57, 17.98], // 9: 10-12
+    [17.98, 18.39], // 10: 11-13
+    [18.39, 18.8], // 11: 12-14
+    [18.8, 19.2], // 12: 13-15
+  ]
+
+  // 2부 층 스캔 순서: 아래 VZ(8) -> 위 SG(0)
+  const LAYER_SCAN = [
+    { idx: 8, t0: 21.5, t1: 22.1 }, // VZ
+    { idx: 7, t0: 22.1, t1: 22.7 }, // SZi
+    { idx: 6, t0: 22.7, t1: 23.3 }, // SZo
+    { idx: 5, t0: 23.3, t1: 23.9 }, // IZ
+    { idx: 4, t0: 23.9, t1: 24.5 }, // SP
+    { idx: 3, t0: 24.5, t1: 27.0 }, // CPi (2.5초 머묾)
+    { idx: 2, t0: 27.0, t1: 28.4 }, // CPo (1.4초 대조)
+    { idx: 1, t0: 28.4, t1: 29.0 }, // MZ
+    { idx: 0, t0: 29.0, t1: 29.6 }, // SG
+  ]
+
+  function winState(time) {
+    if (time < 4.5) return { active: -1, pos: 0, yellow: 0, locked: 0 }
+    if (time < 19.2) {
+      let active = 0
+      for (let i = 0; i < WIN_TIMES.length; i++) {
+        if (time >= WIN_TIMES[i][0]) active = i
+      }
+      const [t0, t1] = WIN_TIMES[active]
+      const moveDur = active <= 3 ? 0.28 : 0.14
+      const prev = Math.max(0, active - 1)
+      const pos = active === 0 ? 0 : mix(prev, active, phase(time, t0, t0 + moveDur))
+      const yellow = phase(time, 4.5, 4.8) * (1 - phase(time, 19.05, 19.2))
+      return { active, pos, yellow, locked: 0 }
+    }
+    const locked = phase(time, 19.2, 19.8)
+    return { active: 2, pos: 2, yellow: 0, locked }
+  }
+
+  function layerState(time) {
+    if (time < 21.5) return { active: -1, scanY: 8, yellow: 0, cpiLocked: 0, finished: false }
+    if (time < 29.6) {
+      let step = 0
+      for (let i = 0; i < LAYER_SCAN.length; i++) {
+        if (time >= LAYER_SCAN[i].t0) step = i
+      }
+      const cur = LAYER_SCAN[step]
+      const prev = LAYER_SCAN[Math.max(0, step - 1)]
+      const scanY = step === 0 ? cur.idx : mix(prev.idx, cur.idx, phase(time, cur.t0, cur.t0 + 0.22))
+      const yellow = phase(time, 21.5, 21.75) * (1 - phase(time, 29.45, 29.6))
+      const cpiLocked = phase(time, 24.7, 25.1)
+      return { active: cur.idx, scanY, yellow, cpiLocked, finished: false }
+    }
+    return { active: 3, scanY: 3, yellow: 0, cpiLocked: 1, finished: true }
+  }
+
+  /* ---- 배치 ---- */
+  let P
+  function setup(view) {
+    const N = view.narrow
+    if (N) {
+      P = {
+        N: true,
+        W: 350,
+        H: 904,
+        font: view.font,
+        c1: { x: 8, y: 52, w: 334, h: 434 },
+        p1A: { x: 44, y: 92, w: 280, h: 88, axisY: 196 },
+        p1B: { titleY: 221, x: 44, y: 232, w: 280, h: 66, barW: 10, axisY: 313 },
+        divY: 324,
+        p1C: { titleY: 340, netCx: 96, netCy: 414, rOut: 40, rIn: 16.5, seedR: 8.5, nbrR: 5.2, stat: { x: 180, y: 354, w: 154, h: 118 } },
+        c2: { x: 8, y: 494, w: 334, h: 352 },
+        p2: { titleY: 516, headY: 538, piaY: 554, rowY: 560, rowH: 25, nameX: 44, tisX: 50, tisW: 86, exprX: 142, exprW: 70, sumX: 218, sumW: 116, zeroOff: 10, ventY: 799, note1Y: 818, note2Y: 834 },
+        legY1: 868,
+        legY2: 888,
+      }
+    } else {
+      P = {
+        N: false,
+        W: 722,
+        H: 560,
+        font: view.font,
+        c1: { x: 12, y: 40, w: 410, h: 478 },
+        p1A: { x: 56, y: 82, w: 334, h: 96, axisY: 194 },
+        p1B: { titleY: 221, x: 56, y: 234, w: 334, h: 72, barW: 14, axisY: 321 },
+        divY: 332,
+        p1C: { titleY: 350, netCx: 125, netCy: 432, rOut: 48, rIn: 19.5, seedR: 9, nbrR: 5.8, stat: { x: 234, y: 366, w: 176, h: 132 } },
+        c2: { x: 434, y: 40, w: 276, h: 478 },
+        p2: { titleY: 64, headY: 87, piaY: 106, rowY: 112, rowH: 38, nameX: 473, tisX: 478, tisW: 74, exprX: 558, exprW: 52, sumX: 616, sumW: 84, zeroOff: 7, ventY: 468, note1Y: 488, note2Y: 504 },
+        legY1: 540,
+      }
+    }
+    P.tissue = buildTissue(P.p2.tisW, P.p2.rowH, N)
+  }
+
+  /* ---- 15-21 PCW 태아 피질 9개 층 단면 사전 렌더링 ---- */
+  function buildTissue(tw, rowH, N) {
+    const S = 4
+    const c = document.createElement('canvas')
+    c.width = tw * S
+    c.height = 9 * rowH * S
+    const pen = c.getContext('2d')
+    pen.scale(S, S)
+    const y = (i) => i * rowH
+    const r = seeded(2026)
+    const wob = (k) => k * (r() - 0.5)
+    const edge = 'rgba(38,56,58,0.75)'
+    const kS = rowH / 38
+
+    // 1. 층 바탕
+    layers.forEach((l, i) => {
+      pen.fillStyle = l.tint
+      pen.fillRect(0, y(i), tw, rowH)
+    })
+
+    // 2. 층 경계 점선
+    pen.strokeStyle = 'rgba(38,56,58,0.25)'
+    pen.lineWidth = 0.7
+    pen.setLineDash([3, 2.5])
+    for (let i = 1; i < 9; i++) {
+      pen.beginPath()
+      pen.moveTo(0, y(i))
+      pen.lineTo(tw, y(i))
+      pen.stroke()
+    }
+    pen.setLineDash([])
+
+    // 3. Outer radial glia (SZo soma, basal process -> Pia, Ventricle 미도달)
+    const nRG = N ? 4 : 3
+    const gap = tw / nRG
+    for (let i = 0; i < nRG; i++) {
+      const gx = gap * (i + 0.5)
+      const cy = y(6) + rowH * (i % 2 ? 0.58 : 0.38)
+      pen.strokeStyle = rgba(RG_COL, 0.9)
+      pen.lineWidth = 1.25
+      pen.beginPath()
+      pen.moveTo(gx, cy)
+      pen.lineTo(gx, 0.8)
+      pen.moveTo(gx - 2.6, 0.8)
+      pen.lineTo(gx + 2.6, 0.8)
+      pen.stroke()
+      pen.fillStyle = rgba(RG_COL)
+      pen.strokeStyle = edge
+      pen.lineWidth = 0.55
+      pen.beginPath()
+      pen.ellipse(gx, cy, 3.3, Math.max(3.6, 5.2 * kS), 0, 0, TAU)
+      pen.fill()
+      pen.stroke()
+    }
+
+    // 4. Truncated radial glia (VZ soma, Ventricle 닿음, basal process SZo에서 끝남)
+    for (let i = 0; i <= nRG; i++) {
+      const gx = i === 0 ? 5.5 : i === nRG ? tw - 5.5 : gap * i
+      const cy = y(8) + rowH * (i % 2 ? 0.44 : 0.62)
+      const tip = y(6) + rowH * (i % 2 ? 0.56 : 0.34)
+      pen.strokeStyle = rgba(RG_COL, 0.9)
+      pen.lineWidth = 1.2
+      pen.beginPath()
+      pen.moveTo(gx, tip)
+      pen.lineTo(gx, y(9) - 0.8)
+      pen.moveTo(gx - 2.5, y(9) - 0.8)
+      pen.lineTo(gx + 2.5, y(9) - 0.8)
+      pen.stroke()
+      pen.fillStyle = rgba(RG_COL)
+      pen.strokeStyle = edge
+      pen.lineWidth = 0.55
+      pen.beginPath()
+      pen.ellipse(gx, cy, 3.2, Math.max(3.5, 5.0 * kS), 0, 0, TAU)
+      pen.fill()
+      pen.stroke()
+    }
+
+    // 5. SG granule cells
+    for (let i = 0; i < (N ? 7 : 6); i++) {
+      const cx = (tw / (N ? 7 : 6)) * (i + 0.5) + wob(2)
+      const cy = y(0) + rowH * (i % 2 ? 0.34 : 0.68) + wob(1.2)
+      pen.fillStyle = rgba(GREY_CELL)
+      pen.strokeStyle = edge
+      pen.lineWidth = 0.55
+      pen.beginPath()
+      pen.arc(cx, cy, Math.max(2.1, 2.6 * kS), 0, TAU)
+      pen.fill()
+      pen.stroke()
+    }
+
+    // 6. MZ Cajal-Retzius cells (수평)
+    for (const [u, v] of [[0.28, 0.38], [0.72, 0.66]]) {
+      const cx = u * tw
+      const cy = y(1) + rowH * v
+      pen.strokeStyle = 'rgba(70,85,88,0.8)'
+      pen.lineWidth = 0.95
+      pen.beginPath()
+      pen.moveTo(cx - 13, cy)
+      pen.lineTo(cx + 13, cy)
+      pen.stroke()
+      pen.fillStyle = rgba(GREY_CELL)
+      pen.strokeStyle = edge
+      pen.lineWidth = 0.55
+      pen.beginPath()
+      pen.ellipse(cx, cy, 4.8, Math.max(2.1, 2.6 * kS), 0, 0, TAU)
+      pen.fill()
+      pen.stroke()
+    }
+
+    // 7. CPo, CPi, SP excitatory projection neurons (apical dendrite -> Pia)
+    const drawNeuron = (nx, ny, s) => {
+      pen.strokeStyle = rgba(NEURON_COL, 0.92)
+      pen.lineWidth = 0.85
+      pen.beginPath()
+      pen.moveTo(nx, ny)
+      pen.lineTo(nx, ny - 8.2 * s)
+      pen.moveTo(nx, ny - 4.5 * s)
+      pen.lineTo(nx - 3.6 * s, ny - 7.8 * s)
+      pen.moveTo(nx, ny - 4.5 * s)
+      pen.lineTo(nx + 3.6 * s, ny - 7.8 * s)
+      pen.moveTo(nx, ny + 2 * s)
+      pen.lineTo(nx - 4.2 * s, ny + 4.2 * s)
+      pen.moveTo(nx, ny + 2 * s)
+      pen.lineTo(nx + 4.2 * s, ny + 4.2 * s)
+      pen.moveTo(nx, ny + 2.5 * s)
+      pen.lineTo(nx, ny + 6.4 * s)
+      pen.stroke()
+      pen.fillStyle = rgba(NEURON_COL)
+      pen.strokeStyle = edge
+      pen.lineWidth = 0.5
+      pen.beginPath()
+      pen.moveTo(nx, ny - 4.1 * s)
+      pen.lineTo(nx + 3.1 * s, ny + 2.5 * s)
+      pen.lineTo(nx - 3.1 * s, ny + 2.5 * s)
+      pen.closePath()
+      pen.fill()
+      pen.stroke()
+    }
+    const nCP = N ? 5 : 4
+    for (const lIdx of [2, 3]) {
+      for (const row of [0, 1]) {
+        for (let i = 0; i < nCP; i++) {
+          const nx = (tw / nCP) * (i + 0.5) + (row ? 2.5 : -2.5) + wob(1.6)
+          const ny = y(lIdx) + rowH * (row ? 0.72 : 0.34) + wob(1)
+          drawNeuron(nx, ny, Math.max(0.68, 0.9 * kS))
+        }
+      }
+    }
+    // SP sparse neurons
+    for (let i = 0; i < (N ? 3 : 2); i++) {
+      const nx = (tw / (N ? 3 : 2)) * (i + 0.5) + (i % 2 ? 3 : -3)
+      const ny = y(4) + rowH * (i % 2 ? 0.6 : 0.44)
+      drawNeuron(nx, ny, Math.max(0.75, 1.0 * kS))
+    }
+
+    // 8. IZ migrating neuroblasts
+    const nIZ = N ? 4 : 3
+    for (let i = 0; i < nIZ; i++) {
+      const nx = (tw / nIZ) * (i + 0.5) + wob(2)
+      const ny = y(5) + rowH * (i % 2 ? 0.62 : 0.38)
+      pen.strokeStyle = rgba(NEURON_COL, 0.9)
+      pen.lineWidth = 1.0
+      pen.beginPath()
+      pen.moveTo(nx, ny - 7.5 * kS)
+      pen.lineTo(nx, ny + 6.5 * kS)
+      pen.stroke()
+      pen.fillStyle = rgba(NEURON_COL)
+      pen.strokeStyle = edge
+      pen.lineWidth = 0.5
+      pen.beginPath()
+      pen.ellipse(nx, ny, 2.2, Math.max(3.2, 4.4 * kS), 0, 0, TAU)
+      pen.fill()
+      pen.stroke()
+    }
+
+    // 9. SZi & SZo IPCs (#E69F00)
+    const drawIPC = (cx, cy, rad) => {
+      pen.fillStyle = rgba(IPC_COL)
+      pen.strokeStyle = edge
+      pen.lineWidth = 0.55
+      pen.beginPath()
+      pen.arc(cx, cy, rad, 0, TAU)
+      pen.fill()
+      pen.stroke()
+    }
+    const ipcR = Math.max(2.6, 3.4 * kS)
+    for (let i = 0; i < nRG; i += 2) drawIPC(gap * (i + 0.5) + 6, y(6) + rowH * 0.72, ipcR * 0.9)
+    for (let i = 0; i < nRG; i++) {
+      const gx = gap * (i + 0.5)
+      const dx = N ? 3.0 : 4.5
+      const lx = Math.max(9.5, gx - dx)
+      const rx = Math.min(tw - 9.5, gx + dx)
+      drawIPC(lx, y(7) + rowH * 0.36, ipcR)
+      drawIPC(rx, y(7) + rowH * 0.68, ipcR)
+    }
+
+    return c
+  }
+
+  /* ---- 그리기 보조 ---- */
+  function txt(pen, str, x, y, { size = 11.5, weight = 600, color = INK, align = 'left', alpha = 1, base = 'alphabetic' } = {}) {
+    if (alpha <= 0) return
+    pen.font = `${weight} ${size}px ${P.font}`
+    pen.textAlign = align
+    pen.textBaseline = base
+    pen.fillStyle = rgba(color, alpha)
+    pen.fillText(str, x, y)
+  }
+
+  function card(pen, x, y, w, h, alpha = 1) {
+    pen.save()
+    pen.globalAlpha *= alpha
+    pen.shadowColor = 'rgba(28,52,56,0.13)'
+    pen.shadowBlur = 8
+    pen.shadowOffsetY = 2
+    pen.fillStyle = '#FFFFFF'
+    pen.beginPath()
+    pen.roundRect(x, y, w, h, 6)
+    pen.fill()
+    pen.restore()
+    pen.save()
+    pen.globalAlpha *= alpha
+    pen.strokeStyle = 'rgba(38,56,58,0.12)'
+    pen.lineWidth = 1
+    pen.beginPath()
+    pen.roundRect(x, y, w, h, 6)
+    pen.stroke()
+    pen.restore()
+  }
+
+  function diamond(pen, cx, cy, r) {
+    pen.beginPath()
+    pen.moveTo(cx, cy - r)
+    pen.lineTo(cx + r, cy)
+    pen.lineTo(cx, cy + r)
+    pen.lineTo(cx - r, cy)
+    pen.closePath()
+  }
+
+  /* ---- 1부: 발달 시기 창 훑기 ---- */
+  function paintPart1(pen, time, ws, ls) {
+    const { N, c1, p1A, p1B, divY, p1C } = P
+    card(pen, c1.x, c1.y, c1.w, c1.h)
+    txt(pen, '1. 발달 시기 창 훑기 (인간 PFC-MSC)', c1.x + (N ? 8 : 12), c1.y + (N ? 22 : 24), { size: N ? 12 : 13, weight: 700 })
+
+    /* 1A: 15개 발달 시기 발현 궤적 */
+    const drawProg = phase(time, 0.2, 3.2)
+    const xSample = (s) => p1A.x + ((s + 0.5) / S_CNT) * p1A.w
+    const yExpr = (v) => p1A.y + p1A.h - v * p1A.h
+
+    // 1A 배경 격자와 축
+    pen.fillStyle = '#FAFCFC'
+    pen.fillRect(p1A.x, p1A.y, p1A.w, p1A.h)
+    pen.strokeStyle = 'rgba(38,56,58,0.10)'
+    pen.lineWidth = 0.8
+    for (const frac of [0.25, 0.5, 0.75]) {
+      const yy = p1A.y + p1A.h * frac
+      pen.beginPath()
+      pen.moveTo(p1A.x, yy)
+      pen.lineTo(p1A.x + p1A.w, yy)
+      pen.stroke()
+    }
+    // 출생 세로 점선 (시기 8 시작 = p=7, s=28)
+    const birthX = p1A.x + (7 / P_CNT) * p1A.w
+    pen.save()
+    pen.strokeStyle = rgba(TEAL, 0.55)
+    pen.lineWidth = 1
+    pen.setLineDash([3, 3])
+    pen.beginPath()
+    pen.moveTo(birthX, p1A.y)
+    pen.lineTo(birthX, p1A.y + p1A.h)
+    pen.stroke()
+    pen.restore()
+
+    // 노란 활성 창 또는 보라 고정 창 (3-5) 배경 밴드
+    const winW = (3 / P_CNT) * p1A.w
+    if (ws.yellow > 0) {
+      const wx = p1A.x + (ws.pos / P_CNT) * p1A.w
+      pen.fillStyle = rgba(MARK, 0.32 * ws.yellow)
+      pen.fillRect(wx, p1A.y, winW, p1A.h)
+      pen.strokeStyle = rgba([214, 150, 20], 0.9 * ws.yellow)
+      pen.lineWidth = 1.6
+      pen.strokeRect(wx + 0.5, p1A.y + 0.5, winW - 1, p1A.h - 1)
+    }
+    if (ws.locked > 0) {
+      const wx = p1A.x + (2 / P_CNT) * p1A.w
+      pen.fillStyle = rgba(PURPLE, 0.1 * ws.locked)
+      pen.fillRect(wx, p1A.y, winW, p1A.h)
+      pen.strokeStyle = rgba(PURPLE, 0.92 * ws.locked)
+      pen.lineWidth = 1.8
+      pen.strokeRect(wx + 0.5, p1A.y + 0.5, winW - 1, p1A.h - 1)
+    }
+
+    // 발현 궤적 선 그리기
+    const plotCurve = (vals, color, lw, alpha, dashed = false) => {
+      pen.save()
+      pen.beginPath()
+      pen.rect(p1A.x, p1A.y - 2, p1A.w * drawProg, p1A.h + 4)
+      pen.clip()
+      pen.strokeStyle = rgba(color, alpha)
+      pen.lineWidth = lw
+      pen.lineJoin = 'round'
+      if (dashed) pen.setLineDash([3, 2.5])
+      pen.beginPath()
+      for (let s = 0; s < S_CNT; s++) {
+        const px = xSample(s)
+        const py = yExpr(vals[s])
+        if (s === 0) pen.moveTo(px, py)
+        else pen.lineTo(px, py)
+      }
+      pen.stroke()
+      pen.restore()
+    }
+    for (const g of BG_SHOW) plotCurve(genes[g].vals, BG_LINE, 0.85, 0.55)
+    for (const g of [9, 10]) plotCurve(genes[g].vals, PASD, 0.9, 0.48, true)
+    for (let g = 3; g <= 8; g++) plotCurve(genes[g].vals, PASD, 1.25, 0.68)
+    for (let g = 0; g < 3; g++) plotCurve(genes[g].vals, INK, 2.2, 0.96)
+
+    // 1A 축 선과 눈금
+    pen.strokeStyle = rgba(INK, 0.6)
+    pen.lineWidth = 1
+    pen.beginPath()
+    pen.moveTo(p1A.x, p1A.y)
+    pen.lineTo(p1A.x, p1A.y + p1A.h)
+    pen.lineTo(p1A.x + p1A.w, p1A.y + p1A.h)
+    pen.stroke()
+
+    const yLblX = p1A.x - 5
+    txt(pen, '높음', yLblX, p1A.y + 10, { size: 11, weight: 400, align: 'right' })
+    txt(pen, '발현', yLblX, p1A.y + p1A.h * 0.5 + 4, { size: 11, weight: 600, align: 'right', color: TEAL })
+    txt(pen, '낮음', yLblX, p1A.y + p1A.h - 2, { size: 11, weight: 400, align: 'right' })
+
+    // S1, S2, S3 곡선 이름표 (곡선이 지나간 뒤에만 표시, 정점 위 여유 공간에 배치)
+    const seedTag = (label, x, y, a) => {
+      if (a <= 0) return
+      pen.save()
+      pen.globalAlpha = a
+      pen.fillStyle = 'rgba(255,255,255,0.88)'
+      pen.beginPath()
+      pen.roundRect(x - 10, y - 9.5, 20, 12.5, 3)
+      pen.fill()
+      txt(pen, label, x, y, { size: 11, weight: 700, align: 'center' })
+      pen.restore()
+    }
+    seedTag('S1', p1A.x + (1.0 / P_CNT) * p1A.w, p1A.y + 13, phase(time, 0.45, 0.95))
+    seedTag('S2', p1A.x + (4.2 / P_CNT) * p1A.w, p1A.y + 15, phase(time, 1.15, 1.65))
+    seedTag('S3', p1A.x + (13.3 / P_CNT) * p1A.w, p1A.y + 13, phase(time, 2.75, 3.25))
+
+    // 1A x축 눈금 (최소 간격 30단위 이상)
+    const xTicks1A = [
+      { t: '4', x: p1A.x, align: 'left' },
+      { t: '13 PCW', x: p1A.x + (3 / P_CNT) * p1A.w, align: 'center' },
+      { t: '출생', x: birthX, align: 'center', color: TEAL, weight: 600 },
+      { t: '6세', x: p1A.x + (10 / P_CNT) * p1A.w, align: 'center' },
+      { t: '60세+', x: p1A.x + p1A.w, align: 'right' },
+    ]
+    for (const tk of xTicks1A) {
+      pen.strokeStyle = rgba(INK, 0.4)
+      pen.lineWidth = 0.9
+      pen.beginPath()
+      pen.moveTo(tk.x, p1A.y + p1A.h)
+      pen.lineTo(tk.x, p1A.y + p1A.h + 3.5)
+      pen.stroke()
+      txt(pen, tk.t, tk.x, p1A.axisY, { size: 11, weight: tk.weight || 400, align: tk.align, color: tk.color || INK })
+    }
+
+    /* 1B: 13개 창 유의도 막대 (-log10 P, hypergeometric test) */
+    txt(pen, '창별 pASD 유의도 (-log10 P, hypergeometric test)', c1.x + (N ? 8 : 12), p1B.titleY, { size: N ? 11 : 11.5, weight: 600 })
+
+    const yMax = 5.0
+    const yBar = (v) => p1B.y + p1B.h - (v / yMax) * p1B.h
+    const winCenterX = (w) => p1B.x + ((w + 1.5) / P_CNT) * p1B.w
+
+    // 1B 배경과 수평 보조선
+    pen.fillStyle = '#FAFCFC'
+    pen.fillRect(p1B.x, p1B.y, p1B.w, p1B.h)
+    for (const v of [0, 2, 4]) {
+      const yy = yBar(v)
+      if (v > 0) {
+        pen.strokeStyle = 'rgba(38,56,58,0.10)'
+        pen.lineWidth = 0.8
+        pen.beginPath()
+        pen.moveTo(p1B.x, yy)
+        pen.lineTo(p1B.x + p1B.w, yy)
+        pen.stroke()
+      }
+      txt(pen, String(v), p1B.x - 5, yy + 3.5, { size: 11, weight: 400, align: 'right' })
+    }
+
+    // 13개 막대
+    for (let w = 0; w < 13; w++) {
+      const [t0] = WIN_TIMES[w]
+      const g = phase(time, t0 + 0.05, t0 + (w <= 3 ? 0.55 : 0.25))
+      if (g <= 0) continue
+      const W = windows[w]
+      const cx = winCenterX(w)
+      const hRaw = (W.nlp / yMax) * p1B.h * g
+      const bh = Math.max(2.5 * g, hRaw)
+      const isActiveYellow = ws.yellow > 0 && ws.active === w
+      if (isActiveYellow) {
+        pen.fillStyle = rgba(MARK, 0.32 * ws.yellow)
+        pen.fillRect(cx - p1B.barW * 0.72, p1B.y, p1B.barW * 1.44, p1B.h)
+      }
+      pen.fillStyle = W.sig ? rgba(PURPLE, 0.92) : rgba(MUTED, 0.95)
+      pen.fillRect(cx - p1B.barW / 2, p1B.y + p1B.h - bh, p1B.barW, bh)
+      if (W.sig) {
+        pen.strokeStyle = rgba(PURPLE, 1)
+        pen.lineWidth = 0.9
+        pen.strokeRect(cx - p1B.barW / 2, p1B.y + p1B.h - bh, p1B.barW, bh)
+        if (g > 0.6) {
+          const la = phase(g, 0.6, 1)
+          const labelY = p1B.y + p1B.h - bh - (w === 2 ? 4 : 5)
+          txt(pen, W.label, cx, labelY, { size: 11, weight: 700, align: 'center', color: PURPLE, alpha: la })
+        }
+      }
+    }
+
+    // Bonferroni 기준선 (-log10(0.05/13) = 2.415)
+    const bonfY = yBar(BONF)
+    pen.save()
+    pen.strokeStyle = rgba(INK, 0.85)
+    pen.lineWidth = 1.2
+    pen.setLineDash([4, 3])
+    pen.beginPath()
+    pen.moveTo(p1B.x, bonfY)
+    pen.lineTo(p1B.x + p1B.w, bonfY)
+    pen.stroke()
+    pen.restore()
+    txt(pen, 'Bonferroni 기준', p1B.x + p1B.w - 3, bonfY - 5, { size: 11, weight: 600, align: 'right', color: INK })
+
+    // 1B 축 선과 3칸 간격 x축 눈금
+    pen.strokeStyle = rgba(INK, 0.6)
+    pen.lineWidth = 1
+    pen.beginPath()
+    pen.moveTo(p1B.x, p1B.y)
+    pen.lineTo(p1B.x, p1B.y + p1B.h)
+    pen.lineTo(p1B.x + p1B.w, p1B.y + p1B.h)
+    pen.stroke()
+    for (const w of [0, 3, 6, 9, 12]) {
+      const cx = winCenterX(w)
+      pen.strokeStyle = rgba(INK, 0.4)
+      pen.lineWidth = 0.9
+      pen.beginPath()
+      pen.moveTo(cx, p1B.y + p1B.h)
+      pen.lineTo(cx, p1B.y + p1B.h + 3.5)
+      pen.stroke()
+      txt(pen, windows[w].label, cx, p1B.axisY, { size: 11, weight: 400, align: 'center' })
+    }
+
+    // 구분선
+    pen.strokeStyle = 'rgba(38,56,58,0.14)'
+    pen.lineWidth = 1
+    pen.beginPath()
+    pen.moveTo(c1.x + (N ? 8 : 12), divY)
+    pen.lineTo(c1.x + c1.w - (N ? 8 : 12), divY)
+    pen.stroke()
+
+    /* 1C: co-expression network + 실시간 수치 표지 */
+    const inPart2 = time >= 20.0
+    const title1C =
+      time < 20.0
+        ? '현재 창의 co-expression network (|r| ≥ 0.7)'
+        : time < 29.6
+          ? '시기 3–5 co-expression network (층별 상관 r)'
+          : '시기 3–5 co-expression network (CPi 층 연결)'
+    txt(pen, title1C, c1.x + (N ? 8 : 12), p1C.titleY, { size: N ? 11 : 11.5, weight: 600 })
+
+    // 표시할 네트워크와 연결 상태 결정
+    const curWin = ws.active >= 0 ? windows[ws.active] : null
+    const netObj = inPart2 ? W35 : curWin
+    const showNet = netObj !== null
+
+    if (showNet) {
+      const nodes = netObj.nodes
+      const nbrs = netObj.nbrs
+      const pos = new Array(nodes.length)
+      // 안쪽 seed 삼각형 (S1 위, S2 오른쪽 아래, S3 왼쪽 아래)
+      for (let i = 0; i < 3; i++) {
+        const ang = -Math.PI / 2 + (i * TAU) / 3
+        pos[i] = [p1C.netCx + p1C.rIn * Math.cos(ang), p1C.netCy + p1C.rIn * Math.sin(ang)]
+      }
+      // 바깥 이웃 고리
+      for (let k = 0; k < nbrs.length; k++) {
+        const ang = -Math.PI / 2 + (k * TAU) / Math.max(1, nbrs.length) + 0.18
+        pos[3 + k] = [p1C.netCx + p1C.rOut * Math.cos(ang), p1C.netCy + p1C.rOut * Math.sin(ang)]
+      }
+
+      // 연결선 (노드 아래)
+      if (!inPart2) {
+        const isSig = netObj.sig
+        for (const e of netObj.edges) {
+          const [x1, y1] = pos[e.i]
+          const [x2, y2] = pos[e.j]
+          if (isSig) {
+            pen.strokeStyle = rgba(PURPLE, e.hasSeed ? 0.72 : 0.35)
+            pen.lineWidth = e.hasSeed ? 1.6 : 1.0
+          } else {
+            pen.strokeStyle = rgba(EDGE_IDLE, 0.65)
+            pen.lineWidth = 1.1
+          }
+          pen.beginPath()
+          pen.moveTo(x1, y1)
+          pen.lineTo(x2, y2)
+          pen.stroke()
+        }
+      } else {
+        // 2부: 층별 연결 강도 반영
+        const activeLayer = ls.active >= 0 ? layers[ls.active] : null
+        if (!activeLayer) {
+          // 20.0-21.5초: 고정한 시기 3-5 네트워크 유지
+          for (const e of W35.edges) {
+            const [x1, y1] = pos[e.i]
+            const [x2, y2] = pos[e.j]
+            pen.strokeStyle = rgba(PURPLE, e.hasSeed ? 0.68 : 0.3)
+            pen.lineWidth = e.hasSeed ? 1.5 : 0.95
+            pen.beginPath()
+            pen.moveTo(x1, y1)
+            pen.lineTo(x2, y2)
+            pen.stroke()
+          }
+        } else if (activeLayer.sig) {
+          // CPi 층: 강한 보라색 위계 연결
+          for (const e of activeLayer.pairEdges) {
+            const [x1, y1] = pos[e.i]
+            const [x2, y2] = pos[e.j]
+            pen.strokeStyle = rgba(PURPLE, e.hasSeed ? 0.72 : 0.35)
+            pen.lineWidth = e.hasSeed ? 1.6 : 1.0
+            pen.beginPath()
+            pen.moveTo(x1, y1)
+            pen.lineTo(x2, y2)
+            pen.stroke()
+          }
+        } else {
+          // 비-CPi 층: 약한 상관 -> 옅은 회색 점선
+          pen.save()
+          pen.setLineDash([3, 3])
+          for (const e of activeLayer.pairEdges) {
+            const [x1, y1] = pos[e.i]
+            const [x2, y2] = pos[e.j]
+            pen.strokeStyle = rgba([170, 185, 188], e.hasSeed ? 0.56 : 0.34)
+            pen.lineWidth = e.hasSeed ? 0.9 : 0.75
+            pen.beginPath()
+            pen.moveTo(x1, y1)
+            pen.lineTo(x2, y2)
+            pen.stroke()
+          }
+          pen.restore()
+        }
+      }
+
+      // 바깥 이웃 노드
+      for (let k = 0; k < nbrs.length; k++) {
+        const g = nbrs[k]
+        const [nx, ny] = pos[3 + k]
+        if (genes[g].isPASD) {
+          diamond(pen, nx, ny, p1C.nbrR + 1.2)
+          pen.fillStyle = rgba(PASD)
+          pen.fill()
+          pen.strokeStyle = rgba(INK, 0.9)
+          pen.lineWidth = 1.1
+          pen.stroke()
+        } else {
+          pen.beginPath()
+          pen.arc(nx, ny, p1C.nbrR, 0, TAU)
+          pen.fillStyle = '#FFFFFF'
+          pen.fill()
+          pen.strokeStyle = '#6E8082'
+          pen.lineWidth = 1.15
+          pen.stroke()
+        }
+      }
+
+      // 안쪽 seed 노드 (S1, S2, S3)
+      for (let i = 0; i < 3; i++) {
+        const [sx, sy] = pos[i]
+        pen.beginPath()
+        pen.arc(sx, sy, p1C.seedR, 0, TAU)
+        pen.fillStyle = rgba(INK)
+        pen.fill()
+        pen.strokeStyle = '#FFFFFF'
+        pen.lineWidth = 1.2
+        pen.stroke()
+        txt(pen, `S${i + 1}`, sx, sy + 0.5, { size: 11, weight: 700, color: [255, 255, 255], align: 'center', base: 'middle' })
+      }
+    } else {
+      // 0-4.5초 대기 표시: seed 3개 원만 중앙에 배치
+      for (let i = 0; i < 3; i++) {
+        const ang = -Math.PI / 2 + (i * TAU) / 3
+        const sx = p1C.netCx + p1C.rIn * 1.2 * Math.cos(ang)
+        const sy = p1C.netCy + p1C.rIn * 1.2 * Math.sin(ang)
+        pen.beginPath()
+        pen.arc(sx, sy, p1C.seedR, 0, TAU)
+        pen.fillStyle = rgba(INK)
+        pen.fill()
+        txt(pen, `S${i + 1}`, sx, sy + 0.5, { size: 11, weight: 700, color: [255, 255, 255], align: 'center', base: 'middle' })
+      }
+      txt(pen, '창 훑기 대기', p1C.netCx, p1C.netCy + p1C.rOut + 8, { size: 11, weight: 400, align: 'center', color: [100, 118, 120] })
+    }
+
+    // 오른쪽 실시간 수치 표지 카드 (4줄)
+    const st = p1C.stat
+    const highlightPurple = (!inPart2 && curWin && curWin.sig) || (inPart2 && (ls.active === 3 || ls.active < 0))
+    pen.fillStyle = highlightPurple ? '#F5EFFD' : '#F4F7F7'
+    pen.strokeStyle = highlightPurple ? rgba(PURPLE, 0.55) : 'rgba(38,56,58,0.18)'
+    pen.lineWidth = highlightPurple ? 1.3 : 1
+    pen.beginPath()
+    pen.roundRect(st.x, st.y, st.w, st.h, 5)
+    pen.fill()
+    pen.stroke()
+
+    let statLines
+    if (time < 4.5) {
+      statLines = [
+        { t: '창: 훑기 대기', c: INK, w: 600 },
+        { t: 'seed 유전자: 3개', c: INK, w: 400 },
+        { t: 'pASD 후보: 8개', c: PASD, w: 600 },
+        { t: '배경 유전자: 29개', c: [92, 108, 110], w: 400 },
+      ]
+    } else if (!inPart2) {
+      const wObj = windows[ws.active]
+      statLines = [
+        { t: `창: ${wObj.label} (${wObj.age})`, c: wObj.sig ? PURPLE : INK, w: 700 },
+        { t: `이웃 유전자: ${wObj.m}개`, c: INK, w: 400 },
+        { t: `pASD 포함: ${wObj.x} / 8`, c: wObj.sig ? PURPLE : PASD, w: 600 },
+        { t: `-log10 P: ${wObj.nlp.toFixed(2)}${wObj.sig ? ' (유의)' : ''}`, c: wObj.sig ? PURPLE : INK, w: wObj.sig ? 700 : 400 },
+      ]
+    } else if (ls.active < 0) {
+      statLines = [
+        { t: `시기 3–5 (pASD ${W35.x}/8)`, c: PURPLE, w: 700 },
+        { t: `유전자: ${netNodes.length}개 (${PAIRS}쌍)`, c: INK, w: 600 },
+        { t: '9개 층 평균 발현 계산', c: TEAL, w: 600 },
+        { t: '층별 연결성 스캔 대기', c: [92, 108, 110], w: 400 },
+      ]
+    } else {
+      const L = layers[ls.active]
+      const layerLabel = ls.finished ? '수렴 층: CPi (L5–6)' : `확인 층: ${L.name}${L.name === 'CPi' ? ' (L5–6)' : ''}`
+      statLines = [
+        { t: `시기 3–5 (pASD ${W35.x}/8)`, c: PURPLE, w: 700 },
+        { t: layerLabel, c: L.sig ? PURPLE : INK, w: 700 },
+        { t: `평균 발현: ${L.meanExpr.toFixed(2)}`, c: TEAL, w: 600 },
+        { t: `Σr: ${L.sumR.toFixed(1)} (평균 r ${L.avgR.toFixed(2)})`, c: L.sig ? PURPLE : INK, w: L.sig ? 700 : 400 },
+      ]
+    }
+
+    const lineGap = N ? 26 : 29
+    const lineStart = st.y + (N ? 22 : 26)
+    statLines.forEach((row, i) => {
+      txt(pen, row.t, st.x + (N ? 8 : 10), lineStart + i * lineGap, { size: N ? 11 : 11.5, weight: row.w, color: row.c })
+    })
+  }
+
+  /* ---- 2부: 태아 피질 층별 연결성 ---- */
+  function paintPart2(pen, time, ls) {
+    const { N, c2, p2 } = P
+    const activeA = mix(0.62, 1, phase(time, 19.4, 20.2))
+    card(pen, c2.x, c2.y, c2.w, c2.h)
+
+    pen.save()
+    pen.globalAlpha = activeA
+    txt(pen, '2. 태아 피질 층별 연결성 (15–21 PCW)', c2.x + (N ? 8 : 10), p2.titleY, { size: N ? 12 : 13, weight: 700 })
+
+    // 열 머리글
+    txt(pen, '층', p2.nameX - (N ? 13 : 14), p2.headY, { size: 11, weight: 600, align: 'center' })
+    txt(pen, '태아 피질', p2.tisX + p2.tisW / 2, p2.headY, { size: 11, weight: 600, align: 'center' })
+    txt(pen, '평균 발현', p2.exprX + p2.exprW / 2, p2.headY, { size: 11, weight: 600, align: 'center', color: TEAL })
+    txt(pen, '연결 Σr', p2.sumX + p2.sumW / 2, p2.headY, { size: 11, weight: 600, align: 'center', color: PURPLE })
+
+    // Pia / Ventricle
+    txt(pen, 'Pia', p2.tisX + p2.tisW / 2, p2.piaY, { size: 11, weight: 600, align: 'center' })
+    txt(pen, 'Ventricle', p2.tisX + p2.tisW / 2, p2.ventY, { size: 11, weight: 600, align: 'center' })
+
+    // 태아 피질 단면 이미지
+    pen.drawImage(P.tissue, p2.tisX, p2.rowY, p2.tisW, 9 * p2.rowH)
+    pen.strokeStyle = rgba(INK, 0.85)
+    pen.lineWidth = 1.6
+    pen.beginPath()
+    pen.moveTo(p2.tisX - 1, p2.rowY)
+    pen.lineTo(p2.tisX + p2.tisW + 1, p2.rowY)
+    pen.moveTo(p2.tisX - 1, p2.rowY + 9 * p2.rowH)
+    pen.lineTo(p2.tisX + p2.tisW + 1, p2.rowY + 9 * p2.rowH)
+    pen.stroke()
+    pen.strokeStyle = 'rgba(38,56,58,0.28)'
+    pen.lineWidth = 0.8
+    pen.strokeRect(p2.tisX, p2.rowY, p2.tisW, 9 * p2.rowH)
+
+    // 노란 스캔 띠 (21.5-29.6초만 활성)
+    if (ls.yellow > 0) {
+      const sy = p2.rowY + ls.scanY * p2.rowH
+      pen.fillStyle = rgba(MARK, 0.32 * ls.yellow)
+      pen.fillRect(c2.x + (N ? 6 : 8), sy, c2.w - (N ? 12 : 16), p2.rowH)
+      pen.strokeStyle = rgba([214, 150, 20], 0.9 * ls.yellow)
+      pen.lineWidth = 1.5
+      pen.strokeRect(c2.x + (N ? 6 : 8), sy + 0.5, c2.w - (N ? 12 : 16), p2.rowH - 1)
+    }
+
+    // 9개 층별 이름, 평균 발현 막대, 연결 Σr 막대 (단일 선형 축척 -4..45)
+    const exprGrow = phase(time, 20.0, 21.3)
+    const scaleSum = (p2.sumW - 2) / 49
+    const zeroX = p2.sumX + 4 * scaleSum
+    const mapSumX = (v) => zeroX + v * scaleSum
+
+    // 연결 Σr 트랙 수직 0선
+    pen.strokeStyle = 'rgba(38,56,58,0.35)'
+    pen.lineWidth = 1
+    pen.beginPath()
+    pen.moveTo(zeroX, p2.rowY)
+    pen.lineTo(zeroX, p2.rowY + 9 * p2.rowH)
+    pen.stroke()
+
+    const barH = N ? 11 : 14
+    layers.forEach((L, i) => {
+      const ry = p2.rowY + i * p2.rowH
+      const cy = ry + p2.rowH / 2
+      const isCPiOn = i === 3 && ls.cpiLocked > 0
+
+      // 층 이름
+      txt(pen, L.name, p2.nameX, cy + 4, {
+        size: 11,
+        weight: isCPiOn ? 700 : 600,
+        align: 'right',
+        color: isCPiOn ? PURPLE : INK,
+      })
+
+      // 평균 발현 트랙 + 막대
+      pen.fillStyle = '#EEF2F2'
+      pen.fillRect(p2.exprX, cy - barH / 2, p2.exprW, barH)
+      if (exprGrow > 0) {
+        const delay = (8 - i) * 0.04
+        const eg = phase(time, 20.0 + delay, 21.0 + delay)
+        const bw = p2.exprW * L.meanExpr * eg
+        pen.fillStyle = rgba(TEAL, 0.85)
+        pen.fillRect(p2.exprX, cy - barH / 2, bw, barH)
+      }
+
+      // 연결 Σr 트랙
+      pen.fillStyle = '#EEF2F2'
+      pen.fillRect(p2.sumX, cy - barH / 2, p2.sumW, barH)
+
+      // 층이 스캔된 시점 찾기
+      const step = LAYER_SCAN.find((s) => s.idx === i)
+      const sg = phase(time, step.t0 + 0.05, step.t0 + (i === 3 ? 0.55 : 0.35))
+      if (sg > 0) {
+        const val = L.sumR * sg
+        const bw = Math.max(2.2 * sg, Math.abs(val) * scaleSum)
+        const bx = val < 0 ? zeroX - bw : zeroX
+        pen.fillStyle = L.sig ? rgba(PURPLE, 0.92) : rgba([150, 168, 172], 0.95)
+        pen.fillRect(bx, cy - barH / 2, bw, barH)
+        if (L.sig) {
+          pen.strokeStyle = rgba(PURPLE, 1)
+          pen.lineWidth = 0.9
+          pen.strokeRect(bx, cy - barH / 2, bw, barH)
+        }
+      }
+
+      // 층별 permutation 99.44% 기준 눈금 (세로 점선)
+      const permX = mapSumX(L.permThresh)
+      pen.save()
+      pen.strokeStyle = rgba(INK, 0.78)
+      pen.lineWidth = 1.25
+      pen.setLineDash([2.5, 2])
+      pen.beginPath()
+      pen.moveTo(permX, cy - barH / 2 - 3)
+      pen.lineTo(permX, cy + barH / 2 + 3)
+      pen.stroke()
+      pen.restore()
+    })
+
+    // 수직 0선 위쪽 덮어쓰기 (선명하게) 및 Σr 축 눈금 (0, 40)
+    pen.strokeStyle = rgba(INK, 0.45)
+    pen.lineWidth = 1
+    pen.beginPath()
+    pen.moveTo(zeroX, p2.rowY)
+    pen.lineTo(zeroX, p2.rowY + 9 * p2.rowH)
+    pen.stroke()
+    txt(pen, '0', zeroX, p2.ventY, { size: 11, weight: 400, align: 'center', color: [84, 102, 104] })
+    txt(pen, '40', mapSumX(40), p2.ventY, { size: 11, weight: 400, align: 'center', color: [84, 102, 104] })
+
+    // CPi 보라색 고정 테두리 (24.7초 이후 계속 유지)
+    if (ls.cpiLocked > 0) {
+      const cpiY = p2.rowY + 3 * p2.rowH
+      pen.save()
+      pen.strokeStyle = rgba(PURPLE, ls.cpiLocked)
+      pen.lineWidth = 2.0
+      pen.beginPath()
+      pen.roundRect(c2.x + (N ? 5 : 7), cpiY, c2.w - (N ? 10 : 14), p2.rowH, 4)
+      pen.stroke()
+      pen.restore()
+    }
+
+    // 하단 2줄 안내
+    const noteX = c2.x + (N ? 8 : 10)
+    txt(pen, 'CPi = 성체 L5–6 projection neuron', noteX, p2.note1Y, { size: 11, weight: 600, color: PURPLE })
+    pen.save()
+    pen.strokeStyle = rgba(INK, 0.85)
+    pen.lineWidth = 1.4
+    pen.setLineDash([2.5, 2])
+    pen.beginPath()
+    pen.moveTo(noteX + 3, p2.note2Y - 9)
+    pen.lineTo(noteX + 3, p2.note2Y + 2)
+    pen.stroke()
+    pen.restore()
+    txt(pen, '층별 permutation 기준 (보정 P = 0.05)', noteX + 10, p2.note2Y, { size: 11, weight: 400, color: INK })
+    pen.restore()
+  }
+
+  /* ---- 하단 범례 ---- */
+  function paintLegend(pen) {
+    const { N, W, legY1, legY2 } = P
+    const itemCircle = (x, y, fill, stroke, label) => {
+      pen.beginPath()
+      pen.arc(x + 5, y - 3.5, 4.5, 0, TAU)
+      pen.fillStyle = fill
+      pen.fill()
+      if (stroke) {
+        pen.strokeStyle = stroke
+        pen.lineWidth = 1.1
+        pen.stroke()
+      }
+      txt(pen, label, x + 14, y, { size: 11, weight: 400 })
+    }
+    const itemDiamond = (x, y, label) => {
+      diamond(pen, x + 5, y - 3.5, 5.2)
+      pen.fillStyle = rgba(PASD)
+      pen.fill()
+      pen.strokeStyle = rgba(INK, 0.9)
+      pen.lineWidth = 1
+      pen.stroke()
+      txt(pen, label, x + 14, y, { size: 11, weight: 400 })
+    }
+    const itemSquare = (x, y, label) => {
+      pen.fillStyle = rgba(PURPLE, 0.92)
+      pen.fillRect(x, y - 8, 9, 9)
+      txt(pen, label, x + 13, y, { size: 11, weight: 600, color: PURPLE })
+    }
+
+    if (!N) {
+      itemCircle(16, legY1, rgba(INK), null, 'seed 유전자')
+      itemDiamond(106, legY1, 'pASD 후보')
+      itemCircle(190, legY1, '#FFFFFF', '#6E8082', '배경 유전자')
+      itemSquare(278, legY1, '유의한 수렴 (창 3–5, 4–6 / CPi)')
+      txt(pen, '도형 하나가 유전자 하나', W - 16, legY1, { size: 11, weight: 400, align: 'right', color: [84, 102, 104] })
+    } else {
+      itemCircle(12, legY1, rgba(INK), null, 'seed 유전자')
+      itemDiamond(104, legY1, 'pASD 후보')
+      itemCircle(194, legY1, '#FFFFFF', '#6E8082', '배경 유전자')
+      itemSquare(12, legY2, '유의 수렴 (3–5, 4–6 / CPi)')
+      txt(pen, '도형 하나가 유전자 하나', W - 12, legY2, { size: 11, weight: 400, align: 'right', color: [84, 102, 104] })
+    }
+  }
+
+  /* ---- 메인 그리기 ---- */
+  function paint(pen, time) {
+    const { N, W, H } = P
+    pen.globalAlpha = 1
+    pen.setLineDash([])
+    pen.fillStyle = BG
+    pen.fillRect(0, 0, W, H)
+
+    const ws = winState(time)
+    const ls = layerState(time)
+
+    // 상단 헤더 (0-35초 고정)
+    if (!N) {
+      txt(pen, '인간 대뇌 피질 발달 (PFC-MSC, 태아 15–21 PCW 층)', 14, 25, { size: 13, weight: 700 })
+      txt(pen, '모의 데이터', W - 14, 25, { size: 12, weight: 400, align: 'right', color: [84, 102, 104] })
+    } else {
+      txt(pen, '인간 대뇌 피질 발달 (PFC-MSC, 15–21 PCW)', 10, 22, { size: 12, weight: 700 })
+      let status = '발달 시기 창 훑기'
+      if (time >= 4.5 && time < 19.2) status = `창 ${windows[ws.active].label} (${windows[ws.active].age})`
+      else if (time >= 19.2 && time < 21.5) status = '시기 3–5 네트워크 고정'
+      else if (time >= 21.5 && time < 29.6) status = `태아 피질 층 확인: ${layers[ls.active].name}`
+      else if (time >= 29.6) status = '수렴: 시기 3–5, CPi (L5–6)'
+      txt(pen, status, 10, 40, { size: 11, weight: 600, color: time >= 29.6 ? PURPLE : TEAL })
+      txt(pen, '모의 데이터', W - 10, 40, { size: 11, weight: 400, align: 'right', color: [84, 102, 104] })
+    }
+
+    paintPart1(pen, time, ws, ls)
+    paintPart2(pen, time, ls)
+    paintLegend(pen)
+  }
+
+  conceptAnimation({
+    seconds: END,
+    size: ({ narrow }) => (narrow ? [350, 904] : [722, 560]),
+    setup,
+    paint,
+    caption(time) {
+      if (time < 4.5) return '인간 PFC-MSC 15개 시기의 모의 발현이다. Seed 3개와 pASD 후보 8개는 높아지는 시기가 다르다.'
+      if (time < 9.5) return '세 시기 폭의 창을 옮기며 창 안에서 |r| ≥ 0.7인 유전자로 네트워크를 만든다. 이른 창은 유의 기준을 넘지 못한다.'
+      if (time < 15.5) return '창이 태아 중기 3–5와 4–6에 닿으면 seed 유전자와 pASD 후보가 함께 오르내리며 모인다. 두 창만 유의 기준을 넘는다.'
+      if (time < 20.0) return '출생 전후와 성인기 창은 궤적이 갈라져 배경 유전자가 주로 모인다. 가장 강한 3–5 네트워크를 고정한다.'
+      if (time < 24.5) return '시기 3–5 유전자는 IZ, SP, CPi, CPo에 넓게 발현한다. VZ부터 층마다 쌍별 연결을 잰다.'
+      if (time < 30.5) return 'CPi에서만 네트워크 유전자 쌍이 함께 오르내려 연결 강도가 permutation 기준을 넘는다. CPo는 발현이 높아도 연결이 약하다.'
+      return '정점이 다른 위험 유전자가 태아 중기 PFC-MSC와 CPi co-expression network로 수렴한다.'
+    },
+    alt: () =>
+      '인간 PFC-MSC 15개 발달 시기의 모의 발현에서 정점이 서로 다른 seed 유전자 3개와 pASD 후보 8개 위로 3개 시기 창을 훑으면 태아 중기 3–5와 4–6 창에서만 co-expression network의 pASD 유의도가 Bonferroni 기준을 넘는다. 시기 3–5 네트워크를 수정 후 15~21주 태아 피질 9개 층에 적용하면 평균 발현은 IZ, SP, CPi, CPo에 넓게 높지만 층 내 쌍별 연결 강도 Σr은 성체 L5–6에 해당하는 CPi에서만 permutation 기준을 넘는다.',
+  })
+})()
+</script>
+</body>
+</html>
