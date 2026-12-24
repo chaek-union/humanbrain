@@ -17,6 +17,14 @@
 
 **그림 31-2. CHOOSE의 유도형 eCas9과 *ARID1B* perturbation의 세포 구성 변화.** (a) Lentivirus는 4-OHT에 반응하는 Cre(ERT2-Cre-ERT2), GFP, 한 유전자를 겨냥한 sgRNA 두 개를 함께 넣는다. hESC의 *AAVS1* locus에는 CAG promoter와 eCas9-dTomato 사이에 STOP 카세트가 있고 그 양쪽에 loxP(삼각형)가 있다. 4-OHT가 없으면 Cre는 cytoplasm(세포질)에 머물고 eCas9은 만들어지지 않는다(왼쪽 세포). Embryoid body 5일째에 4-OHT를 넣으면 Cre가 핵으로 들어가 STOP을 고리로 잘라 내고 eCas9과 dTomato가 발현된다(오른쪽 세포). eCas9 안의 흰 선은 sgRNA다. (b) eCas9이 켜진 붉은 세포는 켜지지 않은 회색 세포 사이에 흩어져 mosaic 오가노이드를 이룬다. Perturbation을 받은 세포는 120일째에 평균 21.8%였고 그림도 이 비율로 그렸다. 대조 gRNA를 지닌 세포가 같은 조직 안의 비교 기준이 된다. 오가노이드에는 dorsal telencephalon과 ventral telencephalon의 세포가 함께 있다. (c) *ARID1B* gRNA를 지닌 세포의 구성을 대조 gRNA를 지닌 세포와 비교했다. 아래로 향한 삼각형은 줄어든 세포 유형, 위로 향한 삼각형은 늘어난 세포 유형이다(CMH 검정, FDR < 0.05). Dorsal telencephalon에서는 IPC와 L5/6, L2/3 excitatory neuron(EN)이 줄었고 ventral telencephalon에서는 v-RGC와 분열 중인 ccv-RGC가 늘었다. 가는 화살표는 분화 방향이다(6장). 굵은 화살표는 *ARID1B* perturbation에서 v-RGC가 early OPC로 전환하는 확률이 높아졌음을 나타낸다. Early OPC의 수는 이 검정에서 비교하지 않았다. INP는 interneuron progenitor다. 세포의 배치는 모식이다. (Li et al. 2023의 Figure 1a, Figure 2c, Figure 4e를 바탕으로 다시 그림)
 
+<iframe src="../assets/animations/mosaic-organoid-clones.html" title="Mosaic 오가노이드의 클론 분화와 오가노이드 내 비교" loading="lazy" style="display:block;width:100%;height:658px;margin:1.5em 0 1em;border:0">
+
+![Mosaic 오가노이드의 클론 분화와 오가노이드 내 비교](../assets/animations/mosaic-organoid-clones.png)
+
+</iframe>
+
+위 장면은 인간 hESC로 만든 CHOOSE mosaic 오가노이드 두 개에서 서로 다른 gRNA를 가진 progenitor가 4개월 동안 클론으로 자라며 세포 구성이 달라지는 과정을 이분 분열 모형으로 계산한 모의 데이터다. 실제 CHOOSE에서 eCas9이 켜진 세포는 120일(4개월)째 평균 21.8%였고 이 장면에서는 그 비율에 맞춰 배양 5일 embryoid body의 약 22% 세포에서 eCas9이 켜지는 조건으로 설정했다. 같은 조직 안에서 non-targeting Control gRNA, 변화가 없는 모의 표적 유전자 X gRNA, *ARID1B* gRNA를 가진 progenitor들이 eCas9이 꺼진 세포들 사이에서 함께 자란다. 같은 조건으로 키워도 오가노이드 1은 dorsal 우세, 오가노이드 2는 ventral 우세로 바탕 비율이 크게 달라지므로 서로 다른 오가노이드의 단순 비율을 바로 비교하면 오가노이드 1의 *ARID1B*(dorsal 6/14)와 오가노이드 2의 Control gRNA(dorsal 7/15)가 비슷하게 보여 효과가 가려진다. 4개월째에 eCas9이 켜진 세포를 gRNA별로 모아 같은 오가노이드 안의 Control gRNA와 비교하고 여러 층의 결과를 합치는 CMH 방법으로 정리하면 바탕 편차가 사라져 유전자 X는 0 부근에 남고 *ARID1B*에서만 dorsal IPC와 L5/6, L2/3 excitatory neuron의 감소 및 ventral v-RGC(분열 중인 ccv-RGC 포함)의 증가가 일관되게 드러난다. 실제 연구에서는 36개 자폐스펙트럼장애 유전자와 Control gRNA를 섞은 여러 오가노이드 배치와 시퀀싱 라이브러리에 걸쳐 CMH 검정을 적용했고 각 세포가 heterozygous인지 homozygous인지는 알 수 없었으며 L4 excitatory neuron은 유의한 변화가 없었고 early OPC는 전환 확률 분석에서 따로 측정했다(Li et al. 2023).
+
 
 # 어셈블로이드의 interneuron generation 스크린과 migration 스크린
 

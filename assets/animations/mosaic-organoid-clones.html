@@ -1,0 +1,1601 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mosaic 오가노이드의 클론 분화와 오가노이드 내 비교</title>
+</head>
+<body>
+<noscript><img src="mosaic-organoid-clones.png" alt="인간 hESC mosaic 오가노이드 두 개에서 서로 다른 gRNA 클론의 세포 구성이 갈라지고 오가노이드 내 비교(CMH)로 ARID1B 효과가 드러나는 과정" style="width:100%"></noscript>
+<script src="player.js"></script>
+<script>
+/*
+ * 31장. CHOOSE mosaic 오가노이드의 클론 분화와 오가노이드 내 비교(CMH).
+ *
+ * 인간 hESC로 만든 배양 5일 embryoid body 두 개에 4-OHT를 넣어 약 22% progenitor에서 eCas9을 켠 뒤
+ * 4개월 동안 두 차례의 이분 분열(Wave 1, Wave 2)과 분화를 거쳐 세포 구성이 갈라지는 과정을 모의 데이터로 그린다.
+ * 모든 세포 계보(Mulberry32 씨앗 347, 146), gRNA별 다섯 세포 유형 집계, 오가노이드 내 층화 CMH log2 OR은
+ * 아래 코드에서 직접 계산하며 화면의 모든 요소는 재생 시각 time만으로 결정된다.
+ */
+(() => {
+  const { clamp, mix, phase, seeded } = motion
+  const TAU = Math.PI * 2
+  const END = 35
+
+  // 공용 색 규약 (animation/index.md, config/figure_colors.tsv, part7/chapter31/colors.tsv)
+  const BG = '#e9eeee'
+  const INK = [38, 56, 58]
+  const TEAL = [45, 106, 106]
+  const YELLOW = [255, 205, 72]
+  const EB_FILL = [232, 236, 239]
+  const DORSAL_TINT = [253, 226, 200]
+  const VENTRAL_TINT = [227, 222, 242]
+  const PLURI = [122, 106, 158]
+  const OFF_FILL = [207, 207, 207]
+  const OFF_STROKE = [169, 180, 182]
+
+  const CELL_TYPES = [
+    { key: 'dRGC', label: 'Dorsal RGC', rgb: [0, 160, 135], striped: false, region: 'dorsal' },
+    { key: 'dIPC', label: 'Dorsal IPC', rgb: [230, 159, 0], striped: false, region: 'dorsal' },
+    { key: 'EN', label: 'L5/6, L2/3 EN', rgb: [230, 75, 53], striped: false, region: 'dorsal' },
+    { key: 'vRGC', label: 'v-RGC', rgb: [0, 160, 135], striped: true, region: 'ventral' },
+    { key: 'INP', label: 'INP / Interneuron', rgb: [60, 84, 136], striped: false, region: 'ventral' },
+  ]
+  const TYPE_MAP = Object.fromEntries(CELL_TYPES.map((t, idx) => [t.key, { ...t, idx }]))
+
+  const GRNAS = [
+    { key: 'Control', label: 'Control', shape: 'circle', italic: false },
+    { key: 'GeneX', label: '유전자 X', shape: 'triangle', italic: false },
+    { key: 'ARID1B', label: 'ARID1B', shape: 'diamond', italic: true },
+  ]
+
+  const rgba = ([r, g, b], a = 1) => `rgba(${r},${g},${b},${a})`
+  const mixRgb = (a, b, t) => [Math.round(mix(a[0], b[0], t)), Math.round(mix(a[1], b[1], t)), Math.round(mix(a[2], b[2], t))]
+
+  /* ---- 2파동 이분 분열 확률 모형 (Mulberry32 씨앗 347, 146) ---- */
+
+  function stepW1(type, grna, r) {
+    if (type === 'dRGC') {
+      if (grna === 'ARID1B') return r < 0.20 ? ['dRGC', 'dIPC'] : r < 0.25 ? ['dRGC', 'dRGC'] : ['dRGC']
+      return r < 0.75 ? ['dRGC', 'dIPC'] : r < 0.85 ? ['dRGC', 'dRGC'] : ['dRGC']
+    }
+    if (type === 'vRGC') {
+      if (grna === 'ARID1B') return r < 0.30 ? ['vRGC', 'INP'] : ['vRGC', 'vRGC']
+      return r < 0.60 ? ['vRGC', 'INP'] : r < 0.75 ? ['vRGC', 'vRGC'] : ['vRGC']
+    }
+    return [type]
+  }
+
+  function stepW2(type, grna, r) {
+    if (type === 'dRGC') {
+      if (grna === 'ARID1B') return r < 0.15 ? ['dRGC', 'dIPC'] : ['dRGC']
+      return r < 0.60 ? ['dRGC', 'dIPC'] : ['dRGC']
+    }
+    if (type === 'dIPC') return r < 0.50 ? ['EN', 'EN'] : ['dIPC', 'EN']
+    if (type === 'vRGC') {
+      if (grna === 'ARID1B') return r < 0.50 ? ['vRGC', 'INP'] : r < 0.95 ? ['vRGC', 'vRGC'] : ['vRGC']
+      return r < 0.55 ? ['vRGC', 'INP'] : r < 0.65 ? ['vRGC', 'vRGC'] : ['vRGC']
+    }
+    if (type === 'INP') return r < 0.25 ? ['INP', 'INP'] : ['INP']
+    return [type]
+  }
+
+  /** 오가노이드 경계선: 정규화 반지름 1 기준 dorsal/ventral 완만한 경계 */
+  const divY = (divBase, u) => divBase + 0.045 * Math.sin(u * 2.3)
+
+  function insideCompartment(u, v, region, divBase, rMax, margin) {
+    if (Math.hypot(u, v) > rMax) return false
+    const dy = divY(divBase, u)
+    return region === 'dorsal' ? v <= dy - margin : v >= dy + margin
+  }
+
+  function clampToCompartment(p, region, divBase, rMax, margin) {
+    const dy = divY(divBase, p.u)
+    if (region === 'dorsal' && p.v > dy - margin) p.v = dy - margin
+    if (region === 'ventral' && p.v < dy + margin) p.v = dy + margin
+    const d = Math.hypot(p.u, p.v)
+    if (d > rMax) {
+      p.u = (p.u / d) * rMax
+      p.v = (p.v / d) * rMax
+      const dy2 = divY(divBase, p.u)
+      if (region === 'dorsal' && p.v > dy2 - margin) p.v = dy2 - margin
+      if (region === 'ventral' && p.v < dy2 + margin) p.v = dy2 + margin
+    }
+  }
+
+  function simulateOrganoid(cfg) {
+    const rand = seeded(cfg.seed)
+    const roots = []
+    let nextId = 0
+
+    // Order B: gRNA별 Wave 0 -> Wave 1 -> Wave 2, 이어 eCas9 off Wave 0 -> Wave 1 -> Wave 2
+    for (const g of GRNAS) {
+      const w0 = []
+      for (let i = 0; i < cfg.dOn; i++) w0.push({ id: nextId++, cloneIdx: i, grna: g.key, region: 'dorsal', type0: 'dRGC', w1: [] })
+      for (let i = 0; i < cfg.vOn; i++) w0.push({ id: nextId++, cloneIdx: cfg.dOn + i, grna: g.key, region: 'ventral', type0: 'vRGC', w1: [] })
+      const flatW1 = []
+      for (const r0 of w0) {
+        const res = stepW1(r0.type0, g.key, rand())
+        r0.divW1 = res.length === 2
+        r0.symW1 = res.length === 2 && res[0] === 'vRGC' && res[1] === 'vRGC'
+        res.forEach((t, k) => {
+          const n1 = { root: r0, branch: k, type1: t, w2: [] }
+          r0.w1.push(n1)
+          flatW1.push(n1)
+        })
+      }
+      for (const n1 of flatW1) {
+        const res = stepW2(n1.type1, g.key, rand())
+        n1.divW2 = res.length === 2
+        n1.symW2 = res.length === 2 && res[0] === 'vRGC' && res[1] === 'vRGC'
+        res.forEach((t, k) => {
+          n1.w2.push({ root: n1.root, n1, branch: k, type2: t })
+        })
+      }
+      roots.push(...w0)
+    }
+
+    const offRoots = []
+    for (let i = 0; i < cfg.dOff + cfg.vOff; i++) {
+      offRoots.push({ id: nextId++, region: i < cfg.dOff ? 'dorsal' : 'ventral', w1: [] })
+    }
+    const offFlatW1 = []
+    for (const r0 of offRoots) {
+      const div = rand() < 0.68
+      r0.divW1 = div
+      const count = div ? 2 : 1
+      for (let k = 0; k < count; k++) {
+        const n1 = { root: r0, branch: k, w2: [] }
+        r0.w1.push(n1)
+        offFlatW1.push(n1)
+      }
+    }
+    for (const n1 of offFlatW1) {
+      const div = rand() < 0.52
+      n1.divW2 = div
+      const count = div ? 2 : 1
+      for (let k = 0; k < count; k++) n1.w2.push({ root: n1.root, n1, branch: k })
+    }
+
+    // 최종 4개월 집계(gRNA별 5개 세포 유형)
+    const counts = {}
+    const dorsalStats = {}
+    for (const g of GRNAS) {
+      const arr = [0, 0, 0, 0, 0]
+      let tot = 0
+      for (const r0 of roots) {
+        if (r0.grna !== g.key) continue
+        for (const n1 of r0.w1) {
+          for (const n2 of n1.w2) {
+            arr[TYPE_MAP[n2.type2].idx]++
+            tot++
+          }
+        }
+      }
+      counts[g.key] = arr
+      const dSum = arr[0] + arr[1] + arr[2]
+      dorsalStats[g.key] = { d: dSum, tot, ratio: dSum / tot }
+    }
+
+    // 공간 배치 전용 독립 난수(확률 모형 수열과 완전히 분리)
+    const lay = seeded(cfg.seed * 31 + 17)
+    const divBase = cfg.divBase
+
+    // 1. eCas9 on 클론 앵커 배치
+    const anchors = []
+    const preset = cfg.presetAnchors || {}
+    for (const r0 of roots) {
+      const key = `${r0.grna}:${r0.cloneIdx}`
+      const finalSize = r0.w1.reduce((s, n1) => s + n1.w2.length, 0)
+      r0.finalSize = finalSize
+      if (preset[key]) {
+        r0.au = preset[key][0]
+        r0.av = preset[key][1]
+        anchors.push(r0)
+        continue
+      }
+      // Farthest-point candidate sampling within compartment
+      let best = null
+      for (let k = 0; k < 90; k++) {
+        const ang = lay() * TAU
+        const rad = Math.sqrt(lay()) * 0.78
+        const u = rad * Math.cos(ang)
+        const v = rad * Math.sin(ang)
+        if (!insideCompartment(u, v, r0.region, divBase, 0.78, 0.13)) continue
+        let clearance = 9
+        for (const a of anchors) {
+          const need = 0.045 * Math.sqrt(a.finalSize + finalSize)
+          clearance = Math.min(clearance, Math.hypot(u - a.au, v - a.av) - need)
+        }
+        if (!best || clearance > best.clearance) best = { u, v, clearance }
+      }
+      r0.au = best ? best.u : 0
+      r0.av = best ? best.v : r0.region === 'dorsal' ? -0.4 : 0.4
+      anchors.push(r0)
+    }
+
+    // 2. 최종 Wave 2 세포 초기 좌표(클론 앵커 주변 국소 군집)
+    const onLeaves = []
+    for (const r0 of roots) {
+      const leaves = []
+      for (const n1 of r0.w1) for (const n2 of n1.w2) leaves.push(n2)
+      const baseAng = lay() * TAU
+      const m = leaves.length
+      leaves.forEach((n2, idx) => {
+        const step = m === 1 ? 0 : 0.095
+        const ang = baseAng + (idx * TAU) / Math.max(1, m)
+        n2.u = r0.au + step * Math.cos(ang)
+        n2.v = r0.av + step * Math.sin(ang)
+        clampToCompartment(n2, r0.region, divBase, 0.86, 0.095)
+        onLeaves.push(n2)
+      })
+    }
+
+    // 3. eCas9 on 최종 세포 비겹침 및 클론 응집 완화(180회 결정적 반복)
+    const MIN_ON_DIST = 0.172
+    const isolatedKeys = new Set(cfg.isolatedClones || [])
+    for (let iter = 0; iter < 200; iter++) {
+      // 클론 내 부드러운 응집력(강조 클론은 특히 정돈된 무리 유지)
+      for (const r0 of roots) {
+        const leaves = []
+        for (const n1 of r0.w1) for (const n2 of n1.w2) leaves.push(n2)
+        const key = `${r0.grna}:${r0.cloneIdx}`
+        const isIso = isolatedKeys.has(key)
+        if (leaves.length >= 2) {
+          let cu = 0, cv = 0
+          for (const n2 of leaves) { cu += n2.u; cv += n2.v }
+          cu /= leaves.length
+          cv /= leaves.length
+          const pull = isIso ? 0.08 : 0.035
+          for (const n2 of leaves) {
+            n2.u += (cu - n2.u) * pull
+            n2.v += (cv - n2.v) * pull
+          }
+        }
+        // 강조 클론 앵커 쪽 복원력
+        if (preset[key]) {
+          let cu = 0, cv = 0
+          for (const n2 of leaves) { cu += n2.u; cv += n2.v }
+          cu /= leaves.length; cv /= leaves.length
+          const anchorPull = isIso ? 0.12 : 0.045
+          for (const n2 of leaves) {
+            n2.u += (preset[key][0] - cu) * anchorPull
+            n2.v += (preset[key][1] - cv) * anchorPull
+          }
+        }
+      }
+      // 모든 eCas9 on 쌍 간 비겹침 반발(대표 강조 클론 주위에는 여유 간격 확보)
+      for (let i = 0; i < onLeaves.length; i++) {
+        const a = onLeaves[i]
+        const aIso = isolatedKeys.has(`${a.root.grna}:${a.root.cloneIdx}`)
+        for (let j = i + 1; j < onLeaves.length; j++) {
+          const b = onLeaves[j]
+          const bIso = isolatedKeys.has(`${b.root.grna}:${b.root.cloneIdx}`)
+          const sameClone = a.root === b.root
+          let minD = sameClone ? 0.162 : MIN_ON_DIST
+          if (!sameClone && (aIso || bIso)) minD = 0.275
+          let dx = b.u - a.u
+          let dy = b.v - a.v
+          let d = Math.hypot(dx, dy)
+          if (d < 1e-4) { dx = 0.01; dy = 0.01; d = Math.hypot(dx, dy) }
+          if (d < minD) {
+            const push = (minD - d) * 0.52
+            const nx = (dx / d) * push
+            const ny = (dy / d) * push
+            const aW = !sameClone && aIso && !bIso ? 0.15 : !sameClone && !aIso && bIso ? 0.85 : 0.5
+            const bW = 1 - aW
+            a.u -= nx * (aW * 2); a.v -= ny * (aW * 2)
+            b.u += nx * (bW * 2); b.v += ny * (bW * 2)
+          }
+        }
+      }
+      for (const n2 of onLeaves) clampToCompartment(n2, n2.root.region, divBase, 0.86, 0.095)
+    }
+
+    // 4. Wave 1 및 Wave 0 좌표를 딸세포 중심에서 역산(자연스러운 국소 분열 이동)
+    for (const r0 of roots) {
+      let ru = 0, rv = 0
+      for (const n1 of r0.w1) {
+        let su = 0, sv = 0
+        for (const n2 of n1.w2) { su += n2.u; sv += n2.v }
+        n1.u1 = su / n1.w2.length
+        n1.v1 = sv / n1.w2.length
+        ru += n1.u1
+        rv += n1.v1
+        // Wave 2 분열 시점(오가노이드 1 dorsal은 10.4초 이전, 전체는 11.4초 이전 완료)
+        n1.tW2 = r0.region === 'dorsal' ? 9.2 + lay() * 0.65 : 9.5 + lay() * 1.15
+      }
+      const tmp = { u: ru / r0.w1.length, v: rv / r0.w1.length }
+      clampToCompartment(tmp, r0.region, divBase, 0.82, 0.09)
+      r0.u0 = tmp.u
+      r0.v0 = tmp.v
+      r0.tW1 = r0.symW1 ? 6.2 + lay() * 1.1 : 6.0 + lay() * 1.6
+    }
+
+    // 5. eCas9 off 최종 세포 배치(on 세포와 겹치지 않도록 부드럽게 분산)
+    const offLeaves = []
+    for (const r0 of offRoots) {
+      let au = 0, av = 0
+      for (let k = 0; k < 40; k++) {
+        const ang = lay() * TAU
+        const rad = Math.sqrt(lay()) * 0.88
+        const u = rad * Math.cos(ang)
+        const v = rad * Math.sin(ang)
+        if (insideCompartment(u, v, r0.region, divBase, 0.89, 0.05)) { au = u; av = v; break }
+      }
+      for (const n1 of r0.w1) {
+        for (const n2 of n1.w2) {
+          const ang = lay() * TAU
+          n2.u = au + 0.04 * Math.cos(ang)
+          n2.v = av + 0.04 * Math.sin(ang)
+          clampToCompartment(n2, r0.region, divBase, 0.91, 0.045)
+          offLeaves.push(n2)
+        }
+      }
+    }
+    for (let iter = 0; iter < 55; iter++) {
+      for (let i = 0; i < offLeaves.length; i++) {
+        const a = offLeaves[i]
+        for (let j = i + 1; j < offLeaves.length; j++) {
+          const b = offLeaves[j]
+          let dx = b.u - a.u, dy = b.v - a.v
+          let d = Math.hypot(dx, dy)
+          if (d < 0.068) {
+            if (d < 1e-4) { dx = 0.01; dy = 0; d = 0.01 }
+            const push = (0.068 - d) * 0.45
+            a.u -= (dx / d) * push; a.v -= (dy / d) * push
+            b.u += (dx / d) * push; b.v += (dy / d) * push
+          }
+        }
+        for (const o of onLeaves) {
+          let dx = a.u - o.u, dy = a.v - o.v
+          let d = Math.hypot(dx, dy)
+          if (d < 0.105) {
+            if (d < 1e-4) { dx = 0.01; dy = 0; d = 0.01 }
+            const push = (0.105 - d) * 0.6
+            a.u += (dx / d) * push; a.v += (dy / d) * push
+          }
+        }
+        clampToCompartment(a, a.root.region, divBase, 0.91, 0.045)
+      }
+    }
+    for (const r0 of offRoots) {
+      let ru = 0, rv = 0
+      for (const n1 of r0.w1) {
+        let su = 0, sv = 0
+        for (const n2 of n1.w2) { su += n2.u; sv += n2.v }
+        n1.u1 = su / n1.w2.length
+        n1.v1 = sv / n1.w2.length
+        ru += n1.u1; rv += n1.v1
+        n1.tW2 = 9.2 + lay() * 1.8
+      }
+      r0.u0 = ru / r0.w1.length
+      r0.v0 = rv / r0.w1.length
+      r0.tW1 = 5.9 + lay() * 2.0
+    }
+
+    return { ...cfg, roots, offRoots, onLeaves, offLeaves, counts, dorsalStats }
+  }
+
+  const ORGANOIDS = [
+    simulateOrganoid({
+      name: '오가노이드 1',
+      bias: 'dorsal 우세',
+      seed: 347,
+      dOn: 4, vOn: 2, dOff: 43, vOff: 21,
+      divBase: 0.265,
+      presetAnchors: {
+        'Control:0': [-0.40, -0.36],
+        'ARID1B:0': [0.36, -0.36],
+      },
+      isolatedClones: ['Control:0', 'ARID1B:0'],
+    }),
+    simulateOrganoid({
+      name: '오가노이드 2',
+      bias: 'ventral 우세',
+      seed: 146,
+      dOn: 2, vOn: 4, dOff: 21, vOff: 43,
+      divBase: -0.265,
+      presetAnchors: {
+        'ARID1B:4': [0.04, 0.36],
+        'ARID1B:3': [-0.52, 0.16],
+        'ARID1B:5': [0.50, 0.18],
+      },
+      isolatedClones: ['ARID1B:4'],
+    }),
+  ]
+
+  // 오가노이드 내 층화 CMH log2 OR 코드 계산
+  const CMH = {}
+  for (const gKey of ['GeneX', 'ARID1B']) {
+    CMH[gKey] = CELL_TYPES.map((_, i) => {
+      let num = 0, den = 0
+      for (const org of ORGANOIDS) {
+        const a = org.counts[gKey][i]
+        const b = org.counts[gKey].reduce((s, v) => s + v, 0) - a
+        const c = org.counts.Control[i]
+        const d = org.counts.Control.reduce((s, v) => s + v, 0) - c
+        const n = a + b + c + d
+        num += (a * d) / n
+        den += (b * c) / n
+      }
+      return Math.log2(num / den)
+    })
+  }
+
+  // 시각에 따른 오가노이드 세포 상태 계산(time만으로 완전히 결정)
+  function evalOrganoidCells(org, time) {
+    const onCells = []
+    let onCount = 0
+    const diffP = phase(time, 4.8, 5.9) // 미분화 -> dRGC / v-RGC 분화 진행도
+    for (const r0 of org.roots) {
+      const dur1 = r0.symW1 ? 1.2 : 0.9
+      const split1 = r0.symW1 ? 0.55 : 0.44
+      const p1 = r0.divW1 ? phase(time, r0.tW1, r0.tW1 + dur1) : 0
+      if (!r0.divW1 || p1 < split1) {
+        const n1 = r0.w1[0]
+        const p2 = !r0.divW1 && n1.divW2 ? phase(time, n1.tW2, n1.tW2 + 0.9) : 0
+        if (!r0.divW1 && n1.divW2 && p2 >= 0.44) {
+          // Wave 1 미분열, Wave 2 분열 완료 이후
+          const sep = phase(p2, 0.44, 1.0)
+          for (const n2 of n1.w2) {
+            onCells.push({
+              root: r0, grna: r0.grna, region: r0.region,
+              u: mix(n1.u1, n2.u, sep), v: mix(n1.v1, n2.v, sep),
+              type: n2.type2, prevType: n1.type1, typeMix: sep, diffP,
+              dividing: 0, symDiv: false,
+            })
+            onCount++
+          }
+        } else {
+          const divAmt = r0.divW1 ? phase(p1, 0.0, split1) : (!r0.divW1 && n1.divW2 ? phase(p2, 0.0, 0.44) : 0)
+          const sym = r0.divW1 ? r0.symW1 : (!r0.divW1 && n1.divW2 ? n1.symW2 : false)
+          const u = !r0.divW1 && !n1.divW2 ? mix(r0.u0, n1.w2[0].u, phase(time, 9.0, 10.4)) : r0.u0
+          const v = !r0.divW1 && !n1.divW2 ? mix(r0.v0, n1.w2[0].v, phase(time, 9.0, 10.4)) : r0.v0
+          const finalT = !r0.divW1 && !n1.divW2 ? n1.w2[0].type2 : r0.type0
+          onCells.push({
+            root: r0, grna: r0.grna, region: r0.region,
+            u, v, type: finalT, prevType: r0.type0, typeMix: phase(time, 9.0, 10.2), diffP,
+            dividing: divAmt, symDiv: sym,
+          })
+          onCount++
+        }
+      } else {
+        // Wave 1 분열 이후 두 딸세포
+        const sep1 = phase(p1, split1, 1.0)
+        for (const n1 of r0.w1) {
+          const dur2 = n1.symW2 ? 1.15 : 0.85
+          const split2 = n1.symW2 ? 0.52 : 0.42
+          const p2 = n1.divW2 ? phase(time, n1.tW2, n1.tW2 + dur2) : 0
+          if (!n1.divW2 || p2 < split2) {
+            const bu = mix(r0.u0, n1.u1, sep1)
+            const bv = mix(r0.v0, n1.v1, sep1)
+            const divAmt = n1.divW2 ? phase(p2, 0.0, split2) : 0
+            onCells.push({
+              root: r0, grna: r0.grna, region: r0.region,
+              u: bu, v: bv, type: n1.type1, prevType: r0.type0, typeMix: sep1, diffP,
+              dividing: divAmt, symDiv: n1.divW2 ? n1.symW2 : false,
+            })
+            onCount++
+          } else {
+            const sep2 = phase(p2, split2, 1.0)
+            for (const n2 of n1.w2) {
+              onCells.push({
+                root: r0, grna: r0.grna, region: r0.region,
+                u: mix(n1.u1, n2.u, sep2), v: mix(n1.v1, n2.v, sep2),
+                type: n2.type2, prevType: n1.type1, typeMix: sep2, diffP,
+                dividing: 0, symDiv: false,
+              })
+              onCount++
+            }
+          }
+        }
+      }
+    }
+
+    const offCells = []
+    for (const r0 of org.offRoots) {
+      const p1 = r0.divW1 ? phase(time, r0.tW1, r0.tW1 + 0.7) : 0
+      if (!r0.divW1 || p1 < 0.45) {
+        const n1 = r0.w1[0]
+        const p2 = !r0.divW1 && n1.divW2 ? phase(time, n1.tW2, n1.tW2 + 0.7) : 0
+        if (!r0.divW1 && n1.divW2 && p2 >= 0.45) {
+          const sep = phase(p2, 0.45, 1.0)
+          for (const n2 of n1.w2) offCells.push({ u: mix(n1.u1, n2.u, sep), v: mix(n1.v1, n2.v, sep) })
+        } else {
+          offCells.push({ u: r0.u0, v: r0.v0 })
+        }
+      } else {
+        const sep1 = phase(p1, 0.45, 1.0)
+        for (const n1 of r0.w1) {
+          const p2 = n1.divW2 ? phase(time, n1.tW2, n1.tW2 + 0.7) : 0
+          if (!n1.divW2 || p2 < 0.45) {
+            offCells.push({ u: mix(r0.u0, n1.u1, sep1), v: mix(r0.v0, n1.v1, sep1) })
+          } else {
+            const sep2 = phase(p2, 0.45, 1.0)
+            for (const n2 of n1.w2) offCells.push({ u: mix(n1.u1, n2.u, sep2), v: mix(n1.v1, n2.v, sep2) })
+          }
+        }
+      }
+    }
+    return { onCells, offCells, onCount, totalCount: onCount + offCells.length }
+  }
+
+  /* ---- 배치 ---- */
+
+  let P
+  function setup(view) {
+    const { narrow, font } = view
+    if (!narrow) {
+      P = {
+        narrow: false, font, W: 722, H: 558,
+        topCard: { x: 12, y: 36, w: 698, h: 224 },
+        orgs: [
+          { cx: 186, cy: 151, r0: 24, r1: 42, r2: 66, labelSide: 'left' },
+          { cx: 536, cy: 151, r0: 24, r1: 42, r2: 66, labelSide: 'right' },
+        ],
+        compCard: { x: 12, y: 268, w: 394, h: 228, padX: 10, nameW: 74, brkW: 22, barW: 222, fracW: 56 },
+        cmhCard: { x: 418, y: 268, w: 292, h: 228, padX: 10, nameW: 106, plotW: 166 },
+        legendCard: { x: 12, y: 504, w: 698, h: 48 },
+        cellOffR: 1.6, cellOffLw: 0.6,
+        cellCircleR: 3.8, cellTriR: 4.8, cellDiaR: 4.8, cellOnLw: 1.4,
+      }
+    } else {
+      P = {
+        narrow: true, font, W: 350, H: 948,
+        topCard: { x: 8, y: 50, w: 334, h: 322 },
+        orgs: [
+          { cx: 82, cy: 146, r0: 22, r1: 39, r2: 60, infoX: 156, topY: 96 },
+          { cx: 82, cy: 296, r0: 22, r1: 39, r2: 60, infoX: 156, topY: 246 },
+        ],
+        compCard: { x: 8, y: 380, w: 334, h: 236, padX: 8, nameW: 70, brkW: 20, barW: 176, fracW: 52 },
+        cmhCard: { x: 8, y: 624, w: 334, h: 228, padX: 8, nameW: 106, plotW: 212 },
+        legendCard: { x: 8, y: 860, w: 334, h: 80 },
+        cellOffR: 1.4, cellOffLw: 0.5,
+        cellCircleR: 3.5, cellTriR: 4.4, cellDiaR: 4.4, cellOnLw: 1.3,
+      }
+    }
+  }
+
+  /* ---- 그리기 도우미 ---- */
+
+  function setFont(pen, size, weight = 400, italic = false) {
+    pen.font = `${italic ? 'italic ' : ''}${weight} ${size}px ${P.font}`
+  }
+
+  function drawText(pen, x, y, str, { size = 11.5, weight = 400, italic = false, color = INK, alpha = 1, align = 'left' } = {}) {
+    if (alpha <= 0) return
+    setFont(pen, size, weight, italic)
+    pen.textAlign = align
+    pen.textBaseline = 'alphabetic'
+    pen.fillStyle = rgba(color, alpha)
+    pen.fillText(str, x, y)
+  }
+
+  function drawCard(pen, x, y, w, h, r = 6, fill = '#ffffff') {
+    pen.save()
+    pen.shadowColor = 'rgba(28,52,56,0.16)'
+    pen.shadowBlur = 8
+    pen.shadowOffsetY = 2
+    pen.fillStyle = fill
+    pen.beginPath()
+    pen.roundRect(x, y, w, h, r)
+    pen.fill()
+    pen.restore()
+  }
+
+  function drawPill(pen, x, y, w, h, fill, stroke, lw = 1) {
+    pen.save()
+    pen.beginPath()
+    pen.roundRect(x, y, w, h, h / 2)
+    if (fill) { pen.fillStyle = fill; pen.fill() }
+    if (stroke) { pen.strokeStyle = stroke; pen.lineWidth = lw; pen.stroke() }
+    pen.restore()
+  }
+
+  /** 노란 형광(#FFCD48) 강조 고리/테두리: 항상 바깥 1.0 단위 #26383A 윤곽선을 함께 두른다 */
+  function drawYellowRing(pen, x, y, r, alpha, band = 3.0) {
+    if (alpha <= 0.001) return
+    pen.save()
+    pen.globalAlpha *= alpha
+    pen.beginPath()
+    pen.arc(x, y, r, 0, TAU)
+    pen.strokeStyle = rgba(INK, 1)
+    pen.lineWidth = band + 2.0
+    pen.stroke()
+    pen.strokeStyle = rgba(YELLOW, 1)
+    pen.lineWidth = band
+    pen.stroke()
+    pen.restore()
+  }
+
+  function drawYellowRect(pen, x, y, w, h, radius, alpha, band = 3.0) {
+    if (alpha <= 0.001) return
+    pen.save()
+    pen.globalAlpha *= alpha
+    pen.beginPath()
+    pen.roundRect(x, y, w, h, radius)
+    pen.strokeStyle = rgba(INK, 1)
+    pen.lineWidth = band + 2.0
+    pen.stroke()
+    pen.strokeStyle = rgba(YELLOW, 1)
+    pen.lineWidth = band
+    pen.stroke()
+    pen.restore()
+  }
+
+  /** gRNA 도형 경로 생성 */
+  function shapePath(pen, shape, x, y, r) {
+    pen.beginPath()
+    if (shape === 'circle') {
+      pen.arc(x, y, r, 0, TAU)
+    } else if (shape === 'triangle') {
+      for (let k = 0; k < 3; k++) {
+        const a = -Math.PI / 2 + (k * TAU) / 3
+        const px = x + r * Math.cos(a)
+        const py = y + r * Math.sin(a) + 0.5
+        if (k === 0) pen.moveTo(px, py)
+        else pen.lineTo(px, py)
+      }
+      pen.closePath()
+    } else {
+      // 45도 회전 마름모
+      pen.moveTo(x, y - r)
+      pen.lineTo(x + r, y)
+      pen.lineTo(x, y + r)
+      pen.lineTo(x - r, y)
+      pen.closePath()
+    }
+  }
+
+  /** 세포 도형 채움 + 수평 흰 띠(v-RGC) + #26383A 테두리 */
+  function drawCellShape(pen, shape, x, y, r, fillRgb, striped, lw, strokeColor = INK, alpha = 1) {
+    if (alpha <= 0.001) return
+    pen.save()
+    pen.globalAlpha *= alpha
+    shapePath(pen, shape, x, y, r)
+    pen.fillStyle = rgba(fillRgb, 1)
+    pen.fill()
+    if (striped) {
+      pen.save()
+      pen.clip()
+      pen.strokeStyle = '#ffffff'
+      pen.lineWidth = 1.2
+      const dy = Math.max(1.5, r * 0.36)
+      pen.beginPath()
+      pen.moveTo(x - r - 2, y - dy); pen.lineTo(x + r + 2, y - dy)
+      pen.moveTo(x - r - 2, y + dy); pen.lineTo(x + r + 2, y + dy)
+      pen.stroke()
+      pen.restore()
+    }
+    shapePath(pen, shape, x, y, r)
+    pen.strokeStyle = rgba(strokeColor, 1)
+    pen.lineWidth = lw
+    pen.lineJoin = 'round'
+    pen.stroke()
+    pen.restore()
+  }
+
+  /** 분열 중인 symmetric v-RGC 아령 모양 + 바깥 점선 분열 고리 */
+  function drawDividingVrgc(pen, shape, x, y, r, divAmt, lw) {
+    pen.save()
+    const sep = divAmt * r * 0.72
+    // 바깥 #26383A 점선 분열 고리
+    pen.strokeStyle = rgba(INK, 0.85 * Math.sin(divAmt * Math.PI))
+    pen.lineWidth = 1.0
+    pen.setLineDash([2.4, 2.0])
+    pen.beginPath()
+    pen.ellipse(x, y, r + sep + 2.6, r + 2.2, 0, 0, TAU)
+    pen.stroke()
+    pen.setLineDash([])
+    // 아령 모양 두 엽
+    const sr = r * 0.88
+    drawCellShape(pen, shape, x - sep, y, sr, TYPE_MAP.vRGC.rgb, true, lw)
+    drawCellShape(pen, shape, x + sep, y, sr, TYPE_MAP.vRGC.rgb, true, lw)
+    pen.restore()
+  }
+
+  /** 가로 누적 막대 구간 안 v-RGC 수평 흰 띠 채움 */
+  function fillStripedRect(pen, x, y, w, h, rgb) {
+    if (w <= 0.2) return
+    pen.save()
+    pen.beginPath()
+    pen.rect(x, y, w, h)
+    pen.fillStyle = rgba(rgb, 1)
+    pen.fill()
+    pen.clip()
+    pen.strokeStyle = '#ffffff'
+    pen.lineWidth = 1.3
+    pen.beginPath()
+    pen.moveTo(x - 1, y + h * 0.34); pen.lineTo(x + w + 1, y + h * 0.34)
+    pen.moveTo(x - 1, y + h * 0.68); pen.lineTo(x + w + 1, y + h * 0.68)
+    pen.stroke()
+    pen.restore()
+  }
+
+  /** 큰 변화 방향 삼각형 벡터 표시(▼ 또는 ▲) */
+  function drawDirTriangle(pen, cx, cy, up, size = 4.6, color = INK, alpha = 1) {
+    if (alpha <= 0.001) return
+    pen.save()
+    pen.globalAlpha *= alpha
+    pen.fillStyle = rgba(color, 1)
+    pen.beginPath()
+    if (up) {
+      pen.moveTo(cx, cy - size)
+      pen.lineTo(cx + size * 0.95, cy + size * 0.8)
+      pen.lineTo(cx - size * 0.95, cy + size * 0.8)
+    } else {
+      pen.moveTo(cx, cy + size)
+      pen.lineTo(cx + size * 0.95, cy - size * 0.8)
+      pen.lineTo(cx - size * 0.95, cy - size * 0.8)
+    }
+    pen.closePath()
+    pen.fill()
+    pen.restore()
+  }
+
+  /* ---- 단계 표지 ---- */
+
+  function stageLabel(time) {
+    if (time < 4.5) return '배양 5일 (4-OHT)'
+    if (time < 9.0) return '배양 1~4주 (영역 편차)'
+    if (time < 15.5) return '배양 2~4개월 (클론 분화)'
+    if (time < 20.5) return '4개월 (gRNA별 구성)'
+    if (time < 26.0) return '오가노이드 간 편차 주의'
+    if (time < 31.0) return '오가노이드 내 비교 (CMH)'
+    return '완성 비교'
+  }
+
+  /* ---- 상단 표시줄 ---- */
+
+  function paintHeader(pen, time) {
+    const label = stageLabel(time)
+    const isWarn = time >= 20.5 && time < 26.0
+    if (!P.narrow) {
+      drawText(pen, 14, 22, '인간 hESC mosaic 오가노이드 (CHOOSE)', { size: 12.5, weight: 600 })
+      // 오른쪽: 단계 배지 + 모의 데이터
+      setFont(pen, 11, 600)
+      const simW = Math.ceil(pen.measureText('모의 데이터').width) + 14
+      const simX = P.W - 12 - simW
+      drawPill(pen, simX, 8, simW, 20, '#ffffff', rgba(INK, 0.35), 1)
+      drawText(pen, simX + simW / 2, 22, '모의 데이터', { size: 11, weight: 600, align: 'center', color: INK })
+
+      const stW = Math.ceil(pen.measureText(label).width) + 16
+      const stX = simX - 8 - stW
+      drawPill(pen, stX, 8, stW, 20, isWarn ? rgba(YELLOW, 1) : rgba(TEAL, 0.12), isWarn ? rgba(INK, 1) : rgba(TEAL, 0.5), 1)
+      drawText(pen, stX + stW / 2, 22, label, { size: 11, weight: 600, align: 'center', color: isWarn ? INK : TEAL })
+    } else {
+      drawText(pen, 10, 21, '인간 hESC CHOOSE 오가노이드', { size: 12, weight: 600 })
+      setFont(pen, 11, 600)
+      const simW = Math.ceil(pen.measureText('모의 데이터').width) + 12
+      const simX = P.W - 8 - simW
+      drawPill(pen, simX, 7, simW, 19, '#ffffff', rgba(INK, 0.35), 1)
+      drawText(pen, simX + simW / 2, 20.5, '모의 데이터', { size: 11, weight: 600, align: 'center' })
+
+      const stW = Math.ceil(pen.measureText(label).width) + 16
+      drawPill(pen, 8, 28, stW, 18, isWarn ? rgba(YELLOW, 1) : rgba(TEAL, 0.12), isWarn ? rgba(INK, 1) : rgba(TEAL, 0.5), 1)
+      drawText(pen, 8 + stW / 2, 41, label, { size: 11, weight: 600, align: 'center', color: isWarn ? INK : TEAL })
+    }
+  }
+
+  /* ---- 카드 1: Mosaic 오가노이드 성장 ---- */
+
+  function paintOrganoidCard(pen, time) {
+    const c = P.topCard
+    drawCard(pen, c.x, c.y, c.w, c.h, 6)
+    drawText(pen, c.x + (P.narrow ? 10 : 12), c.y + 19, 'Mosaic 오가노이드 성장 (eCas9 on 약 22%)', { size: P.narrow ? 12.5 : 13, weight: 600 })
+
+    const grow1 = phase(time, 4.5, 6.2)
+    const grow2 = phase(time, 9.0, 10.6)
+    const regionAlpha = phase(time, 4.6, 5.8)
+    const induceP = phase(time, 1.8, 2.5)
+    const ohtRing = time < 4.5 ? phase(time, 1.8, 2.3) * (1 - phase(time, 3.8, 4.5)) : 0
+    const offAlpha = mix(1.0, 0.45, phase(time, 9.0, 9.8))
+    const org1HL = time < 13.0 ? phase(time, 10.5, 11.0) * (1 - phase(time, 12.5, 13.0)) : 0
+    const org2HL = time < 15.5 ? phase(time, 13.0, 13.5) * (1 - phase(time, 15.0, 15.5)) : 0
+
+    // 넓은 배치 중앙 4-OHT (5일) 유도 배지
+    if (!P.narrow && ohtRing > 0.01) {
+      pen.save()
+      pen.globalAlpha = ohtRing
+      const bx = c.x + c.w / 2
+      const by = 151
+      const bw = 96, bh = 24
+      drawPill(pen, bx - bw / 2, by - bh / 2, bw, bh, rgba(YELLOW, 1), rgba(INK, 1), 1.2)
+      drawText(pen, bx, by + 4, '4-OHT (5일)', { size: 11.5, weight: 600, align: 'center' })
+      // 양쪽 embryoid body로 향하는 짧은 지시선
+      pen.strokeStyle = rgba(INK, 0.75)
+      pen.lineWidth = 1.2
+      for (const dir of [-1, 1]) {
+        const sx = bx + dir * (bw / 2 + 5)
+        const ex = bx + dir * 136
+        pen.beginPath()
+        pen.moveTo(sx, by); pen.lineTo(ex, by)
+        pen.moveTo(ex - dir * 5, by - 3.5); pen.lineTo(ex, by); pen.lineTo(ex - dir * 5, by + 3.5)
+        pen.stroke()
+      }
+      pen.restore()
+    }
+
+    if (P.narrow) {
+      pen.strokeStyle = rgba(INK, 0.12)
+      pen.lineWidth = 1
+      pen.beginPath()
+      pen.moveTo(c.x + 12, 222); pen.lineTo(c.x + c.w - 12, 222)
+      pen.stroke()
+      // 좁은 배치 4-OHT (5일) 배지: 두 오가노이드 사이 오른쪽 여백에 두고 두 덩어리를 모두 가리킴
+      if (ohtRing > 0.01) {
+        pen.save()
+        pen.globalAlpha = ohtRing
+        const bx = 156, by = 222, bw = 90, bh = 22
+        drawPill(pen, bx, by - bh / 2, bw, bh, rgba(YELLOW, 1), rgba(INK, 1), 1.1)
+        drawText(pen, bx + bw / 2, by + 4, '4-OHT (5일)', { size: 11, weight: 600, align: 'center' })
+        pen.strokeStyle = rgba(INK, 0.72)
+        pen.lineWidth = 1.1
+        for (const ty of [146, 296]) {
+          const sx = bx - 4, sy = by + (ty < by ? -5 : 5)
+          const ex = 82 + 26, ey = ty + (ty < by ? 12 : -12)
+          pen.beginPath()
+          pen.moveTo(sx, sy); pen.lineTo(ex, ey)
+          pen.stroke()
+          const ang = Math.atan2(ey - sy, ex - sx)
+          pen.beginPath()
+          pen.moveTo(ex - 5 * Math.cos(ang - 0.55), ey - 5 * Math.sin(ang - 0.55))
+          pen.lineTo(ex, ey)
+          pen.lineTo(ex - 5 * Math.cos(ang + 0.55), ey - 5 * Math.sin(ang + 0.55))
+          pen.stroke()
+        }
+        pen.restore()
+      }
+    }
+
+    ORGANOIDS.forEach((org, oi) => {
+      const g = P.orgs[oi]
+      const R = mix(mix(g.r0, g.r1, grow1), g.r2, grow2)
+      const scaleSize = mix(0.66, 1.0, phase(time, 4.5, 9.6))
+      const state = evalOrganoidCells(org, time)
+
+      // 오가노이드 제목
+      const titleStr = regionAlpha > 0.35 ? `${org.name} (${org.bias})` : org.name
+      if (!P.narrow) {
+        drawText(pen, g.cx, 74, titleStr, { size: 12, weight: 600, align: 'center' })
+      } else {
+        drawText(pen, g.infoX, g.topY + 8, titleStr, { size: 11.5, weight: 600 })
+      }
+
+      // 원형 바탕 (미분화 EB -> Dorsal / Ventral 분할)
+      pen.save()
+      pen.beginPath()
+      pen.arc(g.cx, g.cy, R, 0, TAU)
+      pen.fillStyle = rgba(EB_FILL, 1)
+      pen.fill()
+      pen.clip()
+
+      if (regionAlpha > 0.005) {
+        pen.save()
+        pen.globalAlpha = regionAlpha
+        // Dorsal 위쪽 채움
+        pen.fillStyle = rgba(DORSAL_TINT, 1)
+        pen.fillRect(g.cx - R - 2, g.cy - R - 2, 2 * R + 4, 2 * R + 4)
+        // Ventral 아래쪽 곡선 경계 채움
+        pen.beginPath()
+        for (let s = 0; s <= 36; s++) {
+          const u = -1.05 + (2.1 * s) / 36
+          const px = g.cx + u * R
+          const py = g.cy + divY(org.divBase, u) * R
+          if (s === 0) pen.moveTo(px, py)
+          else pen.lineTo(px, py)
+        }
+        pen.lineTo(g.cx + R + 2, g.cy + R + 2)
+        pen.lineTo(g.cx - R - 2, g.cy + R + 2)
+        pen.closePath()
+        pen.fillStyle = rgba(VENTRAL_TINT, 1)
+        pen.fill()
+        // 영역 경계선
+        pen.beginPath()
+        for (let s = 0; s <= 36; s++) {
+          const u = -1.05 + (2.1 * s) / 36
+          const px = g.cx + u * R
+          const py = g.cy + divY(org.divBase, u) * R
+          if (s === 0) pen.moveTo(px, py)
+          else pen.lineTo(px, py)
+        }
+        pen.strokeStyle = rgba(INK, 0.72)
+        pen.lineWidth = 1.2
+        pen.stroke()
+        pen.restore()
+      }
+      pen.restore()
+
+      // 오가노이드 외곽선
+      pen.beginPath()
+      pen.arc(g.cx, g.cy, R, 0, TAU)
+      pen.strokeStyle = rgba(INK, 0.85)
+      pen.lineWidth = 1.3
+      pen.stroke()
+
+      // 1) eCas9 off 세포 먼저 그리기
+      const offR = P.cellOffR * mix(0.82, 1.0, grow1)
+      const offRgb = mixRgb(PLURI, OFF_FILL, induceP)
+      const offStrokeRgb = mixRgb(INK, OFF_STROKE, induceP)
+      pen.save()
+      pen.globalAlpha = offAlpha
+      pen.fillStyle = rgba(offRgb, 1)
+      pen.strokeStyle = rgba(offStrokeRgb, 0.85)
+      pen.lineWidth = P.cellOffLw
+      for (const cell of state.offCells) {
+        const px = g.cx + cell.u * R
+        const py = g.cy + cell.v * R
+        pen.beginPath()
+        pen.arc(px, py, offR, 0, TAU)
+        pen.fill()
+        pen.stroke()
+      }
+      pen.restore()
+
+      // 2) eCas9 on 강조 고리 (세포 아래에 먼저 그려 도형이 가리지 않게 함)
+      if (ohtRing > 0.01) {
+        for (const cell of state.onCells) {
+          const px = g.cx + cell.u * R
+          const py = g.cy + cell.v * R
+          drawYellowRing(pen, px, py, P.narrow ? 2.5 : 2.7, ohtRing, 1.0)
+        }
+      }
+
+      // 10.5~13.0초: 오가노이드 1 dorsal Control #0 vs ARID1B #0 대표 클론 고리
+      if (oi === 0 && org1HL > 0.01) {
+        for (const target of [{ grna: 'Control', idx: 0 }, { grna: 'ARID1B', idx: 0 }]) {
+          const group = state.onCells.filter((c) => c.root.grna === target.grna && c.root.cloneIdx === target.idx)
+          if (!group.length) continue
+          let mx = 0, my = 0
+          for (const c of group) { mx += g.cx + c.u * R; my += g.cy + c.v * R }
+          mx /= group.length; my /= group.length
+          let maxD = 0
+          for (const c of group) maxD = Math.max(maxD, Math.hypot(g.cx + c.u * R - mx, g.cy + c.v * R - my))
+          drawYellowRing(pen, mx, my, Math.max(P.narrow ? 8.4 : 9.4, maxD + 6.4), org1HL, 2.5)
+        }
+      }
+
+      // 13.0~15.5초: 오가노이드 2 ventral 순수 v-RGC 4세포 확장 클론(ARID1B #4) 단일 고리 (비대상 세포는 부드럽게 낮춰 9개 v-RGC 전체를 함께 부각)
+      if (oi === 1 && org2HL > 0.01) {
+        const big = state.onCells.filter((c) => c.root.grna === 'ARID1B' && c.root.cloneIdx === 4)
+        if (big.length) {
+          let mx = 0, my = 0
+          for (const c of big) { mx += g.cx + c.u * R; my += g.cy + c.v * R }
+          mx /= big.length; my /= big.length
+          let maxD = 0
+          for (const c of big) maxD = Math.max(maxD, Math.hypot(g.cx + c.u * R - mx, g.cy + c.v * R - my))
+          drawYellowRing(pen, mx, my, maxD + 6.4, org2HL, 2.5)
+        }
+      }
+
+      // 3) eCas9 on 세포 그리기
+      // 15.5~20.5초 집계 시 해당 gRNA 세포에 약한 크기 강조
+      const gPulse = (grnaKey) => {
+        const gi = GRNAS.findIndex((x) => x.key === grnaKey)
+        const t0 = (oi === 0 ? 15.5 : 18.0) + gi * 0.7
+        if (time < t0 || time > t0 + 1.1) return 1
+        return 1 + 0.16 * Math.sin(((time - t0) / 1.1) * Math.PI)
+      }
+
+      for (const cell of state.onCells) {
+        const px = g.cx + cell.u * R
+        const py = g.cy + cell.v * R
+        const gMeta = GRNAS.find((x) => x.key === cell.grna)
+        const shape = induceP > 0.35 ? gMeta.shape : 'circle'
+        const baseR = shape === 'circle' ? P.cellCircleR : shape === 'triangle' ? P.cellTriR : P.cellDiaR
+        const r = baseR * scaleSize * gPulse(cell.grna)
+        const tMeta = TYPE_MAP[cell.type]
+        const pMeta = TYPE_MAP[cell.prevType] || tMeta
+        const typeRgb = mixRgb(pMeta.rgb, tMeta.rgb, cell.typeMix)
+        const fillRgb = mixRgb(PLURI, typeRgb, cell.diffP)
+        const showStripe = cell.diffP > 0.5 && cell.type === 'vRGC'
+        let cellAlpha = 1
+        if (oi === 1 && org2HL > 0.01 && !(cell.grna === 'ARID1B' && cell.type === 'vRGC')) {
+          cellAlpha = mix(1, 0.36, org2HL)
+        }
+
+        if (cell.dividing > 0.04 && cell.symDiv) {
+          drawDividingVrgc(pen, shape, px, py, r, cell.dividing, P.cellOnLw)
+        } else if (cell.dividing > 0.04) {
+          // 비대칭 이분 분열 직전 부드러운 신장 + 점선 고리
+          pen.save()
+          pen.strokeStyle = rgba(INK, 0.5 * Math.sin(cell.dividing * Math.PI))
+          pen.lineWidth = 0.9
+          pen.setLineDash([2, 2])
+          pen.beginPath()
+          pen.arc(px, py, r + 2.4, 0, TAU)
+          pen.stroke()
+          pen.setLineDash([])
+          pen.restore()
+          drawCellShape(pen, shape, px, py, r * (1 + 0.1 * cell.dividing), fillRgb, showStripe, P.cellOnLw, INK, cellAlpha)
+        } else {
+          drawCellShape(pen, shape, px, py, r, fillRgb, showStripe, P.cellOnLw, INK, cellAlpha)
+        }
+      }
+
+      // Dorsal / Ventral 바깥 표지 (원 윤곽선에 맞춘 지시선)
+      if (regionAlpha > 0.02) {
+        const dMidY = g.cy + ((-1 + org.divBase) / 2) * R
+        const vMidY = g.cy + ((1 + org.divBase) / 2) * R
+        pen.save()
+        pen.globalAlpha = regionAlpha
+        if (!P.narrow) {
+          const isLeft = g.labelSide === 'left'
+          const tx = isLeft ? g.cx - R - 16 : g.cx + R + 16
+          for (const [yy, lbl, tint] of [[dMidY, 'Dorsal', DORSAL_TINT], [vMidY, 'Ventral', VENTRAL_TINT]]) {
+            const halfChord = Math.sqrt(Math.max(0, R * R - (yy - g.cy) * (yy - g.cy)))
+            const ex = isLeft ? g.cx - halfChord - 4 : g.cx + halfChord + 4
+            pen.strokeStyle = rgba(INK, 0.55)
+            pen.lineWidth = 1
+            pen.beginPath()
+            pen.moveTo(ex, yy); pen.lineTo(tx + (isLeft ? 3 : -3), yy)
+            pen.stroke()
+            const boxX = isLeft ? tx - 11 : tx + 2
+            pen.fillStyle = rgba(tint, 1)
+            pen.strokeStyle = rgba(INK, 0.65)
+            pen.lineWidth = 0.8
+            pen.fillRect(boxX, yy - 5, 9, 9)
+            pen.strokeRect(boxX, yy - 5, 9, 9)
+            drawText(pen, isLeft ? boxX - 5 : boxX + 14, yy + 4, lbl, { size: 11.5, weight: 600, align: isLeft ? 'right' : 'left' })
+          }
+        } else {
+          const ix = g.infoX
+          for (const [yy, lbl, tint] of [[dMidY, 'Dorsal', DORSAL_TINT], [vMidY, 'Ventral', VENTRAL_TINT]]) {
+            const clampedY = Math.max(g.topY + 26, Math.min(g.topY + 86, yy))
+            const halfChord = Math.sqrt(Math.max(0, R * R - (clampedY - g.cy) * (clampedY - g.cy)))
+            const ex = g.cx + halfChord + 4
+            pen.strokeStyle = rgba(INK, 0.5)
+            pen.lineWidth = 1
+            pen.beginPath()
+            pen.moveTo(ex, clampedY); pen.lineTo(ix - 4, clampedY)
+            pen.stroke()
+            pen.fillStyle = rgba(tint, 1)
+            pen.strokeStyle = rgba(INK, 0.65)
+            pen.lineWidth = 0.8
+            pen.fillRect(ix, clampedY - 5, 10, 10)
+            pen.strokeRect(ix, clampedY - 5, 10, 10)
+            drawText(pen, ix + 15, clampedY + 4, lbl, { size: 11.5, weight: 600 })
+          }
+        }
+        pen.restore()
+      }
+
+      // 하단 eCas9 on 계수 (실시간 집계)
+      const pct = ((100 * state.onCount) / state.totalCount).toFixed(1)
+      const countStr = induceP < 0.35
+        ? `미분화 progenitor ${state.totalCount}개`
+        : `eCas9 on ${state.onCount}/${state.totalCount} (${pct}%)`
+      if (!P.narrow) {
+        drawText(pen, g.cx, 246, countStr, { size: 11.5, align: 'center', color: INK })
+      } else {
+        drawText(pen, g.infoX, g.topY + 109, countStr, { size: 11, color: INK })
+      }
+    })
+  }
+
+  /* ---- 카드 2: gRNA별 세포 구성 ---- */
+
+  function paintCompCard(pen, time) {
+    const c = P.compCard
+    drawCard(pen, c.x, c.y, c.w, c.h, 6)
+    const nameX = c.x + c.padX
+    const brkX = nameX + c.nameW
+    const barX = brkX + c.brkW
+    const fracRightX = c.x + c.w - c.padX
+
+    drawText(pen, nameX, c.y + 18, 'gRNA별 세포 구성 (eCas9 on 세포)', { size: 12.5, weight: 600 })
+
+    // 구역 머리글 (Dorsal / Ventral / 오른쪽 Dorsal 분수 열)
+    const headY = c.y + 35
+    pen.fillStyle = rgba(DORSAL_TINT, 1)
+    pen.strokeStyle = rgba(INK, 0.5)
+    pen.lineWidth = 0.7
+    pen.fillRect(barX, headY - 9, 9, 9); pen.strokeRect(barX, headY - 9, 9, 9)
+    drawText(pen, barX + 13, headY, 'Dorsal', { size: 11, weight: 600 })
+
+    drawText(pen, barX + c.barW, headY, 'Ventral', { size: 11, weight: 600, align: 'right' })
+    setFont(pen, 11, 600)
+    const vTxtW = pen.measureText('Ventral').width
+    pen.fillStyle = rgba(VENTRAL_TINT, 1)
+    pen.fillRect(barX + c.barW - vTxtW - 13, headY - 9, 9, 9)
+    pen.strokeRect(barX + c.barW - vTxtW - 13, headY - 9, 9, 9)
+
+    drawText(pen, fracRightX, headY, 'Dorsal', { size: 11, weight: 600, align: 'right', color: TEAL })
+
+    const barH = 14
+    const rowStep = 19
+    const g1HeaderY = c.y + 51
+    const g1StartY = c.y + 58
+    const midBandY = g1StartY + 3 * rowStep + 1
+    const midBandH = P.narrow ? 28 : 25
+    const g2HeaderY = midBandY + midBandH + 14
+    const g2StartY = g2HeaderY + 7
+
+    // 교차 비교 강조(20.5~26.0초)와 오가노이드 내 청록 괄호(26.0~35.0초)
+    const crossHL = time < 26.0 ? phase(time, 20.5, 21.1) * (1 - phase(time, 25.5, 26.0)) : 0
+    const innerBracket = phase(time, 26.0, 26.7)
+
+    const orgStarts = [g1StartY, g2StartY]
+    const orgHeaderYs = [g1HeaderY, g2HeaderY]
+    const splitXs = [[], []]
+
+    ORGANOIDS.forEach((org, oi) => {
+      // 묶음 머리글을 barX에 맞춰 괄호 전용 구역을 세로로 100% 비워 둔다
+      drawText(pen, barX, orgHeaderYs[oi], `${org.name} (${org.bias})`, { size: 11.5, weight: 600 })
+
+      GRNAS.forEach((g, gi) => {
+        const ry = orgStarts[oi] + gi * rowStep
+        const midY = ry + barH / 2
+        const tStart = (oi === 0 ? 15.5 : 18.0) + gi * 0.7
+        const fillP = phase(time, tStart, tStart + 1.1)
+
+        // 교차 비교 중 비대상 행은 부드럽게 낮춘다
+        const isCrossTarget = (oi === 0 && gi === 2) || (oi === 1 && gi === 0)
+        const rowAlpha = crossHL > 0.01 && !isCrossTarget ? mix(1, 0.45, crossHL) : 1
+
+        // 행 이름 + gRNA 도형
+        const glyphR = g.shape === 'circle' ? 3.8 : 4.6
+        drawCellShape(pen, g.shape, nameX + 6, midY, glyphR, [255, 255, 255], false, 1.3, INK, rowAlpha)
+        drawText(pen, nameX + 15, midY + 4, g.label, {
+          size: 11.5,
+          weight: isCrossTarget && crossHL > 0.1 ? 600 : 400,
+          italic: g.italic,
+          alpha: rowAlpha,
+        })
+
+        // 빈 막대 배경 트랙
+        pen.save()
+        pen.globalAlpha = rowAlpha
+        pen.fillStyle = '#edf1f1'
+        pen.fillRect(barX, ry, c.barW, barH)
+
+        const arr = org.counts[g.key]
+        const stat = org.dorsalStats[g.key]
+        const splitX = barX + stat.ratio * c.barW
+        splitXs[oi][gi] = splitX
+
+        if (fillP > 0.005) {
+          const drawMaxW = c.barW * fillP
+          let curX = barX
+          const segEdges = []
+          CELL_TYPES.forEach((ct, ti) => {
+            const fullW = (arr[ti] / stat.tot) * c.barW
+            if (fullW <= 0) return
+            const remain = barX + drawMaxW - curX
+            const w = Math.max(0, Math.min(fullW, remain))
+            if (w > 0.2) {
+              if (ct.striped) {
+                fillStripedRect(pen, curX, ry, w, barH, ct.rgb)
+              } else {
+                pen.fillStyle = rgba(ct.rgb, 1)
+                pen.fillRect(curX, ry, w, barH)
+              }
+            }
+            curX += fullW
+            if (ti < 4 && curX < barX + drawMaxW - 0.5) segEdges.push({ x: curX, isDV: ti === 2 })
+          })
+          // 인접 세포 유형 구간 사이 1단위 흰 구분선(색각이상 대비 확보)
+          for (const e of segEdges) {
+            if (e.isDV) continue
+            pen.strokeStyle = '#ffffff'
+            pen.lineWidth = 1.0
+            pen.beginPath()
+            pen.moveTo(e.x, ry); pen.lineTo(e.x, ry + barH)
+            pen.stroke()
+          }
+          // Dorsal / Ventral 2단위 #26383A 세로 경계 눈금
+          if (splitX <= barX + drawMaxW + 0.5) {
+            pen.strokeStyle = rgba(INK, 1)
+            pen.lineWidth = 2.0
+            pen.beginPath()
+            pen.moveTo(splitX, ry - 2); pen.lineTo(splitX, ry + barH + 2)
+            pen.stroke()
+          }
+        }
+        // 막대 외곽선
+        pen.strokeStyle = rgba(INK, 0.35)
+        pen.lineWidth = 0.8
+        pen.strokeRect(barX, ry, c.barW, barH)
+        pen.restore()
+
+        // 교차 비교 대상 두 막대에 노란+잉크 테두리
+        if (isCrossTarget && crossHL > 0.01) {
+          drawYellowRect(pen, barX - 1.5, ry - 1.5, c.barW + 3, barH + 3, 2, crossHL, 2.2)
+        }
+
+        // 오른쪽 Dorsal 분수
+        const fracAlpha = phase(time, tStart + 0.75, tStart + 1.15) * rowAlpha
+        drawText(pen, fracRightX, midY + 4, `${stat.d}/${stat.tot}`, {
+          size: 11.5,
+          weight: isCrossTarget && crossHL > 0.1 ? 600 : 400,
+          align: 'right',
+          alpha: fracAlpha,
+        })
+      })
+    })
+
+    // 20.5~26.0초: 오가노이드 1 ARID1B vs 오가노이드 2 Control 교차 비교 괄호, 경계 기준선, 배지
+    if (crossHL > 0.01) {
+      const yTop = g1StartY + 2 * rowStep + barH / 2
+      const yBot = g2StartY + barH / 2
+      const bx = brkX + c.brkW * 0.45
+      pen.save()
+      pen.globalAlpha = crossHL
+
+      // 두 막대의 Dorsal/Ventral 경계가 거의 같은 가로 위치임을 잇는 파선 (글자 뒤를 깔끔히 지나도록 먼저 그림)
+      const s1 = splitXs[0][2]
+      const s2 = splitXs[1][0]
+      pen.strokeStyle = rgba(INK, 0.72)
+      pen.lineWidth = 1.2
+      pen.setLineDash([3, 2.5])
+      pen.beginPath()
+      pen.moveTo(s1, g1StartY + 2 * rowStep + barH + 2)
+      pen.lineTo(s2, g2StartY - 2)
+      pen.stroke()
+      pen.setLineDash([])
+
+      // 오가노이드 2 묶음 제목 뒤 흰 배경 보호 (파선이 글자를 가리지 않게 함)
+      const g2Title = `${ORGANOIDS[1].name} (${ORGANOIDS[1].bias})`
+      setFont(pen, 11.5, 600)
+      const g2W = pen.measureText(g2Title).width
+      pen.fillStyle = '#ffffff'
+      pen.fillRect(barX - 2, g2HeaderY - 11, g2W + 4, 14)
+      drawText(pen, barX, g2HeaderY, g2Title, { size: 11.5, weight: 600 })
+
+      // 괄호 전용 구역(#FFCD48 + 바깥 #26383A 윤곽선)
+      const traceBracket = () => {
+        pen.beginPath()
+        pen.moveTo(barX - 3, yTop)
+        pen.lineTo(bx, yTop)
+        pen.lineTo(bx, yBot)
+        pen.lineTo(barX - 3, yBot)
+      }
+      pen.lineJoin = 'round'
+      pen.lineCap = 'round'
+      traceBracket()
+      pen.strokeStyle = rgba(INK, 1)
+      pen.lineWidth = 4.6
+      pen.stroke()
+      traceBracket()
+      pen.strokeStyle = rgba(YELLOW, 1)
+      pen.lineWidth = 2.6
+      pen.stroke()
+
+      // 가운데 여백 띠 배지
+      const badgeStr = '다른 오가노이드끼리 비율 비슷'
+      setFont(pen, 11, 600)
+      const bw = Math.ceil(pen.measureText(badgeStr).width) + 16
+      const bh = 20
+      const badgeCx = Math.min(c.x + c.w - c.padX - bw / 2, barX + c.barW / 2 + 8)
+      const badgeCy = midBandY + midBandH / 2
+      drawPill(pen, badgeCx - bw / 2, badgeCy - bh / 2, bw, bh, rgba(YELLOW, 1), rgba(INK, 1), 1.1)
+      drawText(pen, badgeCx, badgeCy + 4, badgeStr, { size: 11, weight: 600, align: 'center' })
+      pen.restore()
+    }
+
+    // 26.0~35.0초: 오가노이드 내 비교 청록 괄호 (#2D6A6A)
+    if (innerBracket > 0.01) {
+      pen.save()
+      pen.globalAlpha = innerBracket
+      pen.strokeStyle = rgba(TEAL, 1)
+      pen.lineWidth = 1.6
+      pen.lineCap = 'round'
+      pen.lineJoin = 'round'
+      for (let oi = 0; oi < 2; oi++) {
+        const y0 = orgStarts[oi] + barH / 2
+        const y1 = orgStarts[oi] + rowStep + barH / 2
+        const y2 = orgStarts[oi] + 2 * rowStep + barH / 2
+        const xRight = barX - 3
+        const xInner = brkX + c.brkW * 0.56
+        const xOuter = brkX + c.brkW * 0.24
+        // Control -> 유전자 X (안쪽, 아래쪽에서 분기해 바깥 괄호와 교차 0)
+        pen.beginPath()
+        pen.moveTo(xRight, y0 + 2.0); pen.lineTo(xInner, y0 + 2.0)
+        pen.lineTo(xInner, y1); pen.lineTo(xRight, y1)
+        pen.stroke()
+        // Control -> ARID1B (바깥쪽, 위쪽에서 감싸 교차 0)
+        pen.beginPath()
+        pen.moveTo(xRight, y0 - 2.0); pen.lineTo(xOuter, y0 - 2.0)
+        pen.lineTo(xOuter, y2); pen.lineTo(xRight, y2)
+        pen.stroke()
+      }
+      pen.restore()
+    }
+  }
+
+  /* ---- 카드 3: 오가노이드 내 비교 (CMH) ---- */
+
+  function paintCmhCard(pen, time) {
+    const c = P.cmhCard
+    drawCard(pen, c.x, c.y, c.w, c.h, 6)
+    const nameX = c.x + c.padX
+    const plotX = nameX + c.nameW
+    const plotW = c.plotW
+    const plotRight = plotX + plotW
+    const x0 = plotX + plotW / 2
+    const maxAbs = 2.6
+    const valToX = (v) => x0 + (clamp((v + maxAbs) / (2 * maxAbs)) - 0.5) * plotW
+
+    drawText(pen, nameX, c.y + 18, '오가노이드 내 비교 (CMH)', { size: 12.5, weight: 600 })
+
+    // 미니 범례: 삼각형 유전자 X, 마름모 ARID1B(이탤릭)
+    const legY = c.y + 32
+    const legA = plotX + 4
+    drawCellShape(pen, 'triangle', legA, legY - 3, 4.4, [255, 255, 255], false, 1.3)
+    drawText(pen, legA + 8, legY, '유전자 X', { size: 11 })
+    const legB = legA + 66
+    drawCellShape(pen, 'diamond', legB, legY - 3, 4.6, INK, false, 1.1)
+    drawText(pen, legB + 8, legY, 'ARID1B', { size: 11, weight: 600, italic: true })
+
+    // 플롯 영역
+    const plotTop = c.y + 43
+    const rowH = 26
+    const plotH = rowH * 5
+    const plotBot = plotTop + plotH
+
+    // 28.0~31.0초 CMH 계산 활성 노란 테두리 (31.0초 이후 완전 소멸)
+    const calcHL = time < 31.0 ? phase(time, 28.0, 28.5) * (1 - phase(time, 30.5, 31.0)) : 0
+    if (calcHL > 0.01) {
+      drawYellowRect(pen, plotX - 2.5, plotTop - 2.5, plotW + 5, plotH + 4.5, 4, calcHL, 2.2)
+    }
+
+    // 플롯 배경과 0 기준선
+    pen.fillStyle = '#f8fafa'
+    pen.fillRect(plotX, plotTop, plotW, plotH)
+
+    // 5행 바탕 및 행 이름
+    CELL_TYPES.forEach((ct, i) => {
+      const ry = plotTop + i * rowH
+      const cy = ry + rowH / 2
+      if (i % 2 === 1) {
+        pen.fillStyle = 'rgba(38,56,58,0.035)'
+        pen.fillRect(plotX, ry, plotW, rowH)
+      }
+      // 왼쪽 영역 띠 (#FDE2C8 dorsal, #E3DEF2 ventral)
+      const tint = ct.region === 'dorsal' ? DORSAL_TINT : VENTRAL_TINT
+      pen.fillStyle = rgba(tint, 1)
+      pen.fillRect(nameX, ry + 3, 4, rowH - 6)
+      pen.strokeStyle = rgba(INK, 0.25)
+      pen.lineWidth = 0.6
+      pen.strokeRect(nameX, ry + 3, 4, rowH - 6)
+
+      drawText(pen, nameX + 8, cy + 4, ct.label, { size: 11, weight: 400 })
+      // 가로 기준선
+      pen.strokeStyle = rgba(INK, 0.1)
+      pen.lineWidth = 0.8
+      pen.beginPath()
+      pen.moveTo(plotX, cy); pen.lineTo(plotRight, cy)
+      pen.stroke()
+    })
+
+    // Dorsal / Ventral 구분 얇은 선
+    pen.strokeStyle = rgba(INK, 0.25)
+    pen.lineWidth = 1
+    pen.beginPath()
+    pen.moveTo(nameX, plotTop + 3 * rowH); pen.lineTo(plotRight, plotTop + 3 * rowH)
+    pen.stroke()
+
+    // 가운데 0 파선
+    pen.save()
+    pen.strokeStyle = rgba(INK, 0.65)
+    pen.lineWidth = 1.2
+    pen.setLineDash([3.5, 3])
+    pen.beginPath()
+    pen.moveTo(x0, plotTop); pen.lineTo(x0, plotBot)
+    pen.stroke()
+    pen.restore()
+
+    // 플롯 바닥선
+    pen.strokeStyle = rgba(INK, 0.5)
+    pen.lineWidth = 1
+    pen.beginPath()
+    pen.moveTo(plotX, plotBot); pen.lineTo(plotRight, plotBot)
+    pen.stroke()
+
+    // 가로축 표지 (숫자 눈금 없음)
+    drawText(pen, x0, plotBot + 15.5, '0', { size: 11, weight: 600, align: 'center' })
+    drawText(pen, plotX - (P.narrow ? 0 : 8), plotBot + 29, '← 대조보다 적음', { size: 11, align: 'left' })
+    drawText(pen, plotRight, plotBot + 29, '대조보다 많음 →', { size: 11, align: 'right' })
+
+    // 하단 주석 (▼▲ 큰 변화 방향)
+    const noteY = c.y + c.h - 9
+    const noteRight = plotRight
+    const noteText = '큰 변화 방향 (|log2 OR| >= 1)'
+    setFont(pen, 11, 400)
+    const ntW = pen.measureText(noteText).width
+    drawText(pen, noteRight, noteY, noteText, { size: 11, align: 'right', color: INK, alpha: 0.85 })
+    drawDirTriangle(pen, noteRight - ntW - 15, noteY - 3.5, false, 3.8, INK, 0.9)
+    drawDirTriangle(pen, noteRight - ntW - 6.5, noteY - 3.5, true, 3.8, INK, 0.9)
+
+    // 데이터 플롯: 26.0~28.0초 유전자 X (흰 삼각형, cy - 4.5), 28.0~30.5초 ARID1B (진한 잉크 줄기 + 마름모, cy + 4.5)
+    const gxAppear = phase(time, 26.0, 26.7)
+    const gxMove = phase(time, 26.5, 27.9)
+    const arAppear = phase(time, 28.0, 28.5)
+    const arMove = phase(time, 28.2, 30.0)
+    const dirAlpha = phase(time, 29.6, 30.4)
+
+    CELL_TYPES.forEach((_, i) => {
+      const cy = plotTop + i * rowH + rowH / 2
+      if (gxAppear > 0.01) {
+        const vx = valToX(CMH.GeneX[i] * gxMove)
+        const gy = cy - 5.6
+        pen.save()
+        pen.globalAlpha = gxAppear
+        pen.strokeStyle = rgba(INK, 0.4)
+        pen.lineWidth = 1.1
+        pen.beginPath()
+        pen.moveTo(x0, gy); pen.lineTo(vx, gy)
+        pen.stroke()
+        pen.restore()
+        drawCellShape(pen, 'triangle', vx, gy, 4.4, [255, 255, 255], false, 1.35, INK, gxAppear)
+      }
+      if (arAppear > 0.01) {
+        const val = CMH.ARID1B[i]
+        const vx = valToX(val * arMove)
+        const ay = cy + 5.6
+        pen.save()
+        pen.globalAlpha = arAppear
+        pen.strokeStyle = rgba(INK, 1)
+        pen.lineWidth = 2.0
+        pen.beginPath()
+        pen.moveTo(x0, ay); pen.lineTo(vx, ay)
+        pen.stroke()
+        pen.restore()
+        drawCellShape(pen, 'diamond', vx, ay, 5.0, INK, false, 1.0, INK, arAppear)
+        if (Math.abs(val) >= 1.0 && dirAlpha > 0.01) {
+          const isUp = val > 0
+          const tx = isUp ? vx + 11.5 : vx - 11.5
+          drawDirTriangle(pen, tx, ay, isUp, 4.3, INK, dirAlpha)
+        }
+      }
+    })
+  }
+
+  /* ---- 카드 4: 하단 공통 범례 ---- */
+
+  function paintLegendCard(pen) {
+    const c = P.legendCard
+    drawCard(pen, c.x, c.y, c.w, c.h, 6)
+
+    const drawSwatch = (x, y, ct) => {
+      const s = 10
+      if (ct.striped) fillStripedRect(pen, x, y - s + 1, s, s, ct.rgb)
+      else { pen.fillStyle = rgba(ct.rgb, 1); pen.fillRect(x, y - s + 1, s, s) }
+      pen.strokeStyle = rgba(INK, 0.7)
+      pen.lineWidth = 0.8
+      pen.strokeRect(x, y - s + 1, s, s)
+    }
+
+    if (!P.narrow) {
+      // 1줄: 도형과 세포 규칙
+      const y1 = c.y + 19
+      let x = c.x + 14
+      drawText(pen, x, y1, '도형 하나가 세포 하나', { size: 11, weight: 600 })
+      setFont(pen, 11, 600)
+      x += pen.measureText('도형 하나가 세포 하나').width + 14
+
+      // 구분선
+      pen.strokeStyle = rgba(INK, 0.25); pen.lineWidth = 1
+      pen.beginPath(); pen.moveTo(x - 7, y1 - 10); pen.lineTo(x - 7, y1 + 2); pen.stroke()
+
+      // 회색 점 eCas9 off
+      pen.fillStyle = rgba(OFF_FILL, 1); pen.strokeStyle = rgba(OFF_STROKE, 1); pen.lineWidth = 0.9
+      pen.beginPath(); pen.arc(x + 3, y1 - 3.5, 3, 0, TAU); pen.fill(); pen.stroke()
+      drawText(pen, x + 10, y1, 'eCas9 off', { size: 11 })
+      setFont(pen, 11, 400)
+      x += 10 + pen.measureText('eCas9 off').width + 18
+
+      const shapeItems = [
+        { shape: 'circle', label: 'Control', italic: false },
+        { shape: 'triangle', label: '유전자 X (모의)', italic: false },
+        { shape: 'diamond', label: 'ARID1B', italic: true },
+      ]
+      for (const it of shapeItems) {
+        const r = it.shape === 'circle' ? 4.0 : 4.8
+        drawCellShape(pen, it.shape, x + 5, y1 - 3.5, r, [255, 255, 255], false, 1.3)
+        drawText(pen, x + 14, y1, it.label, { size: 11, weight: it.italic ? 600 : 400, italic: it.italic })
+        setFont(pen, 11, it.italic ? 600 : 400, it.italic)
+        x += 14 + pen.measureText(it.label).width + 18
+      }
+
+      // 2줄: 세포 유형 색 5종
+      const y2 = c.y + 39
+      x = c.x + 14
+      drawText(pen, x, y2, '세포 유형', { size: 11, weight: 600 })
+      setFont(pen, 11, 600)
+      x += pen.measureText('세포 유형').width + 14
+      pen.strokeStyle = rgba(INK, 0.25); pen.lineWidth = 1
+      pen.beginPath(); pen.moveTo(x - 7, y2 - 10); pen.lineTo(x - 7, y2 + 2); pen.stroke()
+
+      const labels = ['Dorsal RGC', 'Dorsal IPC', 'L5/6, L2/3 EN', 'v-RGC (ccv-RGC 포함)', 'INP / Interneuron']
+      CELL_TYPES.forEach((ct, i) => {
+        drawSwatch(x, y2, ct)
+        drawText(pen, x + 14, y2, labels[i], { size: 11 })
+        setFont(pen, 11, 400)
+        x += 14 + pen.measureText(labels[i]).width + 15
+      })
+    } else {
+      // 좁은 배치: 4줄 범례 (모든 글자 11단위)
+      const x0 = c.x + 10
+      const ys = [c.y + 17, c.y + 36, c.y + 55, c.y + 73]
+
+      // 1줄: 도형 하나가 세포 하나 + eCas9 off
+      drawText(pen, x0, ys[0], '도형 하나가 세포 하나', { size: 11, weight: 600 })
+      const gx = x0 + 132
+      pen.fillStyle = rgba(OFF_FILL, 1); pen.strokeStyle = rgba(OFF_STROKE, 1); pen.lineWidth = 0.9
+      pen.beginPath(); pen.arc(gx, ys[0] - 3.5, 3, 0, TAU); pen.fill(); pen.stroke()
+      drawText(pen, gx + 7, ys[0], 'eCas9 off', { size: 11 })
+
+      // 2줄: Control, 유전자 X (모의), ARID1B
+      let x = x0
+      for (const it of [
+        { shape: 'circle', label: 'Control', italic: false },
+        { shape: 'triangle', label: '유전자 X (모의)', italic: false },
+        { shape: 'diamond', label: 'ARID1B', italic: true },
+      ]) {
+        const r = it.shape === 'circle' ? 3.8 : 4.6
+        drawCellShape(pen, it.shape, x + 5, ys[1] - 3.5, r, [255, 255, 255], false, 1.3)
+        drawText(pen, x + 13, ys[1], it.label, { size: 11, weight: it.italic ? 600 : 400, italic: it.italic })
+        setFont(pen, 11, it.italic ? 600 : 400, it.italic)
+        x += 13 + pen.measureText(it.label).width + 14
+      }
+
+      // 3줄: Dorsal 3개 유형
+      x = x0
+      for (let i = 0; i < 3; i++) {
+        drawSwatch(x, ys[2], CELL_TYPES[i])
+        drawText(pen, x + 14, ys[2], CELL_TYPES[i].label, { size: 11 })
+        setFont(pen, 11, 400)
+        x += 14 + pen.measureText(CELL_TYPES[i].label).width + 14
+      }
+
+      // 4줄: Ventral 2개 유형
+      x = x0
+      const vLabels = ['v-RGC (ccv-RGC 포함)', 'INP / Interneuron']
+      for (let k = 0; k < 2; k++) {
+        drawSwatch(x, ys[3], CELL_TYPES[3 + k])
+        drawText(pen, x + 14, ys[3], vLabels[k], { size: 11 })
+        setFont(pen, 11, 400)
+        x += 14 + pen.measureText(vLabels[k]).width + 16
+      }
+    }
+  }
+
+  /* ---- 전체 그리기 ---- */
+
+  function paint(pen, time) {
+    pen.globalAlpha = 1
+    pen.fillStyle = BG
+    pen.fillRect(0, 0, P.W, P.H)
+    paintHeader(pen, time)
+    paintOrganoidCard(pen, time)
+    paintCompCard(pen, time)
+    paintCmhCard(pen, time)
+    paintLegendCard(pen)
+  }
+
+  /* ---- 설명 문구 (설계안 3절과 100% 일치) ---- */
+
+  function caption(time) {
+    if (time < 4.5) return '배양 5일 인간 hESC embryoid body 두 개에 4-OHT를 넣어 약 22% progenitor에서 eCas9을 켜는 모의 조건이다. 같은 덩어리에 Control, 유전자 X, ARID1B gRNA 세포가 섞여 있다.'
+    if (time < 9.0) return 'Neural induction 뒤 같은 조건으로 키워도 오가노이드 1은 dorsal 우세, 오가노이드 2는 ventral 우세로 자란다. 각 영역에서 서로 다른 gRNA를 가진 progenitor가 분열을 시작한다.'
+    if (time < 15.5) return '4개월 동안 각 progenitor가 분열해 클론을 이룬다. 같은 오가노이드 안에서도 ARID1B 클론은 dorsal IPC와 L5/6, L2/3 EN을 적게 만들고 ventral v-RGC를 크게 늘린다.'
+    if (time < 20.5) return '4개월째에 eCas9이 켜진 세포의 scRNA-seq 자료를 gRNA별로 모아 세포 구성을 집계한다. 두 오가노이드 모두에서 ARID1B 막대는 같은 오가노이드의 Control보다 ventral 비율이 높다.'
+    if (time < 26.0) return '그러나 오가노이드 1의 ARID1B(dorsal 6/14)와 오가노이드 2의 Control(dorsal 7/15)은 비율이 비슷하다. 따로 키운 오가노이드를 비교하면 오가노이드 간 편차가 효과를 가린다.'
+    if (time < 31.0) return '같은 오가노이드 안의 Control gRNA와 비교해 두 오가노이드 결과를 CMH로 합치면 바탕 편차가 사라진다. 유전자 X는 0 부근에 남고 ARID1B에서만 dorsal IPC와 L5/6, L2/3 EN 감소, v-RGC 증가가 드러난다.'
+    return 'Mosaic 오가노이드에서는 서로 다른 gRNA와 Control gRNA가 같은 조직 안에서 함께 자란다. 내부 대조군과 비교하면 오가노이드 간 편차를 걷어 내고 세포 구성 변화를 가려낼 수 있다.'
+  }
+
+  conceptAnimation({
+    seconds: END,
+    size: ({ narrow }) => (narrow ? [350, 948] : [722, 558]),
+    setup,
+    paint,
+    caption,
+    alt: () => '인간 hESC CHOOSE mosaic 오가노이드 두 개(오가노이드 1 dorsal 우세, 오가노이드 2 ventral 우세)에서 배양 5일 4-OHT 유도 뒤 Control, 모의 중립 유전자 X, ARID1B gRNA 클론이 4개월 동안 분열하고 분화하며 각 오가노이드 안의 Control gRNA와 비교하는 CMH 합산에서 ARID1B의 dorsal IPC와 L5/6, L2/3 EN 감소 및 ventral v-RGC 증가가 드러나는 모의 데이터 애니메이션이다.',
+  })
+})()
+</script>
+</body>
+</html>
