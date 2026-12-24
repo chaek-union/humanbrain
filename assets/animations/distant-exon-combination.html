@@ -1,0 +1,1224 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>멀리 떨어진 두 exon의 조합을 숏리드와 롱리드가 읽는 방식</title>
+</head>
+<body>
+<noscript><img src="distant-exon-combination.png" alt="인간 피질 뉴런 모형의 두 세포에서 멀리 떨어진 Exon 2와 Exon 4의 조합을 숏리드와 롱리드로 읽은 비교" style="width:100%"></noscript>
+<script src="player.js"></script>
+<script>
+/*
+ * 29장. 롱리드 시퀀싱과 isoform의 세계.
+ *
+ * 가상 5-exon 유전자(Exon 1: 225 bp, Exon 2: 150 bp, Exon 3: 750 bp, Exon 4: 150 bp, Exon 5: 225 bp)에서
+ * 세포 A(1-2-3-4-5 두 분자, 1-3-5 두 분자)와 세포 B(1-2-3-5 두 분자, 1-3-4-5 두 분자)를 비교한다.
+ * 150 bp 숏리드 분절, IGV 6줄 결정적 정렬, 접합부 수, Exon 포함 비율(PSI), 두 부위 동시 read 판정,
+ * 롱리드 4종 isoform 집계를 모두 코드로 직접 계산하며 모든 화면 요소는 재생 시각 time만으로 정해진다.
+ */
+(() => {
+  const { clamp, mix, phase, flash } = motion
+
+  // 팔레트 (index.md 기본 색 + chapter29/colors.tsv isoform 색)
+  const BG = '#e9eeee'
+  const INK = [38, 56, 58]
+  const MUTED = [82, 98, 100]
+  const DARK_INK = [20, 32, 34] // #142022, Exon 4 위 짙은 잉크(대비 5.0:1)
+  const SHARED = [207, 207, 207] // #CFCFCF
+  const SHARED_STROKE = [90, 107, 110] // #5A6B6E
+  const EXON2 = [136, 57, 239] // #8839EF (colors.tsv isoform:a)
+  const EXON2_STROKE = [89, 36, 158]
+  const EXON4 = [64, 160, 43] // #40A02B (colors.tsv isoform:b)
+  const EXON4_STROKE = [39, 102, 26]
+  const GLOW = [255, 205, 72] // #FFCD48 (분절, 점검, 판독 진행 중에만 사용)
+  const CORAL = [214, 106, 84] // #D66A54
+  const CORAL_TEXT = [155, 54, 36] // #9B3624 (옅은 산호 바탕 위 대비 > 6.3:1)
+  const TEAL = [45, 106, 106] // #2D6A6A
+  const TRACK = '#EDF1F1'
+  const rgba = ([r, g, b], a = 1) => `rgba(${r},${g},${b},${a})`
+
+  // 유전자와 4종 isoform 모형
+  const READ_BP = 150
+  const EXONS = [
+    { id: 1, bp: 225, shared: true, fill: SHARED, stroke: SHARED_STROKE, labelColor: INK },
+    { id: 2, bp: 150, shared: false, fill: EXON2, stroke: EXON2_STROKE, labelColor: [255, 255, 255] },
+    { id: 3, bp: 750, shared: true, fill: SHARED, stroke: SHARED_STROKE, labelColor: INK },
+    { id: 4, bp: 150, shared: false, fill: EXON4, stroke: EXON4_STROKE, labelColor: DARK_INK },
+    { id: 5, bp: 225, shared: true, fill: SHARED, stroke: SHARED_STROKE, labelColor: INK },
+  ]
+  const EXON_BY_ID = Object.fromEntries(EXONS.map((e) => [e.id, e]))
+
+  const ISOFORMS = [
+    { key: '1-2-3-4-5', exons: [1, 2, 3, 4, 5] },
+    { key: '1-3-5', exons: [1, 3, 5] },
+    { key: '1-2-3-5', exons: [1, 2, 3, 5] },
+    { key: '1-3-4-5', exons: [1, 3, 4, 5] },
+  ]
+
+  const CELLS = [
+    {
+      id: 'A',
+      title: '세포 A',
+      sub: 'Exon 2와 4가 함께',
+      other: '세포 B',
+      mols: [
+        { iso: '1-2-3-4-5', exons: [1, 2, 3, 4, 5], offset: 35 },
+        { iso: '1-2-3-4-5', exons: [1, 2, 3, 4, 5], offset: 115 },
+        { iso: '1-3-5', exons: [1, 3, 5], offset: 35 },
+        { iso: '1-3-5', exons: [1, 3, 5], offset: 115 },
+      ],
+    },
+    {
+      id: 'B',
+      title: '세포 B',
+      sub: 'Exon 2와 4가 따로',
+      other: '세포 A',
+      mols: [
+        { iso: '1-2-3-5', exons: [1, 2, 3, 5], offset: 35 },
+        { iso: '1-2-3-5', exons: [1, 2, 3, 5], offset: 115 },
+        { iso: '1-3-4-5', exons: [1, 3, 4, 5], offset: 35 },
+        { iso: '1-3-4-5', exons: [1, 3, 4, 5], offset: 115 },
+      ],
+    },
+  ]
+
+  // 시각(초)
+  const T_FRAG = 4.5
+  const T_ALIGN = 10.0
+  const T_BATCH2 = 13.0
+  const T_SCAN = 16.0
+  const T_LONG1 = 20.5
+  const T_LONG_REST = 25.0
+  const T_COMPARE = 29.0
+  const END = 34.0
+
+  // 롱리드 4분자 판독 구간 (28.75초 이전에 모든 노란 커서 소멸)
+  const LONG_WINDOWS = [
+    { enter: 20.6, start: 21.2, end: 24.0 },
+    { enter: 24.85, start: 25.0, end: 26.0 },
+    { enter: 26.05, start: 26.2, end: 27.2 },
+    { enter: 27.25, start: 27.4, end: 28.4 },
+  ]
+
+  /** 통일 판정식: 긴 공유 Exon 3 양쪽(5′ 쪽 Exon 1 또는 2, 3′ 쪽 Exon 4 또는 5)을 함께 덮는지 검사 */
+  function spansBothSites(exonIds) {
+    const hasLeft = exonIds.includes(1) || exonIds.includes(2)
+    const hasRight = exonIds.includes(4) || exonIds.includes(5)
+    return hasLeft && hasRight
+  }
+
+  /** 성숙 mRNA의 cDNA 구간 계산 */
+  function buildMolecule(mol, molIdx) {
+    let pos = 0
+    const spans = mol.exons.map((id) => {
+      const bp = EXON_BY_ID[id].bp
+      const s = { id, c0: pos, c1: pos + bp }
+      pos += bp
+      return s
+    })
+    const totalBp = pos
+    // 유효 150 bp read 절단점만 유지 (마지막 자투리 시작점까지)
+    const validCuts = []
+    for (let s = mol.offset; s + READ_BP <= totalBp; s += READ_BP) validCuts.push(s)
+    const lastEnd = validCuts[validCuts.length - 1] + READ_BP
+    const cutPoints = [...validCuts, lastEnd]
+
+    // cDNA 상 조각 목록 (양 끝 150 bp 미만 자투리 포함, 분절 애니메이션용)
+    const pieces = []
+    const addPiece = (a, b, isScrap, readOrder) => {
+      if (b <= a) return
+      const segs = []
+      for (const sp of spans) {
+        const s0 = Math.max(a, sp.c0)
+        const s1 = Math.min(b, sp.c1)
+        if (s1 > s0) segs.push({ id: sp.id, c0: s0 - a, c1: s1 - a, startBp: s0 - sp.c0, endBp: s1 - sp.c0 })
+      }
+      pieces.push({ c0: a, c1: b, isScrap, readOrder, segs })
+    }
+    addPiece(0, mol.offset, true, -1)
+    validCuts.forEach((s, idx) => addPiece(s, s + READ_BP, false, idx))
+    addPiece(lastEnd, totalBp, true, -1)
+
+    return { ...mol, molIdx, spans, totalBp, cutPoints, pieces, readCount: validCuts.length }
+  }
+
+  /** 150 bp 숏리드 분절과 롱리드 데이터 생성 */
+  function simulateCell(cell) {
+    const mols = cell.mols.map((m, i) => buildMolecule(m, i))
+    const shortReads = []
+    for (const m of mols) {
+      m.pieces.forEach((p, pieceIdx) => {
+        if (p.isScrap) return
+        const exonIds = p.segs.map((g) => g.id)
+        const juncs = []
+        for (let i = 0; i < exonIds.length - 1; i++) juncs.push(`${exonIds[i]}-${exonIds[i + 1]}`)
+        shortReads.push({
+          molIdx: m.molIdx,
+          iso: m.iso,
+          batch: m.molIdx < 2 ? 0 : 1,
+          pieceIdx,
+          c0: p.c0,
+          c1: p.c1,
+          segs: p.segs,
+          exonIds,
+          juncs,
+          exonKey: p.segs.map((g) => `${g.id}:${g.startBp}-${g.endBp}`).join('|'),
+          spansBoth: spansBothSites(exonIds),
+        })
+      })
+    }
+
+    // Batch별 도착 시각 배분 (Batch 1: 10.05~12.25s, Batch 2: 13.05~15.35s)
+    for (const batch of [0, 1]) {
+      const list = shortReads.filter((r) => r.batch === batch)
+      const tStart = batch === 0 ? 10.05 : 13.05
+      const tSpan = batch === 0 ? 1.85 : 1.95
+      list.forEach((r, idx) => {
+        const u = list.length > 1 ? idx / (list.length - 1) : 0
+        r.flyStart = tStart + u * tSpan
+        r.landEnd = r.flyStart + 0.36
+      })
+    }
+
+    const longReads = mols.map((m, i) => ({
+      molIdx: i,
+      iso: m.iso,
+      exons: m.exons,
+      spansBoth: spansBothSites(m.exons),
+      enter: LONG_WINDOWS[i].enter,
+      readStart: LONG_WINDOWS[i].start,
+      readEnd: LONG_WINDOWS[i].end,
+    }))
+
+    return { ...cell, mols, shortReads, longReads }
+  }
+
+  const SIM = CELLS.map(simulateCell)
+
+  /** 유전자 모형 가로 좌표 계산 */
+  function makeGeneLayout(pxPerBp, gap) {
+    let x = 0
+    const map = {}
+    for (const e of EXONS) {
+      const w = e.bp * pxPerBp
+      map[e.id] = { id: e.id, x, w, cx: x + w / 2, bp: e.bp }
+      x += w + gap
+    }
+    return { map, totalW: x - gap, pxPerBp, gap }
+  }
+
+  /** 결정적 3단계 정렬 키 + rowGap=3 탐욕 IGV 6줄 배치 */
+  function packIGV(reads, geneLayout, rowGap = 3) {
+    const mapped = reads.map((r) => {
+      const segsPx = r.segs.map((g) => {
+        const ex = geneLayout.map[g.id]
+        return {
+          id: g.id,
+          x0: ex.x + (g.startBp / ex.bp) * ex.w,
+          x1: ex.x + (g.endBp / ex.bp) * ex.w,
+        }
+      })
+      return { ...r, segsPx, x0: segsPx[0].x0, x1: segsPx[segsPx.length - 1].x1 }
+    })
+    mapped.sort(
+      (a, b) =>
+        a.x0 - b.x0 ||
+        a.x1 - b.x1 ||
+        a.exonKey.localeCompare(b.exonKey) ||
+        a.molIdx - b.molIdx
+    )
+    const rowEnds = []
+    for (const r of mapped) {
+      let row = rowEnds.findIndex((end) => r.x0 >= end + rowGap - 1e-9)
+      if (row === -1) {
+        row = rowEnds.length
+        rowEnds.push(-Infinity)
+      }
+      r.row = row
+      rowEnds[row] = r.x1
+    }
+    return { reads: mapped, rowCount: rowEnds.length }
+  }
+
+  /** 현재 시각까지 내려앉은 숏리드의 접합부 수, PSI, 동시 read 수 계산 */
+  function computeShortStats(packedReads, time) {
+    const juncs = { '1-2': 0, '2-3': 0, '1-3': 0, '3-4': 0, '4-5': 0, '3-5': 0 }
+    let landed = 0
+    let bothCount = 0
+    for (const r of packedReads) {
+      if (time < r.landEnd) continue
+      landed++
+      if (r.spansBoth) bothCount++
+      for (const j of r.juncs) if (j in juncs) juncs[j]++
+    }
+    const inc2 = (juncs['1-2'] + juncs['2-3']) / 2
+    const den2 = inc2 + juncs['1-3']
+    const psi2 = den2 > 0 ? `${Math.round((inc2 / den2) * 100)}%` : '—'
+
+    const inc4 = (juncs['3-4'] + juncs['4-5']) / 2
+    const den4 = inc4 + juncs['3-5']
+    const psi4 = den4 > 0 ? `${Math.round((inc4 / den4) * 100)}%` : '—'
+
+    return { landed, bothCount, juncs, psi2, psi4 }
+  }
+
+  /** 현재 시각까지 판독 완료된 롱리드의 동시 read 수와 4종 isoform 수 계산 */
+  function computeLongStats(longReads, time) {
+    const counts = Object.fromEntries(ISOFORMS.map((iso) => [iso.key, 0]))
+    let completed = 0
+    let bothCount = 0
+    for (const lr of longReads) {
+      if (time < lr.readEnd) continue
+      completed++
+      if (lr.spansBoth) bothCount++
+      if (lr.iso in counts) counts[lr.iso]++
+    }
+    return { completed, bothCount, counts }
+  }
+
+  /** 현재 단계 표지 반환 */
+  function phaseLabel(time) {
+    if (time < T_FRAG) return '실제 mRNA 분자'
+    if (time < T_ALIGN) return '숏리드 분절'
+    if (time < T_SCAN) return '숏리드 alignment와 집계'
+    if (time < T_LONG1) return '두 부위 조합 구분 불가'
+    if (time < T_LONG_REST) return '롱리드 첫 분자 판독'
+    if (time < T_COMPARE) return '나머지 롱리드와 판별'
+    return '숏리드와 롱리드 비교'
+  }
+
+  let P
+
+  function setup(view) {
+    const N = view.narrow
+    const W = N ? 350 : 722
+    const H = N ? 1008 : 554
+    const gene = makeGeneLayout(N ? 0.155 : 0.16, N ? 15 : 18)
+    const packed = SIM.map((c) => packIGV(c.shortReads, gene, 3))
+
+    const cardW = N ? 330 : 346
+    const cardH = N ? 444 : 472
+    const padX = N ? 18 : 17
+    const innerW = cardW - 2 * padX
+    const geneOffsetX = (innerW - gene.totalW) / 2
+
+    const cards = N
+      ? [
+          { x: 10, y: 52, w: cardW, h: cardH },
+          { x: 10, y: 52 + cardH + 8, w: cardW, h: cardH },
+        ]
+      : [
+          { x: 10, y: 38, w: cardW, h: cardH },
+          { x: 366, y: 38, w: cardW, h: cardH },
+        ]
+
+    // 카드 내부 세로 기준 좌표 (넓은 배치와 좁은 배치 모두 11단위 이상 글자와 여백 확보)
+    const ly = N
+      ? {
+          titleBase: 19,
+          div1: 26,
+          z1Head: 40,
+          z1Row0: 50,
+          z1Step: 13.5,
+          z1BarH: 6.5,
+          z1Scale: 0.12,
+          div2: 102,
+          z2Head: 116,
+          z2SharedLbl: 131,
+          z2GeneY: 135,
+          z2GeneH: 16,
+          z2IgvTop: 155,
+          z2IgvStep: 9,
+          z2IgvBarH: 5,
+          z2IgvH: 56,
+          fragScale: 0.145,
+          fragGap: 2.5,
+          z2Psi1: 224,
+          z2Psi2: 242,
+          z2BannerY: 250,
+          z2BannerH: 22,
+          div3: 278,
+          z3Head: 292,
+          z3ColLbl: 306,
+          z3LrTop: 310,
+          z3LrStep: 9.5,
+          z3LrBarH: 5.5,
+          z3LrH: 40,
+          z3TblHead: 362,
+          z3TblRow0: 374,
+          z3TblStep: 15.5,
+          z3TblBarH: 8.5,
+          miniW: 66,
+          lblW: 58,
+          barW: 118,
+        }
+      : {
+          titleBase: 20,
+          div1: 28,
+          z1Head: 43,
+          z1Row0: 54,
+          z1Step: 14,
+          z1BarH: 7,
+          z1Scale: 0.135,
+          div2: 108,
+          z2Head: 123,
+          z2SharedLbl: 139,
+          z2GeneY: 143,
+          z2GeneH: 16,
+          z2IgvTop: 164,
+          z2IgvStep: 9,
+          z2IgvBarH: 5,
+          z2IgvH: 58,
+          fragScale: 0.155,
+          fragGap: 2.8,
+          z2Psi1: 236,
+          z2Psi2: 255,
+          z2BannerY: 264,
+          z2BannerH: 23,
+          div3: 294,
+          z3Head: 309,
+          z3ColLbl: 324,
+          z3LrTop: 329,
+          z3LrStep: 10,
+          z3LrBarH: 6,
+          z3LrH: 42,
+          z3TblHead: 384,
+          z3TblRow0: 398,
+          z3TblStep: 17,
+          z3TblBarH: 9,
+          miniW: 72,
+          lblW: 62,
+          barW: 128,
+        }
+
+    P = { N, W, H, font: view.font, gene, packed, cards, padX, innerW, geneOffsetX, ly }
+  }
+
+  /** 글자 그리기 (모든 글자 최소 11단위 강제) */
+  function text(pen, x, y, str, { size = 11.5, weight = 400, color = INK, align = 'left', alpha = 1 } = {}) {
+    if (alpha <= 0) return
+    const sz = Math.max(11, size)
+    pen.font = `${weight} ${sz}px ${P.font}`
+    pen.textAlign = align
+    pen.fillStyle = rgba(color, alpha)
+    pen.fillText(str, x, y)
+  }
+
+  function pill(pen, x, y, w, h, r, fill, stroke, strokeW = 1) {
+    pen.beginPath()
+    pen.roundRect(x, y, w, h, r)
+    if (fill) {
+      pen.fillStyle = fill
+      pen.fill()
+    }
+    if (stroke) {
+      pen.strokeStyle = stroke
+      pen.lineWidth = strokeW
+      pen.stroke()
+    }
+  }
+
+  function drawCard(pen, c) {
+    pen.save()
+    pen.shadowColor = 'rgba(28,52,56,0.16)'
+    pen.shadowBlur = 8
+    pen.shadowOffsetY = 2
+    pen.fillStyle = '#FFFFFF'
+    pen.beginPath()
+    pen.roundRect(c.x, c.y, c.w, c.h, 8)
+    pen.fill()
+    pen.restore()
+  }
+
+  /** 성숙 mRNA 1분자 (Zone 1) */
+  function drawMatureMrna(pen, x, cy, mol, scale, barH, rightX, alpha, activeRing = 0) {
+    if (alpha <= 0) return
+    pen.save()
+    pen.globalAlpha = alpha
+    const capR = 3.2
+    const capX = x + capR
+    const startX = x + 9
+    // 현재 판독 중인 분자 배경 강조 (롱리드 구간에서만, 노란색 미사용)
+    if (activeRing > 0) {
+      pill(pen, x - 4, cy - barH / 2 - 2.5, rightX - x + 8, barH + 5, 3, rgba(TEAL, 0.09 * activeRing), null)
+    }
+
+    // 5′ cap
+    pen.fillStyle = rgba(INK)
+    pen.beginPath()
+    pen.arc(capX, cy, capR, 0, Math.PI * 2)
+    pen.fill()
+    pen.strokeStyle = rgba(INK)
+    pen.lineWidth = 1.2
+    pen.beginPath()
+    pen.moveTo(capX + capR, cy)
+    pen.lineTo(startX, cy)
+    pen.stroke()
+
+    // Exon 막대 (빈틈 없이 이어 붙임)
+    let curX = startX
+    for (const id of mol.exons) {
+      const ex = EXON_BY_ID[id]
+      const w = ex.bp * scale
+      pen.fillStyle = rgba(ex.fill)
+      pen.fillRect(curX, cy - barH / 2, w, barH)
+      pen.strokeStyle = rgba(INK, 0.85)
+      pen.lineWidth = 0.8
+      pen.strokeRect(curX, cy - barH / 2, w, barH)
+      curX += w
+    }
+    // 3′ poly(A) 꼬리
+    pen.strokeStyle = rgba(INK)
+    pen.lineWidth = 1.0
+    pen.beginPath()
+    pen.moveTo(curX, cy)
+    pen.lineTo(curX + 3, cy)
+    pen.stroke()
+    text(pen, curX + 4.5, cy + 4, 'AAA', { size: 11, weight: 600, color: INK, alpha: 0.9 })
+
+    // Isoform 이름표
+    text(pen, rightX, cy + 4, mol.iso, { size: 11, weight: 600, color: INK, align: 'right' })
+    pen.restore()
+  }
+
+  /** Splicing 접합 꺾은선 (인접 접합은 아래로 얕은 V, 건너뜀 1-3/3-5는 위로 2.2px 아치) */
+  function drawJunction(pen, xA, xB, topY, barH, idA, idB, alpha = 1) {
+    if (alpha <= 0 || xB <= xA + 0.5) return
+    const midX = (xA + xB) / 2
+    const midY = topY + barH / 2
+    const isSkip = idB - idA > 1
+    const peakY = isSkip ? topY - 2.2 : topY + barH + 0.8
+    pen.save()
+    pen.strokeStyle = rgba(INK, 0.88 * alpha)
+    pen.lineWidth = isSkip ? 1.0 : 0.85
+    pen.lineJoin = 'round'
+    pen.beginPath()
+    pen.moveTo(xA, midY)
+    pen.lineTo(midX, peakY)
+    pen.lineTo(xB, midY)
+    pen.stroke()
+    pen.restore()
+  }
+
+  /** 조각의 cDNA 기준 분절 좌표 계산 (분절 애니메이션과 이동 출발점 공유) */
+  function fragPieceX(mol, pieceIdx, fragX0, fragScale, gapPx, gapProgress) {
+    const p = mol.pieces[pieceIdx]
+    // pieceIdx 이전의 열린 절단점 수만큼 오른쪽 이동
+    let shift = 0
+    for (let k = 0; k < pieceIdx; k++) {
+      shift += gapPx * (gapProgress[k] ?? 1)
+    }
+    return fragX0 + p.c0 * fragScale + shift
+  }
+
+  /** 헤더 그리기 */
+  function drawHeader(pen, time) {
+    const { N, W } = P
+    const label = phaseLabel(time)
+    const isScanCoral = time >= T_SCAN && time < T_LONG1
+    const isLongTeal = time >= T_LONG_REST
+
+    const badgeFill = isScanCoral
+      ? rgba(CORAL, 0.14)
+      : isLongTeal
+        ? rgba(TEAL, 0.12)
+        : '#FFFFFF'
+    const badgeStroke = isScanCoral
+      ? rgba(CORAL, 0.75)
+      : isLongTeal
+        ? rgba(TEAL, 0.7)
+        : rgba(INK, 0.22)
+    const badgeText = isScanCoral ? CORAL_TEXT : isLongTeal ? TEAL : INK
+
+    if (!N) {
+      text(pen, 14, 24, '인간 피질 뉴런 모형 (alternative splicing 부위 2곳)', {
+        size: 13,
+        weight: 600,
+        color: INK,
+      })
+      pill(pen, 444, 8, 172, 22, 11, badgeFill, badgeStroke, 1)
+      text(pen, 530, 23, label, { size: 11.5, weight: 600, color: badgeText, align: 'center' })
+
+      pill(pen, 626, 8, 86, 22, 11, '#FFFFFF', rgba(INK, 0.24), 1)
+      text(pen, 669, 23, '모의 데이터', { size: 11.5, weight: 600, color: MUTED, align: 'center' })
+    } else {
+      text(pen, 12, 20, '인간 피질 뉴런 모형 (alternative splicing 2곳)', {
+        size: 12,
+        weight: 600,
+        color: INK,
+      })
+      pill(pen, 10, 26, 176, 20, 10, badgeFill, badgeStroke, 1)
+      text(pen, 98, 40, label, { size: 11, weight: 600, color: badgeText, align: 'center' })
+
+      pill(pen, 260, 26, 80, 20, 10, '#FFFFFF', rgba(INK, 0.24), 1)
+      text(pen, 300, 40, '모의 데이터', { size: 11, weight: 600, color: MUTED, align: 'center' })
+    }
+  }
+
+  /** Zone 3 4종 isoform 미니 도식 */
+  function drawMiniIsoform(pen, x, cy, exons, totalW) {
+    const miniLayout = makeGeneLayout(totalW / 1800, (totalW - (1500 * totalW) / 1800) / 4)
+    // 기준선
+    pen.strokeStyle = rgba(INK, 0.24)
+    pen.lineWidth = 0.8
+    pen.beginPath()
+    pen.moveTo(x, cy)
+    pen.lineTo(x + totalW, cy)
+    pen.stroke()
+
+    const barH = 6
+    const topY = cy - barH / 2
+    for (let i = 0; i < exons.length; i++) {
+      const id = exons[i]
+      const g = miniLayout.map[id]
+      const ex = EXON_BY_ID[id]
+      pen.fillStyle = rgba(ex.fill)
+      pen.fillRect(x + g.x, topY, g.w, barH)
+      pen.strokeStyle = rgba(ex.stroke, 0.85)
+      pen.lineWidth = 0.65
+      pen.strokeRect(x + g.x, topY, g.w, barH)
+      if (i > 0 && id - exons[i - 1] > 1) {
+        const prev = miniLayout.map[exons[i - 1]]
+        drawJunction(pen, x + prev.x + prev.w, x + g.x, topY, barH, exons[i - 1], id, 0.85)
+      }
+    }
+  }
+
+  /** 카드 1개(세포 A 또는 세포 B) 그리기 */
+  function drawCellCard(pen, cellIdx, time) {
+    const { N, gene, packed, cards, padX, innerW, geneOffsetX, ly } = P
+    const card = cards[cellIdx]
+    const sim = SIM[cellIdx]
+    const pack = packed[cellIdx]
+    const x0 = card.x + padX
+    const gx0 = x0 + geneOffsetX
+    const rightX = x0 + innerW
+    const y0 = card.y
+
+    drawCard(pen, card)
+
+    // --- 카드 제목 ---
+    text(pen, x0, y0 + ly.titleBase, sim.title, { size: N ? 13.5 : 14, weight: 600, color: INK })
+    text(pen, rightX, y0 + ly.titleBase, sim.sub, {
+      size: 11.5,
+      weight: 400,
+      color: MUTED,
+      align: 'right',
+    })
+    pen.strokeStyle = rgba(INK, 0.12)
+    pen.lineWidth = 1
+    pen.beginPath()
+    pen.moveTo(x0, y0 + ly.div1)
+    pen.lineTo(rightX, y0 + ly.div1)
+    pen.stroke()
+
+    // --- Zone 1: 실제 mRNA (4분자) ---
+    text(pen, x0, y0 + ly.z1Head, '실제 mRNA (4분자)', { size: 11.5, weight: 600, color: INK })
+    text(pen, rightX, y0 + ly.z1Head, '5′ → 3′', {
+      size: 11,
+      weight: 400,
+      color: MUTED,
+      align: 'right',
+    })
+
+    sim.mols.forEach((mol, mIdx) => {
+      const appear = phase(time, 0.15 + mIdx * 0.3, 0.75 + mIdx * 0.3)
+      // Batch 1 정렬 중(10.0~13.0초)에는 앞 두 분자 강조, 뒤 두 분자 살짝 연하게
+      let dim = 1
+      if (time >= T_ALIGN && time < T_BATCH2 + 0.3) {
+        if (mIdx >= 2) {
+          dim = mix(1, 0.42, phase(time, T_ALIGN, T_ALIGN + 0.3) * (1 - phase(time, T_BATCH2 - 0.1, T_BATCH2 + 0.2)))
+        }
+      }
+      // 롱리드 판독 중 현재 읽는 분자 점 표시
+      const lr = sim.longReads[mIdx]
+      const ring =
+        time >= lr.readStart && time < lr.readEnd
+          ? phase(time, lr.readStart, lr.readStart + 0.15) * (1 - phase(time, lr.readEnd - 0.15, lr.readEnd))
+          : 0
+      const cy = y0 + ly.z1Row0 + mIdx * ly.z1Step + ly.z1BarH / 2
+      drawMatureMrna(pen, x0, cy, mol, ly.z1Scale, ly.z1BarH, rightX, appear * dim, ring)
+    })
+
+    pen.strokeStyle = rgba(INK, 0.12)
+    pen.lineWidth = 1
+    pen.beginPath()
+    pen.moveTo(x0, y0 + ly.div2)
+    pen.lineTo(rightX, y0 + ly.div2)
+    pen.stroke()
+
+    // --- Zone 2: 숏리드 정렬 ---
+    const sStats = computeShortStats(pack.reads, time)
+    const scanHighlight = phase(time, 17.2, 17.7)
+
+    text(pen, x0, y0 + ly.z2Head, N ? '숏리드 alignment (32개)' : '숏리드 alignment (150 bp, 32개)', {
+      size: N ? 11 : 11.5,
+      weight: 600,
+      color: INK,
+    })
+
+    // 두 부위 동시 read: 0개 (17.2초부터 산호색 강조, 오른쪽 끝 정렬과 대칭 여백)
+    const bothTxt = `두 부위 동시 read: ${sStats.bothCount}개`
+    const sPillW = N ? 114 : 118
+    const sPillX = rightX - sPillW
+    if (scanHighlight > 0) {
+      pill(pen, sPillX, y0 + ly.z2Head - 12.5, sPillW, 16.5, 4, rgba(CORAL, 0.14 * scanHighlight), rgba(CORAL, 0.65 * scanHighlight), 0.9)
+      text(pen, sPillX + sPillW / 2, y0 + ly.z2Head, bothTxt, {
+        size: 11,
+        weight: 600,
+        color: scanHighlight > 0.3 ? CORAL_TEXT : MUTED,
+        align: 'center',
+      })
+    } else {
+      text(pen, rightX, y0 + ly.z2Head, bothTxt, {
+        size: 11,
+        weight: 600,
+        color: MUTED,
+        align: 'right',
+      })
+    }
+
+    // 유전자 모형 (Exon 1~5)
+    const e3 = gene.map[3]
+    text(pen, gx0 + e3.cx, y0 + ly.z2SharedLbl, '긴 공유 exon', {
+      size: 11,
+      weight: 600,
+      color: MUTED,
+      align: 'center',
+    })
+
+    const geneMidY = y0 + ly.z2GeneY + ly.z2GeneH / 2
+    pen.strokeStyle = rgba(INK, 0.75)
+    pen.lineWidth = 1.4
+    pen.beginPath()
+    pen.moveTo(gx0, geneMidY)
+    pen.lineTo(gx0 + gene.totalW, geneMidY)
+    pen.stroke()
+
+    for (const ex of EXONS) {
+      const g = gene.map[ex.id]
+      pen.fillStyle = rgba(ex.fill)
+      pen.fillRect(gx0 + g.x, y0 + ly.z2GeneY, g.w, ly.z2GeneH)
+      pen.strokeStyle = rgba(INK, 0.9)
+      pen.lineWidth = 1
+      pen.strokeRect(gx0 + g.x, y0 + ly.z2GeneY, g.w, ly.z2GeneH)
+      text(pen, gx0 + g.cx, y0 + ly.z2GeneY + 12.2, String(ex.id), {
+        size: 11.5,
+        weight: 600,
+        color: ex.labelColor,
+        align: 'center',
+      })
+    }
+
+    // IGV 정렬 영역 배경과 Exon 2 / Exon 4 옅은 세로 열 안내 띠
+    const igvTop = y0 + ly.z2IgvTop
+    const igvH = ly.z2IgvH
+    const e2 = gene.map[2]
+    const e4 = gene.map[4]
+    pen.fillStyle = 'rgba(136,57,239,0.06)'
+    pen.fillRect(gx0 + e2.x, igvTop - 2, e2.w, igvH + 2)
+    pen.fillStyle = 'rgba(64,160,43,0.06)'
+    pen.fillRect(gx0 + e4.x, igvTop - 2, e4.w, igvH + 2)
+
+    // 16.0~20.5초 긴 공유 Exon 3 점검 띠 (보라/초록 exon 위는 덮지 않고 Exon 3 열 안에서만 훑음, 20.2초 완전 소멸)
+    if (time >= T_SCAN && time < 20.3) {
+      const sweep = phase(time, T_SCAN + 0.15, 19.1)
+      const fadeOut = 1 - phase(time, 19.3, 20.15)
+      const fadeIn = phase(time, T_SCAN, T_SCAN + 0.2)
+      const bandA = fadeIn * fadeOut
+      if (bandA > 0) {
+        const scanW = e3.w * sweep
+        pen.fillStyle = rgba(GLOW, 0.24 * bandA)
+        pen.fillRect(gx0 + e3.x, igvTop - 1, scanW, igvH)
+        if (sweep > 0.02 && sweep < 0.99) {
+          const leadX = gx0 + e3.x + scanW
+          pen.strokeStyle = rgba(GLOW, 0.95 * bandA)
+          pen.lineWidth = 2.2
+          pen.beginPath()
+          pen.moveTo(leadX, igvTop - 1)
+          pen.lineTo(leadX, igvTop + igvH - 1)
+          pen.stroke()
+        }
+      }
+    }
+
+    // 분절(4.5~10.0초) 좌표 계산
+    const fragX0 = x0 + (N ? 12 : 16)
+    const fragRowY = (mIdx) => igvTop + 4 + mIdx * 13.5
+    const fragBarH = 6
+
+    // Phase 1: 4.5~10.0초 mRNA 사본 하강 및 150 bp 분절
+    if (time >= T_FRAG && time < T_ALIGN) {
+      const drop = phase(time, T_FRAG, T_FRAG + 0.95)
+      sim.mols.forEach((mol, mIdx) => {
+        const srcY = y0 + ly.z1Row0 + mIdx * ly.z1Step + ly.z1BarH / 2
+        const dstY = fragRowY(mIdx) + fragBarH / 2
+        const curY = mix(srcY, dstY, drop)
+        const curH = mix(ly.z1BarH, fragBarH, drop)
+        const curScale = mix(ly.z1Scale, ly.fragScale, drop)
+        const curStartX = mix(x0 + 9, fragX0, drop)
+
+        // Batch 2(mol 2, 3)는 9.5~9.95초에 정렬 대기 상태로 부드럽게 퇴장
+        const batch2Fade = mIdx >= 2 ? 1 - phase(time, 9.45, 9.95) : 1
+        if (batch2Fade <= 0) return
+
+        // 각 절단점의 시각과 벌어짐 정도
+        const cutTimes = mol.cutPoints.map((_, k) => 5.65 + mIdx * 0.14 + k * 0.27)
+        const gapProgress = cutTimes.map((tc) => phase(time, tc, tc + 0.36))
+
+        // 조각 그리기
+        mol.pieces.forEach((p, pIdx) => {
+          // 150 bp 미만 양 끝 자투리는 절단 뒤 크기 선별에서 제거
+          let pieceAlpha = batch2Fade
+          if (p.isScrap) {
+            const cutRef = pIdx === 0 ? cutTimes[0] : cutTimes[cutTimes.length - 1]
+            pieceAlpha *= 1 - phase(time, cutRef + 0.18, cutRef + 0.72)
+          }
+          if (pieceAlpha <= 0) return
+
+          const px = fragPieceX(mol, pIdx, curStartX, curScale, ly.fragGap * drop, gapProgress)
+          pen.save()
+          pen.globalAlpha = pieceAlpha
+          for (const seg of p.segs) {
+            const ex = EXON_BY_ID[seg.id]
+            const sx = px + seg.c0 * curScale
+            const sw = (seg.c1 - seg.c0) * curScale
+            pen.fillStyle = rgba(ex.fill)
+            pen.fillRect(sx, curY - curH / 2, sw, curH)
+            pen.strokeStyle = rgba(ex.stroke, 0.85)
+            pen.lineWidth = 0.75
+            pen.strokeRect(sx, curY - curH / 2, sw, curH)
+          }
+          pen.restore()
+        })
+
+        // 노란 형광 절단선 반짝임 (9.4초 이전에 완전 소멸)
+        cutTimes.forEach((tc, k) => {
+          const glow = flash(time, tc, 0.55) * batch2Fade
+          if (glow <= 0.01) return
+          let shift = 0
+          for (let j = 0; j < k; j++) shift += ly.fragGap * gapProgress[j]
+          shift += 0.5 * ly.fragGap * gapProgress[k]
+          const cutX = curStartX + mol.cutPoints[k] * curScale + shift
+          pen.save()
+          pen.strokeStyle = rgba(GLOW, 0.45 * glow)
+          pen.lineWidth = 5
+          pen.beginPath()
+          pen.moveTo(cutX, curY - curH / 2 - 3)
+          pen.lineTo(cutX, curY + curH / 2 + 3)
+          pen.stroke()
+          pen.strokeStyle = rgba(GLOW, glow)
+          pen.lineWidth = 1.8
+          pen.beginPath()
+          pen.moveTo(cutX, curY - curH / 2 - 2.5)
+          pen.lineTo(cutX, curY + curH / 2 + 2.5)
+          pen.stroke()
+          pen.restore()
+        })
+      })
+    }
+
+    // Phase 2+: 10.0초 이후 32개 숏리드 IGV 6줄 정렬
+    if (time >= T_ALIGN) {
+      for (const r of pack.reads) {
+        const mol = sim.mols[r.molIdx]
+        const srcX = fragPieceX(mol, r.pieceIdx, fragX0, ly.fragScale, ly.fragGap, Array(mol.cutPoints.length).fill(1))
+        const srcY = fragRowY(r.molIdx)
+        const dstY = igvTop + 3 + r.row * ly.z2IgvStep
+
+        if (r.batch === 0 && time < r.flyStart) {
+          // Batch 1 대기 중인 조각을 절단 위치에 유지 (10.0초 끊김 방지)
+          for (const seg of r.segs) {
+            const ex = EXON_BY_ID[seg.id]
+            const sx = srcX + seg.c0 * ly.fragScale
+            const sw = (seg.c1 - seg.c0) * ly.fragScale
+            pen.fillStyle = rgba(ex.fill)
+            pen.fillRect(sx, srcY, sw, fragBarH)
+            pen.strokeStyle = rgba(ex.stroke, 0.85)
+            pen.lineWidth = 0.75
+            pen.strokeRect(sx, srcY, sw, fragBarH)
+          }
+          continue
+        }
+        if (time < r.flyStart) continue
+
+        const u = phase(time, r.flyStart, r.landEnd)
+        const alpha = r.batch === 1 ? phase(u, 0, 0.3) : 1
+        const curY = mix(srcY, dstY, u)
+        const curH = mix(fragBarH, ly.z2IgvBarH, u)
+
+        pen.save()
+        pen.globalAlpha = alpha
+        const curSegs = r.segs.map((seg, i) => {
+          const sx0 = srcX + seg.c0 * ly.fragScale
+          const sx1 = srcX + seg.c1 * ly.fragScale
+          const dx0 = gx0 + r.segsPx[i].x0
+          const dx1 = gx0 + r.segsPx[i].x1
+          return { id: seg.id, x0: mix(sx0, dx0, u), x1: mix(sx1, dx1, u) }
+        })
+
+        // 접합 꺾은선 (정렬이 절반 이상 진행되며 나타남)
+        const jAlpha = phase(u, 0.45, 1)
+        if (curSegs.length > 1 && jAlpha > 0) {
+          for (let i = 0; i < curSegs.length - 1; i++) {
+            drawJunction(pen, curSegs[i].x1, curSegs[i + 1].x0, curY, curH, curSegs[i].id, curSegs[i + 1].id, jAlpha)
+          }
+        }
+        for (const s of curSegs) {
+          const ex = EXON_BY_ID[s.id]
+          pen.fillStyle = rgba(ex.fill)
+          pen.fillRect(s.x0, curY, Math.max(1.5, s.x1 - s.x0), curH)
+          pen.strokeStyle = rgba(ex.stroke, 0.85)
+          pen.lineWidth = 0.65
+          pen.strokeRect(s.x0, curY, Math.max(1.5, s.x1 - s.x0), curH)
+        }
+        pen.restore()
+      }
+    }
+
+    // Exon 2 및 Exon 4 포함 비율(PSI)과 접합부 수 요약 두 줄
+    const psiAlpha = time < T_ALIGN ? 0.45 : 1
+    const drawPsiRow = (yBase, dotColor, label, psi, jText) => {
+      pen.save()
+      pen.globalAlpha = psiAlpha
+      pen.fillStyle = rgba(dotColor)
+      pen.beginPath()
+      pen.roundRect(x0, yBase - 8.5, 8, 8, 2)
+      pen.fill()
+      text(pen, x0 + 12, yBase, `${label} ${psi}`, { size: 11, weight: 600, color: INK })
+      text(pen, rightX, yBase, jText, { size: 11, weight: 400, color: MUTED, align: 'right' })
+      pen.restore()
+    }
+    const j = sStats.juncs
+    drawPsiRow(y0 + ly.z2Psi1, EXON2, 'Exon 2 포함', sStats.psi2, `1-2: ${j['1-2']}, 2-3: ${j['2-3']}, 1-3: ${j['1-3']}`)
+    drawPsiRow(y0 + ly.z2Psi2, EXON4, 'Exon 4 포함', sStats.psi4, `3-4: ${j['3-4']}, 4-5: ${j['4-5']}, 3-5: ${j['3-5']}`)
+
+    // 16.0초 산호색 판정 띠
+    const bannerA = phase(time, 17.5, 18.2)
+    if (bannerA > 0) {
+      pill(
+        pen,
+        x0,
+        y0 + ly.z2BannerY,
+        innerW,
+        ly.z2BannerH,
+        5,
+        rgba(CORAL, 0.14 * bannerA),
+        rgba(CORAL, 0.72 * bannerA),
+        1
+      )
+      text(pen, x0 + innerW / 2, y0 + ly.z2BannerY + (N ? 15 : 15.5), `숏리드 결과: ${sim.other}와 동일 (조합 구분 불가)`, {
+        size: 11,
+        weight: 600,
+        color: CORAL_TEXT,
+        align: 'center',
+        alpha: bannerA,
+      })
+    }
+
+    pen.strokeStyle = rgba(INK, 0.12)
+    pen.lineWidth = 1
+    pen.beginPath()
+    pen.moveTo(x0, y0 + ly.div3)
+    pen.lineTo(rightX, y0 + ly.div3)
+    pen.stroke()
+
+    // --- Zone 3: 롱리드 정렬과 4종 isoform 집계 ---
+    const z3Active = mix(0.32, 1, phase(time, T_LONG1 - 0.1, T_LONG1 + 0.55))
+    const lStats = computeLongStats(sim.longReads, time)
+    const doneTeal = phase(time, 28.4, 28.9)
+
+    pen.save()
+    pen.globalAlpha = z3Active
+    text(pen, x0, y0 + ly.z3Head, N ? '롱리드 alignment (4개)' : '롱리드 alignment (분절 없음, 4개)', {
+      size: N ? 11 : 11.5,
+      weight: 600,
+      color: INK,
+    })
+
+    const lBothTxt = `두 부위 동시 read: ${lStats.bothCount}개`
+    const lPillW = N ? 114 : 118
+    const lPillX = rightX - lPillW
+    if (lStats.bothCount > 0) {
+      pill(pen, lPillX, y0 + ly.z3Head - 12.5, lPillW, 16.5, 4, rgba(TEAL, 0.12), rgba(TEAL, 0.65), 0.9)
+      text(pen, lPillX + lPillW / 2, y0 + ly.z3Head, lBothTxt, {
+        size: 11,
+        weight: 600,
+        color: TEAL,
+        align: 'center',
+      })
+    } else {
+      text(pen, rightX, y0 + ly.z3Head, lBothTxt, {
+        size: 11,
+        weight: 600,
+        color: MUTED,
+        align: 'right',
+      })
+    }
+
+    // 1~5 열 번호 안내 (유전자 모형과 정확히 같은 가로 중심)
+    for (const ex of EXONS) {
+      const g = gene.map[ex.id]
+      const colColor = ex.id === 2 ? EXON2_STROKE : ex.id === 4 ? EXON4_STROKE : MUTED
+      text(pen, gx0 + g.cx, y0 + ly.z3ColLbl, String(ex.id), {
+        size: 11,
+        weight: 600,
+        color: colColor,
+        align: 'center',
+      })
+    }
+
+    // 롱리드 4줄 배경과 Exon 2 / Exon 4 옅은 세로 안내 띠
+    const lrTop = y0 + ly.z3LrTop
+    const lrH = ly.z3LrH
+    pen.fillStyle = 'rgba(136,57,239,0.06)'
+    pen.fillRect(gx0 + e2.x, lrTop - 2, e2.w, lrH + 2)
+    pen.fillStyle = 'rgba(64,160,43,0.06)'
+    pen.fillRect(gx0 + e4.x, lrTop - 2, e4.w, lrH + 2)
+
+    // 롱리드 4줄 그리기 (5′에서 3′까지 노란 형광 판독 커서로 끊김 없이 판독, 28.75초 완전 소멸)
+    sim.longReads.forEach((lr, idx) => {
+      if (time < lr.enter) return
+      const enterA = phase(time, lr.enter, lr.readStart)
+      const prog = phase(time, lr.readStart, lr.readEnd)
+      const ry = lrTop + 3 + idx * ly.z3LrStep
+      const bh = ly.z3LrBarH
+
+      // 아직 읽히지 않은 부분의 아주 옅은 안내 선
+      if (prog < 1) {
+        pen.strokeStyle = rgba(INK, 0.16 * enterA)
+        pen.lineWidth = 1
+        pen.beginPath()
+        pen.moveTo(gx0, ry + bh / 2)
+        pen.lineTo(gx0 + gene.totalW, ry + bh / 2)
+        pen.stroke()
+      }
+
+      // 커서 X 위치까지 클리핑하여 끊김 없이 드러냄
+      const revealX = gx0 + gene.totalW * prog
+      if (prog > 0) {
+        pen.save()
+        pen.beginPath()
+        pen.rect(gx0 - 2, ry - 4, revealX - gx0 + 4, bh + 8)
+        pen.clip()
+
+        for (let i = 0; i < lr.exons.length; i++) {
+          const id = lr.exons[i]
+          const g = gene.map[id]
+          const ex = EXON_BY_ID[id]
+          if (i > 0) {
+            const prev = gene.map[lr.exons[i - 1]]
+            drawJunction(pen, gx0 + prev.x + prev.w, gx0 + g.x, ry, bh, lr.exons[i - 1], id, 1)
+          }
+          pen.fillStyle = rgba(ex.fill)
+          pen.fillRect(gx0 + g.x, ry, g.w, bh)
+          pen.strokeStyle = rgba(ex.stroke, 0.9)
+          pen.lineWidth = 0.75
+          pen.strokeRect(gx0 + g.x, ry, g.w, bh)
+        }
+        pen.restore()
+      }
+
+      // 노란 형광 판독 커서 (판독 중~종료 0.3초 뒤 완전 소멸, 28.75초 이후 절대 없음)
+      const cursorFadeIn = phase(time, lr.readStart, lr.readStart + 0.12)
+      const cursorFadeOut = 1 - phase(time, lr.readEnd, lr.readEnd + 0.3)
+      const cursorA = cursorFadeIn * cursorFadeOut
+      if (cursorA > 0.01 && time < 28.8) {
+        const cx = revealX
+        const cy = ry + bh / 2
+        pen.fillStyle = rgba(GLOW, 0.34 * cursorA)
+        pen.beginPath()
+        pen.arc(cx, cy, 7.5, 0, Math.PI * 2)
+        pen.fill()
+        pen.fillStyle = rgba(GLOW, cursorA)
+        pen.fillRect(cx - 1.5, ry - 2.5, 3, bh + 5)
+        pen.strokeStyle = rgba(INK, 0.65 * cursorA)
+        pen.lineWidth = 0.8
+        pen.strokeRect(cx - 1.5, ry - 2.5, 3, bh + 5)
+      }
+    })
+
+    // 4종 isoform 집계표
+    text(pen, x0, y0 + ly.z3TblHead, '롱리드로 판별한 isoform 수', {
+      size: N ? 11 : 11.5,
+      weight: 600,
+      color: INK,
+    })
+
+    if (doneTeal > 0.05) {
+      const pw = N ? 84 : 88
+      const px = rightX - pw
+      pill(pen, px, y0 + ly.z3TblHead - 12.5, pw, 16.5, 4, rgba(TEAL, 0.13 * doneTeal), rgba(TEAL, 0.75 * doneTeal), 0.9)
+      text(pen, px + pw / 2, y0 + ly.z3TblHead, '조합 판별 완료', {
+        size: 11,
+        weight: 600,
+        color: TEAL,
+        align: 'center',
+        alpha: doneTeal,
+      })
+    } else {
+      text(pen, rightX, y0 + ly.z3TblHead, `총 ${lStats.completed}개`, {
+        size: 11,
+        weight: 600,
+        color: MUTED,
+        align: 'right',
+      })
+    }
+
+    const gap1 = N ? 6 : 8
+    const lblX = x0 + ly.miniW + gap1
+    const barX = lblX + ly.lblW + gap1
+
+    ISOFORMS.forEach((iso, rIdx) => {
+      const cy = y0 + ly.z3TblRow0 + rIdx * ly.z3TblStep + ly.z3TblBarH / 2
+      const cnt = lStats.counts[iso.key]
+      // 막대 성장 부드럽게 보간 (해당 isoform을 가진 각 롱리드의 완료 시각에서 0.35초간 성장)
+      let smoothCnt = 0
+      for (const lr of sim.longReads) {
+        if (lr.iso === iso.key) smoothCnt += phase(time, lr.readEnd - 0.05, lr.readEnd + 0.32)
+      }
+
+      drawMiniIsoform(pen, x0, cy, iso.exons, ly.miniW)
+      text(pen, lblX, cy + 4, iso.key, {
+        size: 11,
+        weight: cnt > 0 ? 600 : 400,
+        color: cnt > 0 ? INK : MUTED,
+      })
+
+      // 빈 트랙
+      pill(pen, barX, cy - ly.z3TblBarH / 2, ly.barW, ly.z3TblBarH, 3, TRACK, null)
+      // 청록 막대 (최대 2개 기준)
+      const fillW = (Math.min(2, smoothCnt) / 2) * ly.barW
+      if (fillW > 0.5) {
+        pill(pen, barX, cy - ly.z3TblBarH / 2, fillW, ly.z3TblBarH, 3, rgba(TEAL), null)
+      }
+
+      text(pen, rightX, cy + 4, `${cnt}개`, {
+        size: 11,
+        weight: cnt > 0 ? 600 : 400,
+        color: cnt > 0 ? TEAL : MUTED,
+        align: 'right',
+      })
+    })
+
+    pen.restore()
+  }
+
+  /** 하단 범례 (모든 글자 11단위 이상; 노란 항목은 실제 노란 형광이 등장하는 구간에만 표시해 29~34초와 PNG에서 노랑 0) */
+  function drawLegend(pen, time) {
+    const { N, W, H } = P
+    const yCut = phase(time, 5.4, 5.7) * (1 - phase(time, 9.2, 9.6))
+    const yScan = phase(time, 15.9, 16.2) * (1 - phase(time, 19.9, 20.25))
+    const yRead = phase(time, 21.0, 21.3) * (1 - phase(time, 28.45, 28.8))
+    const yellowA = time >= 28.85 ? 0 : Math.max(yCut, yScan, yRead)
+
+    const swatch = (x, baseY, fill, stroke) => {
+      pen.fillStyle = rgba(fill)
+      pen.fillRect(x, baseY - 8.5, 11, 8.5)
+      pen.strokeStyle = rgba(stroke, 0.9)
+      pen.lineWidth = 0.8
+      pen.strokeRect(x, baseY - 8.5, 11, 8.5)
+    }
+    const chevronSwatch = (x, baseY) => {
+      pen.strokeStyle = rgba(INK, 0.9)
+      pen.lineWidth = 1.2
+      pen.beginPath()
+      pen.moveTo(x, baseY - 2.5)
+      pen.lineTo(x + 6, baseY - 8)
+      pen.lineTo(x + 12, baseY - 2.5)
+      pen.stroke()
+    }
+
+    if (!N) {
+      const y1 = H - 25
+      const y2 = H - 8
+      let x = 14
+      swatch(x, y1, SHARED, INK)
+      text(pen, x + 15, y1, '공유 exon (1, 3, 5)', { size: 11, color: INK })
+      x += 136
+      swatch(x, y1, EXON2, INK)
+      text(pen, x + 15, y1, 'Exon 2', { size: 11, color: INK })
+      x += 72
+      swatch(x, y1, EXON4, INK)
+      text(pen, x + 15, y1, 'Exon 4', { size: 11, color: INK })
+      x += 72
+      chevronSwatch(x, y1)
+      text(pen, x + 16, y1, 'splicing 접합부', { size: 11, color: INK })
+      if (yellowA > 0.01) {
+        x += 118
+        pen.save()
+        pen.globalAlpha = yellowA
+        swatch(x, y1, GLOW, INK)
+        text(pen, x + 15, y1, '분절 및 판독 구간', { size: 11, color: INK })
+        pen.restore()
+      }
+
+      text(pen, 14, y2, '가로 길이는 exon 염기 수에 비례 (exon 사이 간격은 모식)', {
+        size: 11,
+        color: MUTED,
+      })
+    } else {
+      const y1 = H - 40
+      const y2 = H - 23
+      const y3 = H - 7
+      let x = 12
+      swatch(x, y1, SHARED, INK)
+      text(pen, x + 15, y1, '공유 exon (1, 3, 5)', { size: 11, color: INK })
+      x += 132
+      swatch(x, y1, EXON2, INK)
+      text(pen, x + 15, y1, 'Exon 2', { size: 11, color: INK })
+      x += 68
+      swatch(x, y1, EXON4, INK)
+      text(pen, x + 15, y1, 'Exon 4', { size: 11, color: INK })
+
+      let x2 = 12
+      chevronSwatch(x2, y2)
+      text(pen, x2 + 16, y2, 'splicing 접합부', { size: 11, color: INK })
+      if (yellowA > 0.01) {
+        x2 += 116
+        pen.save()
+        pen.globalAlpha = yellowA
+        swatch(x2, y2, GLOW, INK)
+        text(pen, x2 + 15, y2, '분절 및 판독 구간', { size: 11, color: INK })
+        pen.restore()
+      }
+
+      text(pen, 12, y3, '가로 길이는 exon 염기 수에 비례 (exon 사이 간격은 모식)', {
+        size: 11,
+        color: MUTED,
+      })
+    }
+  }
+
+  function paint(pen, time) {
+    const { W, H } = P
+    pen.globalAlpha = 1
+    pen.fillStyle = BG
+    pen.fillRect(0, 0, W, H)
+    drawHeader(pen, time)
+    drawCellCard(pen, 0, time)
+    drawCellCard(pen, 1, time)
+    drawLegend(pen, time)
+  }
+
+  conceptAnimation({
+    seconds: END,
+    size: ({ narrow }) => (narrow ? [350, 1008] : [722, 554]),
+    setup,
+    paint,
+    caption(time) {
+      if (time < T_FRAG) return '인간 피질 뉴런 모형의 두 세포에 같은 유전자의 mRNA가 4분자씩 있다. 세포 A와 세포 B는 멀리 떨어진 Exon 2와 Exon 4의 조합이 완전히 다르다.'
+      if (time < T_ALIGN) return '숏리드 시퀀싱에서는 RNA를 150 bp 안팎의 짧은 단편으로 자른다. 긴 공유 Exon 3이 여러 조각으로 나뉘며 Exon 2와 Exon 4의 연결이 끊어진다.'
+      if (time < T_SCAN) return '짧은 단편을 유전자에 맞추면 앞 두 분자만 쌓일 때는 달라 보이지만 나머지 단편이 섞이면 두 세포의 alignment가 완전히 같아진다. Exon 2와 Exon 4의 포함 비율은 모두 50%다.'
+      if (time < T_LONG1) return '긴 공유 Exon 3을 건너 두 splicing 부위를 함께 읽은 숏리드는 0개다. 숏리드 결과만으로는 세포 A와 세포 B의 isoform 조합을 가려낼 수 없다.'
+      if (time < T_LONG_REST) return '롱리드 시퀀싱은 분자 전체를 5′ 끝에서 3′ 끝까지 read 하나로 읽는다. Read 하나가 긴 공유 Exon 3을 건너 두 splicing 부위를 함께 담는다.'
+      if (time < T_COMPARE) return '분자 4개를 모두 읽으면 세포 A는 1-2-3-4-5와 1-3-5, 세포 B는 1-2-3-5와 1-3-4-5로 갈라진다. 숏리드에서는 같아 보였던 두 세포의 isoform 구성이 드러난다.'
+      return 'Exon 하나의 포함 비율은 숏리드로도 구할 수 있다. 멀리 떨어진 여러 exon이 한 분자에서 어떻게 짝을 이루는지는 롱리드로 처음부터 끝까지 읽어야 알 수 있다.'
+    },
+    alt: () => '인간 피질 뉴런 모형의 세포 A(1-2-3-4-5 두 분자와 1-3-5 두 분자)와 세포 B(1-2-3-5 두 분자와 1-3-4-5 두 분자)에서 150 bp 숏리드는 긴 공유 Exon 3을 건너 두 splicing 부위를 함께 읽지 못해 두 세포의 32개 alignment와 포함 비율 50%가 완전히 같아진다. 반면 롱리드는 분자 전체를 read 하나로 읽어 두 세포의 서로 다른 4종 isoform 구성을 정확히 가려낸다.',
+  })
+})()
+</script>
+</body>
+</html>

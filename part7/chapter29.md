@@ -24,6 +24,14 @@
 
 SCN2A는 뇌전증, 발달 지연, 자폐스펙트럼장애의 주요 원인 유전자 가운데 하나다(Liang et al. 2021). SCN2A의 gain-of-function(기능 획득, GoF) 변이와 loss-of-function(기능 상실, LoF) 변이에서 phenotype과 발병 시기가 다르다는 점은 21장에서 다룬다. Exon 5N과 5A의 splice isoform은 채널의 생물리 특성을 바꾸므로 발달 시기와 변이에 따라 phenotype이 달라지는 현상의 일부를 설명할 수 있다(Liang et al. 2021). 예를 들어 SCN2A의 뇌전증성 뇌병증 변이 T236S, E999K, S1336Y는 5A isoform보다 5N isoform에서 전기생리 특성이 더 크게 바뀌었다. 다만 이 연구는 숏리드로 exon마다 발현량과 사용 비율을 구했다. SCN2A에는 exon 5 이외에도 여러 alternative splicing 부위가 있다. Exon 5A를 포함하는 transcript가 실제로 어떤 full-length isoform인지, 즉 다른 alternative exon과 어떤 조합으로 연결되어 있는지는 숏리드로 알 수 없다. 롱리드 시퀀싱으로 transcript를 처음부터 끝까지 읽으면 이 조합을 알 수 있다.
 
+<iframe src="../assets/animations/distant-exon-combination.html" title="멀리 떨어진 두 exon의 조합을 숏리드와 롱리드가 읽는 방식" loading="lazy" style="display:block;width:100%;height:654px;margin:1.5em 0 1em;border:0">
+
+![인간 피질 뉴런 모형의 두 세포에서 멀리 떨어진 Exon 2와 Exon 4의 조합을 숏리드와 롱리드로 읽은 비교](../assets/animations/distant-exon-combination.png)
+
+</iframe>
+
+위 애니메이션은 인간 피질 뉴런의 가상 5-exon 유전자 모의 데이터를 바탕으로 숏리드와 롱리드가 멀리 떨어진 두 alternative splicing 부위의 조합을 어떻게 읽는지 보여 준다. Exon 2와 Exon 4 사이에 150 bp 숏리드보다 훨씬 긴 공유 Exon 3(750 bp)을 두면 세포 A(1-2-3-4-5와 1-3-5)와 세포 B(1-2-3-5와 1-3-4-5)는 겹치는 isoform이 하나도 없는데도 분절 뒤 숏리드 alignment(정렬)와 여섯 접합부 read 수, 두 exon의 포함 비율(각각 50%)이 완전히 같아진다. 긴 공유 Exon 3을 건너 두 부위를 함께 걸친 숏리드가 하나도 없기 때문이다. 반면 롱리드는 분자를 자르지 않고 5′ 말단에서 3′ 말단까지 read 하나로 읽어 긴 공유 exon 양쪽의 선택을 한 번에 포착하므로 두 세포의 isoform 구성이 바로 갈라진다. SCN2A나 앞서 본 NRXN1과 마우스 Shank3(Lu et al. 2024)처럼 여러 alternative splicing 부위를 가진 유전자에서 full-length transcript를 파악하려면 이처럼 분자 하나를 처음부터 끝까지 읽는 롱리드 시퀀싱이 필요하다. 다만 실제 롱리드 RNA-seq에서도 read 조각남과 읽기 오류, 처리량 제한이 남아 있다(Kovaka et al. 2023).
+
 
 # 발달하는 neocortex의 isoform 다양성
 
