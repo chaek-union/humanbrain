@@ -15,6 +15,14 @@
 
 **그림 19-1. Trio exome 시퀀싱으로 자폐 위험 유전자를 고르는 방법.** Trio는 부모와 자녀 한 명을 묶은 시퀀싱 단위다. (a) 부모, 자폐 아동, 영향 없는 형제의 같은 DNA 구간. 가로선 두 줄은 한 사람이 부모에게서 하나씩 받은 두 사본이다. 아동의 한 사본에만 있고 부모 둘에게 없는 변이가 de novo variant(DNV)다. (b) DNA를 잘게 자른 뒤 exon에 붙는 probe(탐침)와 bead(비드)로 exon 조각만 골라 exome library(라이브러리)를 만든다. Probe 끝의 원은 bead에 붙는 표지다. (c) 가족 모두의 library를 시퀀싱해 짧은 read(리드)를 얻는다. (d) 같은 자리에 맞추어 늘어놓은 read. 형제의 read는 생략했다. 각 사람의 read 아래에 적은 글자는 reference sequence(기준 서열)다. DNV는 두 사본 가운데 하나에만 생기므로 아동 read의 약 절반에만 새 염기가 보이고 부모의 read에는 없다. (e) 여러 trio의 아동에게서 찾은 DNV를 유전자별로 모은다. 유전자가 길거나 변이가 잘 생기는 서열을 많이 가지면 우연히 생기는 DNV도 많다. 빗금 친 *Gene C*는 변이가 잘 생기는 서열을 많이 가진 유전자다. (f) 유전자마다 길이와 서열 맥락으로 계산한 기대 수(Samocha et al. 2014)와 관찰 수(자폐 아동의 DNV 수)를 비교하면 *Gene A*와 *Gene C*처럼 DNV가 여럿 있어도 기대 수와 비슷한 유전자와 *Gene D*처럼 기대보다 훨씬 많이 되풀이되는 유전자가 구별된다. TADA는 이 비교에 부모에게서 전달된 변이와 환자-대조군 변이를 더해 유전자마다 FDR을 계산한다(He et al. 2013). 유전자 이름과 수는 모두 가상의 예이고 실제 기대 수는 이보다 훨씬 작다.
 
+<iframe src="../assets/animations/dnv-recurrence-cohort.html" title="코호트가 커지며 de novo variant 재현 유전자가 드러나는 과정" loading="lazy" style="display:block;width:100%;height:601px;margin:1.5em 0 1em;border:0">
+
+![코호트가 커지며 de novo variant 재현 유전자가 드러나는 과정](../assets/animations/dnv-recurrence-cohort.png)
+
+</iframe>
+
+위 장면은 사람 자폐 코호트 10,000 trio의 exome 가운데 길이와 서열 변이율이 서로 다른 가상 유전자 12개(*G1*~*G12*)를 추적한 모의 데이터다. 사람 exome 전체에는 약 2만 개의 단백질 코딩 유전자가 있어 대부분 trio의 DNV는 이 12개 유전자 밖에 생기며 모의 10,000 trio 동안 12개 유전자 안에 떨어진 76건의 DNV가 누적된다. 코호트 크기 N이 커질수록 관찰 수와 함께 유전자별 기대 수도 비례해 커지므로 길이가 긴 *G6*(10.0 kb)과 변이가 잘 생기는 서열을 가진 *G10*(3.9 kb, 서열 변이율 3배)은 변이가 각각 9건, 8건 쌓여도 단일 유전자 95% Poisson 분포 우연 구간 안에 남는다. 반면 *G2*(5건, 기대 0.54)처럼 기대 수에 비해 변이가 거듭 쌓이는 다섯 유전자는 1,000 trio에서 1개, 4,000 trio에서 3개, 10,000 trio에서 5개 순으로 12개 유전자 기준 Benjamini-Hochberg 방식의 FDR 5% 문턱을 넘어선다. 실제 연구에서는 유전체 전체 약 2만 개 유전자를 동시에 검정하므로 다중 검정 보정이 훨씬 엄격하고 TADA는 DNV에 부모에게서 전달된 변이와 환자-대조군 변이를 함께 넣어 FDR을 계산한다(He et al. 2013; Samocha et al. 2014). 이 통계 판정은 자폐 코호트와의 연관을 보이며 개별 변이가 단독으로 진단을 결정한다는 뜻은 아니다.
+
 
 # 시냅스, transcriptional regulation, chromatin의 세 경로
 

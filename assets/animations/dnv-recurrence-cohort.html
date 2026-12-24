@@ -1,0 +1,1128 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>코호트가 커지며 de novo variant 재현 유전자가 드러나는 과정</title>
+</head>
+<body>
+<noscript><img src="dnv-recurrence-cohort.png" alt="사람 자폐 코호트 모의 데이터 10,000 trio에서 가상 유전자 12개의 기대 DNV 수와 관찰 DNV 수를 비교한 그림. 길이가 긴 G6(9건)과 변이율이 높은 G10(8건)은 단일 유전자 95% 우연 구간 안에 남고 G11, G4, G7, G9, G2 다섯 유전자는 1,000, 4,000, 10,000 trio 순으로 BH-FDR 5%를 넘어선다." style="width:100%"></noscript>
+<script src="player.js"></script>
+<script>
+/*
+ * 19장. 자폐스펙트럼장애 trio 코호트가 0에서 10,000 가족으로 커지며
+ * 각 유전자의 기대 DNV 수와 관찰 DNV 수가 함께 쌓이고,
+ * 유전자 길이와 서열 변이율에 따른 우연의 기대를 넘는 유전자가 BH-FDR 5% 기준을 차례로 넘어서는 과정.
+ *
+ * 가상 유전자 12개(G1~G12)의 DNV 누적은 motion.seeded(8888) 모의 데이터이며,
+ * 기대 수 E_g(N) = N * r_g, 단측 Poisson P값, 12개 유전자 BH-FDR q값,
+ * 단일 유전자 양측 95% Poisson 우연 구간 경계는 모두 코드에서 직접 계산한다.
+ */
+(() => {
+  const { clamp, mix, phase, seeded } = motion
+
+  const BG = '#e9eeee'
+  const INK = [38, 56, 58]
+  const MUTED = [86, 104, 107]
+  const TEAL = [45, 106, 106]
+  const EXON = [60, 84, 136]
+  const FOCUS = [230, 75, 53]
+  const NEUTRAL = [138, 158, 160]
+  const ZERO_DOT = [196, 206, 207]
+  const PERSON = [77, 77, 77]
+  const DIAG = [90, 109, 112]
+  const MARK = [255, 205, 72]
+  const TAU = Math.PI * 2
+  const rgba = ([r, g, b], a = 1) => `rgba(${r},${g},${b},${a})`
+
+  /* ---- 모의 데이터 및 통계 계산 ---- */
+
+  const NMAX = 10000
+  const R0 = 6e-5 // / kb / trio (모의 설정)
+  const GENES = [
+    { id: 'G1', L: 1.0, exons: 2, m: 1.0, rr: 1.0 },
+    { id: 'G2', L: 0.9, exons: 2, m: 1.0, rr: 8.0 },
+    { id: 'G3', L: 2.4, exons: 4, m: 1.0, rr: 1.0 },
+    { id: 'G4', L: 1.5, exons: 3, m: 1.0, rr: 11.0 },
+    { id: 'G5', L: 4.0, exons: 5, m: 1.0, rr: 1.0 },
+    { id: 'G6', L: 10.0, exons: 9, m: 1.0, rr: 1.0, tag: '긴 유전자' },
+    { id: 'G7', L: 2.3, exons: 4, m: 1.0, rr: 7.5 },
+    { id: 'G8', L: 5.8, exons: 7, m: 1.0, rr: 1.0 },
+    { id: 'G9', L: 3.1, exons: 5, m: 1.0, rr: 5.2 },
+    { id: 'G10', L: 3.9, exons: 5, m: 3.0, rr: 1.0, tag: '변이율 높음', hot: true },
+    { id: 'G11', L: 4.2, exons: 6, m: 1.0, rr: 4.4 },
+    { id: 'G12', L: 7.8, exons: 8, m: 1.0, rr: 1.0 },
+  ]
+  const GCOUNT = GENES.length
+
+  const events = []
+  const geneEvents = Array.from({ length: GCOUNT }, () => [])
+  {
+    const rng = seeded(8888)
+    const knuthPoisson = (lam) => {
+      const bound = Math.exp(-lam)
+      let k = 0
+      let p = 1
+      do {
+        k++
+        p *= rng()
+      } while (p > bound)
+      return k - 1
+    }
+    GENES.forEach((g, gi) => {
+      g.r = R0 * g.L * g.m
+      const k = knuthPoisson(NMAX * g.r * g.rr)
+      for (let j = 0; j < k; j++) {
+        events.push({ trio: 1 + Math.floor(rng() * NMAX), gi })
+      }
+    })
+    events.sort((a, b) => a.trio - b.trio || a.gi - b.gi)
+    events.forEach((e, idx) => {
+      e.idx = idx
+      geneEvents[e.gi].push(e)
+    })
+  }
+
+  /** 단측 Poisson 상측 꼬리 확률 P(X >= k | lam) */
+  function poisUpper(k, lam) {
+    if (k <= 0) return 1
+    if (lam <= 0) return 0
+    let sum = 0
+    let term = Math.exp(-lam)
+    for (let i = 0; i < k; i++) {
+      sum += term
+      term *= lam / (i + 1)
+    }
+    return Math.max(0, 1 - sum)
+  }
+
+  /** 단측 Poisson 하측 꼬리 확률 P(X <= k | lam) */
+  function poisLower(k, lam) {
+    if (k < 0) return 0
+    if (lam <= 0) return 1
+    let sum = 0
+    let term = Math.exp(-lam)
+    for (let i = 0; i <= k; i++) {
+      sum += term
+      term *= lam / (i + 1)
+    }
+    return Math.min(1, sum)
+  }
+
+  /** Benjamini-Hochberg FDR 보정값 계산 */
+  function bhAdjust(ps) {
+    const m = ps.length
+    const order = ps.map((p, i) => [p, i]).sort((a, b) => a[0] - b[0])
+    const qs = new Array(m)
+    let prev = 1
+    for (let rank = m; rank >= 1; rank--) {
+      const [p, i] = order[rank - 1]
+      prev = Math.min(prev, (p * m) / rank)
+      qs[i] = prev
+    }
+    return qs
+  }
+
+  /** 이분법으로 단일 유전자 양측 95% Poisson 우연 구간 경계 계산 */
+  const XMAX = 8
+  const YMAX = 16
+  function bisect(fn, lo, hi) {
+    for (let i = 0; i < 60; i++) {
+      const mid = (lo + hi) / 2
+      if (fn(mid)) hi = mid
+      else lo = mid
+    }
+    return (lo + hi) / 2
+  }
+  const BAND = (() => {
+    const upper = [[0, 0]]
+    for (let k = 1; k <= YMAX; k++) {
+      const e = bisect((lam) => poisUpper(k, lam) >= 0.025, 0, 40)
+      if (e > XMAX) {
+        const [e0, k0] = upper[upper.length - 1]
+        upper.push([XMAX, k0 + ((k - k0) * (XMAX - e0)) / (e - e0)])
+        break
+      }
+      upper.push([e, k])
+    }
+    const lower = []
+    for (let k = 0; k <= YMAX; k++) {
+      const e = bisect((lam) => poisLower(k, lam) <= 0.025, 0, 40)
+      if (e > XMAX) {
+        if (lower.length) {
+          const [e0, k0] = lower[lower.length - 1]
+          lower.push([XMAX, k0 + ((k - k0) * (XMAX - e0)) / (e - e0)])
+        }
+        break
+      }
+      lower.push([e, k])
+    }
+    return { upper, lower }
+  })()
+
+  /** 코호트 크기 N에서의 유전자별 관찰 수, 기대 수, Poisson p, BH-FDR q 계산 */
+  function statsAt(N) {
+    const counts = new Array(GCOUNT).fill(0)
+    for (let i = 0; i < events.length; i++) {
+      if (events[i].trio <= N) counts[events[i].gi]++
+      else break
+    }
+    const E = GENES.map((g) => N * g.r)
+    const p = GENES.map((_, i) => poisUpper(counts[i], E[i]))
+    const q = bhAdjust(p)
+    let sigCount = 0
+    for (let i = 0; i < GCOUNT; i++) if (q[i] < 0.05) sigCount++
+    return { counts, E, p, q, sigCount }
+  }
+
+  /** BH-FDR < 5% 최초 통과 코호트 크기와 단계 그래프 변화점을 사전에 정확히 계산 */
+  const FIRST_SIG = new Array(GCOUNT).fill(null)
+  const STEP_POINTS = [[0, 0]]
+  {
+    const counts = new Array(GCOUNT).fill(0)
+    let prevSig = 0
+    let evPtr = 0
+    for (let N = 1; N <= NMAX; N++) {
+      while (evPtr < events.length && events[evPtr].trio === N) {
+        counts[events[evPtr].gi]++
+        evPtr++
+      }
+      const p = GENES.map((g, i) => poisUpper(counts[i], N * g.r))
+      const q = bhAdjust(p)
+      let sig = 0
+      for (let i = 0; i < GCOUNT; i++) {
+        if (q[i] < 0.05) {
+          sig++
+          if (FIRST_SIG[i] === null) FIRST_SIG[i] = N
+        }
+      }
+      if (sig !== prevSig) {
+        STEP_POINTS.push([N, sig])
+        prevSig = sig
+      }
+    }
+  }
+
+  /* ---- 시각(초) 매핑 ---- */
+
+  const END = 35
+  // (시각, 코호트 N) 구간 매핑: 초기 3건(#103, #181, #209)을 느리게, 1,000 및 4,000에서 1.5초씩 멈춤
+  const SEG = [
+    [0.0, 0],
+    [0.6, 0],
+    [1.2, 103],
+    [2.3, 150],
+    [2.9, 181],
+    [3.9, 195],
+    [4.4, 209],
+    [5.5, 220],
+    [10.0, 1000],
+    [11.5, 1000],
+    [16.5, 4000],
+    [18.0, 4000],
+    [24.5, 10000],
+    [35.0, 10000],
+  ]
+
+  function cohortAt(time) {
+    if (time <= SEG[0][0]) return SEG[0][1]
+    for (let i = 1; i < SEG.length; i++) {
+      const [t0, n0] = SEG[i - 1]
+      const [t1, n1] = SEG[i]
+      if (time <= t1) {
+        if (t1 === t0 || n1 === n0) return n1
+        return mix(n0, n1, (time - t0) / (t1 - t0))
+      }
+    }
+    return NMAX
+  }
+
+  function timeOfTrio(n) {
+    for (let i = 1; i < SEG.length; i++) {
+      const [t0, n0] = SEG[i - 1]
+      const [t1, n1] = SEG[i]
+      if (n <= n1 && n1 > n0) {
+        return mix(t0, t1, (n - n0) / (n1 - n0))
+      }
+    }
+    return 24.5
+  }
+
+  const EVENT_TIME = events.map((e) => timeOfTrio(e.trio))
+  const CROSS_TIME = FIRST_SIG.map((n) => (n === null ? Infinity : timeOfTrio(n)))
+  const INIT_EVENTS = events.slice(0, 3)
+
+  /** 29.9초 이후와 감쇠 완료 뒤 완전히 0이 되는 짧은 노란 빛 */
+  function flash0(time, at, fade = 0.85) {
+    if (time >= 29.9 || time < at || time > at + fade * 2.4) return 0
+    return motion.flash(time, at, fade)
+  }
+
+  /* ---- 배치 계산 ---- */
+
+  let P
+  function setup({ narrow, font }) {
+    if (narrow) {
+      const W = 350
+      const H = 704
+      // Exome 2줄 (G1~G6 19.8 kb, G7~G12 27.1 kb, 공통 축척 10.33 단위/kb)
+      const exX = 18
+      const exGap = 6.8
+      const kbScale = (314 - 5 * exGap) / 27.1
+      const tracks = []
+      let cx = exX
+      for (let i = 0; i < 6; i++) {
+        const w = GENES[i].L * kbScale
+        tracks.push({ x: cx, w, cx: cx + w / 2, row: 0, barBase: 145, trackY: 148, trackH: 8, labelY: 167 })
+        cx += w + exGap
+      }
+      cx = exX
+      for (let i = 6; i < 12; i++) {
+        const w = GENES[i].L * kbScale
+        tracks.push({ x: cx, w, cx: cx + w / 2, row: 1, barBase: 211, trackY: 214, trackH: 8, labelY: 233 })
+        cx += w + exGap
+      }
+      P = {
+        W,
+        H,
+        narrow: true,
+        font,
+        card1: { x: 8, y: 44, w: 334, h: 302 },
+        card2: { x: 8, y: 354, w: 334, h: 344 },
+        trio: { x: 18, y: 55, parentX: 25, childX: 162, dnvX: 287, dnvY: 81 },
+        tracks,
+        barMaxH: 18,
+        step: { x: 34, y: 275, w: 292, h: 50, titleX: 18, titleY: 264 },
+        plot: { x: 54, y: 428, w: 256, h: 214, r: 4.8 },
+      }
+    } else {
+      const W = 722
+      const H = 524
+      // Exome 1줄 (12유전자 총 46.9 kb, 축척 12.96 단위/kb)
+      const exX = 24
+      const exGap = 6
+      const kbScale = (674 - 11 * exGap) / 46.9
+      const tracks = []
+      let cx = exX
+      for (let i = 0; i < 12; i++) {
+        const w = GENES[i].L * kbScale
+        tracks.push({ x: cx, w, cx: cx + w / 2, row: 0, barBase: 189, trackY: 192, trackH: 10, labelY: 213 })
+        cx += w + exGap
+      }
+      P = {
+        W,
+        H,
+        narrow: false,
+        font,
+        card1: { x: 12, y: 36, w: 698, h: 199 },
+        card2: { x: 12, y: 243, w: 698, h: 273 },
+        trio: { x: 24, y: 50, parentX: 34, childX: 44, dnvX: 180, dnvY: 109 },
+        tracks,
+        barMaxH: 24,
+        step: { x: 278, y: 62, w: 406, h: 54, titleX: 248, titleY: 50 },
+        plot: { x: 64, y: 286, w: 618, h: 186, r: 5.5 },
+      }
+    }
+  }
+
+  /* ---- 그리기 보조 함수 ---- */
+
+  const toX = (e) => P.plot.x + P.plot.w * Math.sqrt(Math.max(0, e) / XMAX)
+  const toY = (k) => P.plot.y + P.plot.h * (1 - Math.sqrt(Math.max(0, k)) / Math.sqrt(YMAX))
+
+  function text(pen, s, x, y, { size = 11.5, weight = 400, color = INK, a = 1, align = 'left' } = {}) {
+    if (a <= 0) return
+    pen.font = `${weight} ${size}px ${P.font}`
+    pen.textAlign = align
+    pen.textBaseline = 'middle'
+    pen.fillStyle = rgba(color, a)
+    pen.fillText(s, x, y)
+  }
+
+  function card(pen, { x, y, w, h }) {
+    pen.save()
+    pen.shadowColor = 'rgba(28,52,56,0.13)'
+    pen.shadowBlur = 8
+    pen.shadowOffsetY = 2
+    pen.fillStyle = '#ffffff'
+    pen.beginPath()
+    pen.roundRect(x, y, w, h, 6)
+    pen.fill()
+    pen.restore()
+  }
+
+  function line(pen, x1, y1, x2, y2, color, w = 1) {
+    pen.strokeStyle = color
+    pen.lineWidth = w
+    pen.beginPath()
+    pen.moveTo(x1, y1)
+    pen.lineTo(x2, y2)
+    pen.stroke()
+  }
+
+  /** 단순 사람 아이콘 (그림 19-1a 양식: 부모 흰색, 자녀 진회색 #4D4D4D) */
+  function personIcon(pen, x, y, s, affected) {
+    pen.save()
+    pen.fillStyle = affected ? rgba(PERSON) : '#ffffff'
+    pen.strokeStyle = rgba(INK, 0.9)
+    pen.lineWidth = 1.15
+    pen.beginPath()
+    pen.arc(x, y - 6.2 * s, 3.1 * s, 0, TAU)
+    pen.fill()
+    pen.stroke()
+    pen.beginPath()
+    pen.roundRect(x - 4.8 * s, y - 2.2 * s, 9.6 * s, 9.8 * s, [4 * s, 4 * s, 1.5 * s, 1.5 * s])
+    pen.fill()
+    pen.stroke()
+    pen.restore()
+  }
+
+  /** 대각선 흰 빗금 채우기 (G10 변이율 높은 서열 표시) */
+  function drawHatch(pen, x, y, w, h, step = 4.2, lw = 1.1) {
+    pen.save()
+    pen.beginPath()
+    pen.rect(x, y, w, h)
+    pen.clip()
+    pen.strokeStyle = 'rgba(255,255,255,0.86)'
+    pen.lineWidth = lw
+    pen.beginPath()
+    for (let d = -h; d < w + h; d += step) {
+      pen.moveTo(x + d, y + h)
+      pen.lineTo(x + d + h, y)
+    }
+    pen.stroke()
+    pen.restore()
+  }
+
+  /** 상단 왼쪽 소형 인간 trio 출처 도식 (0~5.5초에만 DNV 빛남, 이후 고정) */
+  function drawTrio(pen, time) {
+    // 5.5초 이전 초기 3건 출발 시점에만 노란 빛
+    let trioGlow = 0
+    if (time < 5.5) {
+      for (let i = 0; i < INIT_EVENTS.length; i++) {
+        const te = EVENT_TIME[i]
+        trioGlow = Math.max(trioGlow, flash0(time, te - 0.42, 0.75))
+      }
+      trioGlow *= 1 - phase(time, 5.15, 5.5)
+    }
+
+    if (P.narrow) {
+      const { x, y, dnvX, dnvY } = P.trio
+      text(pen, '예: trio 1가족의 DNV', x, y, { size: 11, weight: 600 })
+      // 부모
+      personIcon(pen, 25, 84, 0.85, false)
+      personIcon(pen, 37, 84, 0.85, false)
+      text(pen, '부모', 45, 84, { size: 11, weight: 600 })
+      line(pen, 72, 81, 126, 81, rgba(PERSON), 1.4)
+      line(pen, 72, 87, 126, 87, rgba(PERSON), 1.4)
+      // 화살표
+      line(pen, 134, 84, 146, 84, rgba(INK, 0.55), 1.2)
+      pen.fillStyle = rgba(INK, 0.55)
+      pen.beginPath()
+      pen.moveTo(149, 84)
+      pen.lineTo(144, 81)
+      pen.lineTo(144, 87)
+      pen.closePath()
+      pen.fill()
+      // 자녀
+      personIcon(pen, 160, 84, 0.85, true)
+      text(pen, '자폐 진단 자녀', 169, 84, { size: 11, weight: 600 })
+      line(pen, 247, 81, 328, 81, rgba(PERSON), 1.4)
+      line(pen, 247, 87, 328, 87, rgba(PERSON), 1.4)
+      if (trioGlow > 0) {
+        pen.fillStyle = rgba(MARK, 0.88 * trioGlow)
+        pen.beginPath()
+        pen.arc(dnvX, dnvY, 9.5, 0, TAU)
+        pen.fill()
+      }
+      pen.fillStyle = rgba(FOCUS)
+      pen.strokeStyle = rgba(INK, 0.85)
+      pen.lineWidth = 0.7
+      pen.fillRect(dnvX - 1.8, dnvY - 4.2, 3.6, 8.4)
+      pen.strokeRect(dnvX - 1.8, dnvY - 4.2, 3.6, 8.4)
+      text(pen, 'DNV', dnvX, 68, { size: 11, weight: 700, color: FOCUS, align: 'center' })
+    } else {
+      const { x, y, dnvX, dnvY } = P.trio
+      text(pen, '예: trio 1가족의 DNV', x, y, { size: 11.5, weight: 600 })
+      // 부모 줄
+      personIcon(pen, 34, 75, 0.95, false)
+      personIcon(pen, 53, 75, 0.95, false)
+      text(pen, '부모', 65, 75, { size: 11, weight: 600 })
+      line(pen, 138, 72, 222, 72, rgba(PERSON), 1.5)
+      line(pen, 138, 78, 222, 78, rgba(PERSON), 1.5)
+      // 가계 연결선
+      line(pen, 34, 85, 53, 85, rgba(INK, 0.4), 1)
+      line(pen, 44, 85, 44, 98, rgba(INK, 0.4), 1)
+      // 자녀 줄
+      personIcon(pen, 44, 111, 0.95, true)
+      text(pen, '자폐 진단 자녀', 57, 111, { size: 11, weight: 600 })
+      line(pen, 138, 109, 222, 109, rgba(PERSON), 1.5)
+      line(pen, 138, 116, 222, 116, rgba(PERSON), 1.5)
+      if (trioGlow > 0) {
+        pen.fillStyle = rgba(MARK, 0.88 * trioGlow)
+        pen.beginPath()
+        pen.arc(dnvX, dnvY, 10.5, 0, TAU)
+        pen.fill()
+      }
+      pen.fillStyle = rgba(FOCUS)
+      pen.strokeStyle = rgba(INK, 0.85)
+      pen.lineWidth = 0.75
+      pen.fillRect(dnvX - 2, dnvY - 4.5, 4, 9)
+      pen.strokeRect(dnvX - 2, dnvY - 4.5, 4, 9)
+      text(pen, 'DNV', dnvX, 95, { size: 11, weight: 700, color: FOCUS, align: 'center' })
+    }
+  }
+
+  /** 코호트 크기별 발견 유전자 수 단계 그래프 */
+  function drawStepChart(pen, time, N) {
+    const S = P.step
+    text(pen, '코호트 크기별 FDR < 5% 유전자', S.titleX, S.titleY, { size: P.narrow ? 11 : 11.5, weight: 600 })
+
+    const sx = (n) => S.x + (S.w * n) / NMAX
+    const sy = (c) => S.y + S.h - (S.h * c) / 5
+
+    // 수평 보조선 및 Y 눈금 (0, 3, 5)
+    for (const v of [0, 1, 3, 5]) {
+      const y = sy(v)
+      line(pen, S.x, y, S.x + S.w, y, rgba(INK, v === 0 ? 0.45 : 0.1), 1)
+    }
+    for (const v of [0, 3, 5]) {
+      text(pen, String(v), S.x - 6, sy(v), { size: 11, color: MUTED, align: 'right' })
+    }
+    // Y축 선
+    line(pen, S.x, S.y, S.x, S.y + S.h, rgba(INK, 0.45), 1)
+
+    // X축 이정표 눈금 (0, 1,000, 4,000, 10,000)
+    for (const m of [0, 1000, 4000, 10000]) {
+      const x = sx(m)
+      line(pen, x, S.y + S.h, x, S.y + S.h + 4, rgba(INK, 0.45), 1)
+      if (m > 0 && m < 10000) {
+        pen.save()
+        pen.setLineDash([2, 2.5])
+        line(pen, x, S.y, x, S.y + S.h, rgba(INK, 0.14), 1)
+        pen.restore()
+      }
+      const label = m === 0 ? '0' : m.toLocaleString('en-US')
+      const align = m === 10000 ? 'right' : m === 0 ? 'left' : 'center'
+      const lx = m === 10000 ? x + 4 : m === 0 ? x - 2 : x
+      text(pen, label, lx, S.y + S.h + 13, { size: 11, color: MUTED, align })
+    }
+
+    // 실시간 계단 경로 계산 (STEP_POINTS 기반)
+    const pts = [[0, 0]]
+    let curSig = 0
+    for (let i = 1; i < STEP_POINTS.length; i++) {
+      const [sn, sc] = STEP_POINTS[i]
+      if (sn <= N) {
+        pts.push([sn, curSig])
+        pts.push([sn, sc])
+        curSig = sc
+      } else break
+    }
+    pts.push([N, curSig])
+
+    // 옅은 청록 채움
+    if (N > 0) {
+      pen.fillStyle = rgba(TEAL, 0.09)
+      pen.beginPath()
+      pen.moveTo(sx(0), sy(0))
+      for (const [pn, pc] of pts) pen.lineTo(sx(pn), sy(pc))
+      pen.lineTo(sx(N), sy(0))
+      pen.closePath()
+      pen.fill()
+
+      // 청록 계단선
+      pen.strokeStyle = rgba(TEAL)
+      pen.lineWidth = 2.1
+      pen.lineJoin = 'miter'
+      pen.beginPath()
+      pts.forEach(([pn, pc], i) => {
+        if (i === 0) pen.moveTo(sx(pn), sy(pc))
+        else pen.lineTo(sx(pn), sy(pc))
+      })
+      pen.stroke()
+    }
+
+    // FDR 통과 순간 계단 코너 노란 빛 (29.9초 이후 0)
+    for (let i = 1; i < STEP_POINTS.length; i++) {
+      const [sn, sc] = STEP_POINTS[i]
+      const fl = flash0(time, timeOfTrio(sn), 0.9)
+      if (fl > 0) {
+        pen.fillStyle = rgba(MARK, 0.85 * fl)
+        pen.beginPath()
+        pen.arc(sx(sn), sy(sc), 7.5, 0, TAU)
+        pen.fill()
+      }
+    }
+
+    // 이정표 점 및 왼쪽 위 이름표 (1,000: 1개, 4,000: 3개, 10,000: 5개)
+    const milestones = [
+      [1000, 1, '1개'],
+      [4000, 3, '3개'],
+      [10000, 5, '5개'],
+    ]
+    for (const [mn, mc, lbl] of milestones) {
+      if (N < mn) continue
+      const x = sx(mn)
+      const y = sy(mc)
+      pen.fillStyle = rgba(TEAL)
+      pen.strokeStyle = '#ffffff'
+      pen.lineWidth = 1.4
+      pen.beginPath()
+      pen.arc(x, y, 3.8, 0, TAU)
+      pen.fill()
+      pen.stroke()
+      text(pen, lbl, x - 4, y - 10, { size: 11, weight: 700, color: TEAL, align: 'right' })
+    }
+  }
+
+  /** 상단 카드 아래 12개 가상 유전자 exome 띠와 누적 막대 */
+  function drawExomeStrip(pen, time, N, st, comp) {
+    if (P.narrow) {
+      text(pen, '가상 유전자 12개 (exome 일부)', 18, 109, { size: 11, weight: 600 })
+      text(pen, '막대 = 누적 DNV', 332, 109, { size: 11, color: MUTED, align: 'right' })
+    } else {
+      text(pen, '가상 유전자 12개 (exome 일부)', 24, 146, { size: 11.5, weight: 600 })
+      text(pen, '막대 높이 = 누적 DNV 수', 698, 146, { size: 11, color: MUTED, align: 'right' })
+    }
+
+    for (let gi = 0; gi < GCOUNT; gi++) {
+      const g = GENES[gi]
+      const tr = P.tracks[gi]
+      const count = st.counts[gi]
+      const isSig = st.q[gi] < 0.05
+      const sigAlpha = isSig ? phase(time, CROSS_TIME[gi], CROSS_TIME[gi] + 0.35) : 0
+
+      // 노란 형광: 초기 3건 도착 + FDR 통과 순간 + 24.5~30.0초 비교(G2, G6, G10)
+      let hi = 0
+      for (let ei = 0; ei < 3; ei++) {
+        if (INIT_EVENTS[ei].gi === gi) hi = Math.max(hi, flash0(time, EVENT_TIME[ei], 0.9))
+      }
+      if (isSig) hi = Math.max(hi, flash0(time, CROSS_TIME[gi], 0.9))
+      if (gi === 1 || gi === 5 || gi === 9) hi = Math.max(hi, comp)
+
+      // 부드러운 누적 막대 높이 (최근 사건만 부드럽게 자람)
+      let smoothCount = count
+      const gev = geneEvents[gi]
+      for (let j = gev.length - 1; j >= 0; j--) {
+        const te = EVENT_TIME[gev[j].idx]
+        if (time >= te && time < te + 0.25) {
+          smoothCount -= 1 - phase(time, te, te + 0.25)
+        }
+      }
+      const barH = smoothCount > 0 ? Math.max(2.5, (smoothCount / 15) * P.barMaxH) : 0
+      const barW = Math.min(tr.w, 10)
+      const barX = tr.cx - barW / 2
+      const barY = tr.barBase - barH
+
+      // 노란 형광 배경 프레임 (막대 + 트랙을 함께 감쌈)
+      if (hi > 0) {
+        const topY = Math.min(tr.barBase - 4, barY - 2)
+        const botPad = P.narrow ? 2 : 3
+        pen.save()
+        pen.fillStyle = rgba(MARK, 0.28 * hi)
+        pen.strokeStyle = rgba(MARK, 0.95 * hi)
+        pen.lineWidth = P.narrow ? 1.9 : 2.1
+        pen.beginPath()
+        pen.roundRect(tr.x - 2.5, topY, tr.w + 5, tr.trackY + tr.trackH + botPad - topY, 3.5)
+        pen.fill()
+        pen.stroke()
+        pen.restore()
+      }
+
+      // 누적 DNV 세로 막대
+      if (barH > 0) {
+        pen.fillStyle = isSig ? rgba(FOCUS) : rgba(NEUTRAL)
+        pen.strokeStyle = rgba(INK, 0.65)
+        pen.lineWidth = 0.7
+        pen.beginPath()
+        pen.roundRect(barX, barY, barW, barH, [2, 2, 0, 0])
+        pen.fill()
+        pen.stroke()
+      }
+
+      // 누적 건수 숫자 (유의 유전자 + G6 + G10, 1건 이상일 때)
+      const showCount = count > 0 && (isSig || gi === 5 || gi === 9)
+      if (showCount) {
+        const numAlpha = isSig ? Math.max(sigAlpha, gi === 5 || gi === 9 ? 1 : 0) : 1
+        text(pen, String(count), tr.cx, barY - 9.5, {
+          size: 11,
+          weight: isSig ? 700 : 600,
+          color: isSig ? FOCUS : INK,
+          a: numAlpha,
+          align: 'center',
+        })
+      }
+
+      // Intron 중심선
+      const midY = tr.trackY + tr.trackH / 2
+      line(pen, tr.x, midY, tr.x + tr.w, midY, rgba(INK, 0.7), 1.1)
+
+      // Exon 직사각형들
+      const exColor = isSig ? rgba(FOCUS) : rgba(EXON)
+      const nEx = g.exons
+      const intronShare = nEx > 1 ? 0.26 : 0
+      const exW = (tr.w * (1 - intronShare)) / nEx
+      const gapW = nEx > 1 ? (tr.w * intronShare) / (nEx - 1) : 0
+      for (let e = 0; e < nEx; e++) {
+        const ex = tr.x + e * (exW + gapW)
+        pen.fillStyle = exColor
+        pen.fillRect(ex, tr.trackY, exW, tr.trackH)
+        if (g.hot) drawHatch(pen, ex, tr.trackY, exW, tr.trackH, 3.6, 1.05)
+        pen.strokeStyle = rgba(INK, 0.8)
+        pen.lineWidth = 0.65
+        pen.strokeRect(ex, tr.trackY, exW, tr.trackH)
+      }
+
+      // 유전자 이름표: G6, G10은 처음부터 표시, 나머지는 BH-FDR < 5% 통과 시 출현
+      if (gi === 5 || gi === 9) {
+        if (P.narrow && gi === 5) {
+          text(pen, 'G6 긴 유전자', tr.cx, tr.labelY, { size: 11, weight: 600, color: INK, align: 'center' })
+        } else {
+          text(pen, g.id, tr.cx, tr.labelY, { size: 11, weight: 600, color: INK, align: 'center' })
+          text(pen, g.tag, tr.cx, tr.labelY + (P.narrow ? 11.5 : 12), { size: 11, weight: 400, color: MUTED, align: 'center' })
+        }
+      } else if (isSig) {
+        text(pen, g.id, tr.cx, tr.labelY, { size: 11, weight: 700, color: FOCUS, a: sigAlpha, align: 'center' })
+      }
+    }
+  }
+
+  /** 초기 3건(0~5.5초) 동안 trio의 DNV에서 해당 exome 트랙으로 날아가는 강조 점 */
+  function drawInitialFlight(pen, time) {
+    if (time >= 5.5) return
+    for (let i = 0; i < INIT_EVENTS.length; i++) {
+      const te = EVENT_TIME[i]
+      const u = phase(time, te - 0.45, te)
+      if (u <= 0 || u >= 1) continue
+      const tr = P.tracks[INIT_EVENTS[i].gi]
+      const sx = P.trio.dnvX
+      const sy = P.trio.dnvY
+      const ex = tr.cx
+      const ey = tr.trackY
+      const mx = (sx + ex) / 2
+      const my = Math.min(sy, ey) - 18
+      const px = (1 - u) * (1 - u) * sx + 2 * (1 - u) * u * mx + u * u * ex
+      const py = (1 - u) * (1 - u) * sy + 2 * (1 - u) * u * my + u * u * ey
+      pen.fillStyle = rgba(MARK, 0.85)
+      pen.beginPath()
+      pen.arc(px, py, 6.5, 0, TAU)
+      pen.fill()
+      pen.fillStyle = rgba(FOCUS)
+      pen.strokeStyle = rgba(INK, 0.85)
+      pen.lineWidth = 0.8
+      pen.beginPath()
+      pen.arc(px, py, 3.2, 0, TAU)
+      pen.fill()
+      pen.stroke()
+    }
+  }
+
+  /** 하단 카드: 제곱근 눈금 기대 수 대 관찰 수 궤적 그래프 */
+  function drawScatter(pen, time, N, st, comp) {
+    const C2 = P.card2
+    const PL = P.plot
+
+    // 제목, 부제, 범례
+    if (P.narrow) {
+      text(pen, '유전자별 기대 DNV 수와 관찰 DNV 수', C2.x + 12, C2.y + 15, { size: 12, weight: 700 })
+      text(pen, '점 하나가 유전자 하나 (제곱근 눈금)', C2.x + 12, C2.y + 31, { size: 11, color: MUTED })
+      // 범례 1줄
+      const ly1 = C2.y + 47
+      pen.fillStyle = rgba(FOCUS)
+      pen.strokeStyle = rgba(INK, 0.85)
+      pen.lineWidth = 0.9
+      pen.beginPath()
+      pen.arc(C2.x + 17, ly1, 4, 0, TAU)
+      pen.fill()
+      pen.stroke()
+      text(pen, 'FDR < 5%', C2.x + 25, ly1, { size: 11, weight: 600, color: FOCUS })
+
+      pen.fillStyle = rgba(NEUTRAL)
+      pen.beginPath()
+      pen.arc(C2.x + 98, ly1, 4, 0, TAU)
+      pen.fill()
+      pen.stroke()
+      text(pen, 'FDR ≥ 5%', C2.x + 106, ly1, { size: 11, color: INK })
+
+      pen.save()
+      pen.setLineDash([4, 3])
+      line(pen, C2.x + 176, ly1, C2.x + 198, ly1, rgba(DIAG), 1.4)
+      pen.restore()
+      text(pen, '관찰 = 기대', C2.x + 204, ly1, { size: 11, color: DIAG })
+
+      // 범례 2줄
+      const ly2 = C2.y + 62
+      pen.fillStyle = rgba(NEUTRAL, 0.24)
+      pen.fillRect(C2.x + 13, ly2 - 5, 18, 10)
+      pen.save()
+      pen.setLineDash([2.5, 2])
+      pen.strokeStyle = rgba(NEUTRAL, 0.9)
+      pen.lineWidth = 0.9
+      pen.strokeRect(C2.x + 13, ly2 - 5, 18, 10)
+      pen.restore()
+      text(pen, '단일 유전자 95% 우연 구간', C2.x + 37, ly2, { size: 11, color: MUTED })
+    } else {
+      text(pen, '유전자별 기대 DNV 수와 관찰 DNV 수', C2.x + 14, C2.y + 15, { size: 12.5, weight: 700 })
+      text(pen, '점 하나가 유전자 하나 (제곱근 눈금)', C2.x + C2.w - 14, C2.y + 15, { size: 11.5, color: MUTED, align: 'right' })
+      // 범례 1줄
+      const ly = C2.y + 32
+      let lx = C2.x + 18
+      pen.fillStyle = rgba(FOCUS)
+      pen.strokeStyle = rgba(INK, 0.85)
+      pen.lineWidth = 0.9
+      pen.beginPath()
+      pen.arc(lx, ly, 4.3, 0, TAU)
+      pen.fill()
+      pen.stroke()
+      text(pen, 'FDR < 5%', lx + 9, ly, { size: 11, weight: 600, color: FOCUS })
+
+      lx += 82
+      pen.fillStyle = rgba(NEUTRAL)
+      pen.beginPath()
+      pen.arc(lx, ly, 4.3, 0, TAU)
+      pen.fill()
+      pen.stroke()
+      text(pen, 'FDR ≥ 5%', lx + 9, ly, { size: 11, color: INK })
+
+      lx += 84
+      pen.fillStyle = rgba(NEUTRAL, 0.24)
+      pen.fillRect(lx - 4, ly - 5, 18, 10)
+      pen.save()
+      pen.setLineDash([2.5, 2])
+      pen.strokeStyle = rgba(NEUTRAL, 0.9)
+      pen.lineWidth = 0.9
+      pen.strokeRect(lx - 4, ly - 5, 18, 10)
+      pen.restore()
+      text(pen, '단일 유전자 95% 우연 구간', lx + 20, ly, { size: 11, color: MUTED })
+
+      lx += 180
+      pen.save()
+      pen.setLineDash([4, 3])
+      line(pen, lx, ly, lx + 22, ly, rgba(DIAG), 1.5)
+      pen.restore()
+      text(pen, '관찰 = 기대', lx + 28, ly, { size: 11, color: DIAG })
+    }
+
+    // 격자선
+    const xTicks = [0, 0.5, 1, 2, 4, 6, 8]
+    const yTicks = [0, 1, 2, 4, 6, 9, 12, 16]
+    for (const xv of xTicks) {
+      const x = toX(xv)
+      if (xv > 0) line(pen, x, PL.y, x, PL.y + PL.h, rgba(INK, 0.08), 1)
+    }
+    for (const yv of yTicks) {
+      const y = toY(yv)
+      if (yv > 0) line(pen, PL.x, y, PL.x + PL.w, y, rgba(INK, 0.08), 1)
+    }
+
+    // 플롯 내부 클리핑: 95% Poisson 우연 구간 + 대각선 + 임시 y=5 선 + 궤적 선
+    pen.save()
+    pen.beginPath()
+    pen.rect(PL.x, PL.y, PL.w, PL.h)
+    pen.clip()
+
+    // 95% 우연 구간 음영
+    pen.fillStyle = rgba(NEUTRAL, 0.2)
+    pen.beginPath()
+    BAND.upper.forEach(([e, k], i) => {
+      if (i === 0) pen.moveTo(toX(e), toY(k))
+      else pen.lineTo(toX(e), toY(k))
+    })
+    for (let i = BAND.lower.length - 1; i >= 0; i--) {
+      const [e, k] = BAND.lower[i]
+      pen.lineTo(toX(e), toY(k))
+    }
+    pen.lineTo(toX(0), toY(0))
+    pen.closePath()
+    pen.fill()
+
+    // 95% 우연 구간 상한 및 하한 가는 점선 테두리
+    pen.save()
+    pen.setLineDash([3, 3])
+    pen.strokeStyle = rgba(NEUTRAL, 0.85)
+    pen.lineWidth = 1.1
+    pen.beginPath()
+    BAND.upper.forEach(([e, k], i) => {
+      if (i === 0) pen.moveTo(toX(e), toY(k))
+      else pen.lineTo(toX(e), toY(k))
+    })
+    pen.stroke()
+    if (BAND.lower.length > 1) {
+      pen.beginPath()
+      BAND.lower.forEach(([e, k], i) => {
+        if (i === 0) pen.moveTo(toX(e), toY(k))
+        else pen.lineTo(toX(e), toY(k))
+      })
+      pen.stroke()
+    }
+    pen.restore()
+
+    // 관찰 = 기대 대각선 (제곱근 축에서 직선)
+    pen.save()
+    pen.setLineDash([5, 4])
+    line(pen, toX(0), toY(0), toX(XMAX), toY(XMAX), rgba(DIAG, 0.85), 1.35)
+    pen.restore()
+
+    // 24.5~30.0초 비교 구간 임시 가로 점선 (y = 5)
+    if (comp > 0) {
+      const y5 = toY(5)
+      pen.save()
+      pen.setLineDash([4, 3])
+      line(pen, PL.x, y5, PL.x + PL.w, y5, rgba(INK, 0.55 * comp), 1.2)
+      pen.restore()
+      if (P.narrow) {
+        text(pen, '관찰 5건', PL.x + 6, y5 + 11, { size: 11, weight: 600, color: INK, a: comp })
+      } else {
+        text(pen, '관찰 5건', PL.x + 8, y5 - 10, { size: 11, weight: 600, color: INK, a: comp })
+      }
+    }
+
+    // 계단 궤적 선 (G6, G10은 처음부터 회색 궤적, 유의 유전자는 BH-FDR < 5% 통과 시 코랄 궤적)
+    for (let gi = 0; gi < GCOUNT; gi++) {
+      const isRef = gi === 5 || gi === 9
+      const isSig = st.q[gi] < 0.05
+      if (!isRef && !isSig) continue
+      const trAlpha = isSig ? phase(time, CROSS_TIME[gi], CROSS_TIME[gi] + 0.4) : 1
+      if (trAlpha <= 0 || N <= 0) continue
+
+      const g = GENES[gi]
+      const gev = geneEvents[gi]
+      pen.strokeStyle = isSig ? rgba(FOCUS, 0.35 * trAlpha) : rgba(DIAG, 0.42)
+      pen.lineWidth = 1.5
+      pen.lineJoin = 'miter'
+      pen.beginPath()
+      pen.moveTo(toX(0), toY(0))
+      let k = 0
+      for (let j = 0; j < gev.length; j++) {
+        const ev = gev[j]
+        if (ev.trio > N) break
+        const ex = toX(ev.trio * g.r)
+        pen.lineTo(ex, toY(k))
+        k++
+        pen.lineTo(ex, toY(k))
+      }
+      pen.lineTo(toX(N * g.r), toY(k))
+      pen.stroke()
+    }
+
+    pen.restore()
+
+    // 축 선 및 눈금
+    line(pen, PL.x, PL.y, PL.x, PL.y + PL.h, rgba(INK, 0.65), 1.1)
+    line(pen, PL.x, PL.y + PL.h, PL.x + PL.w, PL.y + PL.h, rgba(INK, 0.65), 1.1)
+
+    for (const xv of xTicks) {
+      const x = toX(xv)
+      line(pen, x, PL.y + PL.h, x, PL.y + PL.h + 4, rgba(INK, 0.65), 1)
+      text(pen, String(xv), x, PL.y + PL.h + 14, { size: 11, color: INK, align: 'center' })
+    }
+    for (const yv of yTicks) {
+      const y = toY(yv)
+      line(pen, PL.x - 4, y, PL.x, y, rgba(INK, 0.65), 1)
+      text(pen, String(yv), PL.x - 7, y, { size: 11, color: INK, align: 'right' })
+    }
+
+    // 축 이름
+    text(pen, '우연으로 기대되는 DNV 수', PL.x + PL.w / 2, PL.y + PL.h + (P.narrow ? 34 : 31), { size: 11.5, weight: 600, align: 'center' })
+    pen.save()
+    pen.translate(P.narrow ? 22 : 26, PL.y + PL.h / 2)
+    pen.rotate(-Math.PI / 2)
+    text(pen, '관찰된 DNV 수', 0, 0, { size: 11.5, weight: 600, align: 'center' })
+    pen.restore()
+
+    // 유전자 점 그리기 (중립 -> G6/G10 -> 코랄 유의 유전자 순으로 위에 겹침)
+    const drawOrder = []
+    for (let i = 0; i < GCOUNT; i++) if (st.q[i] >= 0.05 && i !== 5 && i !== 9) drawOrder.push(i)
+    drawOrder.push(5, 9)
+    for (let i = 0; i < GCOUNT; i++) if (st.q[i] < 0.05) drawOrder.push(i)
+
+    const dotCoords = new Array(GCOUNT)
+    for (const gi of drawOrder) {
+      const g = GENES[gi]
+      const count = st.counts[gi]
+      let smoothK = count
+      const gev = geneEvents[gi]
+      for (let j = gev.length - 1; j >= 0; j--) {
+        const te = EVENT_TIME[gev[j].idx]
+        const dur = gev[j].idx < 3 ? 0.3 : 0.14
+        if (time >= te && time < te + dur) {
+          smoothK -= 1 - phase(time, te, te + dur)
+        }
+      }
+      const dx = toX(st.E[gi])
+      const dy = toY(smoothK)
+      dotCoords[gi] = [dx, dy]
+
+      const isSig = st.q[gi] < 0.05
+      let hi = 0
+      for (let ei = 0; ei < 3; ei++) {
+        if (INIT_EVENTS[ei].gi === gi) hi = Math.max(hi, flash0(time, EVENT_TIME[ei], 0.9))
+      }
+      if (isSig) hi = Math.max(hi, flash0(time, CROSS_TIME[gi], 0.95))
+      if (gi === 1 || gi === 5 || gi === 9) hi = Math.max(hi, comp)
+
+      // 노란 형광 고리 (29.9초 이후 0)
+      if (hi > 0) {
+        pen.save()
+        pen.fillStyle = rgba(MARK, 0.32 * hi)
+        pen.strokeStyle = rgba(MARK, 0.95 * hi)
+        pen.lineWidth = P.narrow ? 2.0 : 2.4
+        pen.beginPath()
+        pen.arc(dx, dy, PL.r + (P.narrow ? 3.4 : 4.6), 0, TAU)
+        pen.fill()
+        pen.stroke()
+        pen.restore()
+      }
+
+      // 점 본체
+      pen.save()
+      pen.beginPath()
+      pen.arc(dx, dy, PL.r, 0, TAU)
+      pen.fillStyle = isSig ? rgba(FOCUS) : count === 0 ? rgba(ZERO_DOT) : rgba(NEUTRAL)
+      pen.fill()
+      if (g.hot && count > 0) {
+        pen.save()
+        pen.clip()
+        drawHatch(pen, dx - PL.r - 1, dy - PL.r - 1, (PL.r + 1) * 2, (PL.r + 1) * 2, 3.2, 1.15)
+        pen.restore()
+      }
+      pen.beginPath()
+      pen.arc(dx, dy, PL.r, 0, TAU)
+      pen.strokeStyle = rgba(INK, count === 0 ? 0.55 : 0.9)
+      pen.lineWidth = 1.1
+      pen.stroke()
+      pen.restore()
+    }
+
+    // 점 옆 이름표 (G6, G10은 첫 변이 도착부터, 유의 5개는 BH-FDR < 5% 통과 시 출현)
+    const cardRight = C2.x + C2.w
+    const placeRefLabel = (gi, label, above) => {
+      if (st.counts[gi] === 0) return
+      const [dx, dy] = dotCoords[gi]
+      const firstEvT = EVENT_TIME[geneEvents[gi][0].idx]
+      const a = phase(time, firstEvT - 0.05, firstEvT + 0.18)
+      if (a <= 0) return
+      pen.font = `600 11px ${P.font}`
+      const tw = pen.measureText(label).width
+      const frac = clamp((dx - PL.x) / PL.w)
+      const shift = above
+        ? (P.narrow ? mix(48, -18, frac * frac * frac) : mix(30, -24, frac * frac))
+        : (P.narrow ? mix(32, -32, frac * frac * frac) : mix(28, -10, frac * frac))
+      const minCx = PL.x + 6 + tw / 2
+      const maxCx = cardRight - 10 - tw / 2
+      const cx = Math.max(minCx, Math.min(maxCx, dx + shift))
+      const ly = above ? dy - 18 : dy + (P.narrow ? 23 : mix(21, 48, frac * frac * frac))
+      // 짧은 지시선
+      const anchorX = Math.max(cx - tw / 2 + 10, Math.min(cx + tw / 2 - 10, dx))
+      line(pen, dx, dy + (above ? -PL.r - 1 : PL.r + 1), anchorX, ly + (above ? 6.5 : -6.5), rgba(INK, 0.45 * a), 0.9)
+      // 배경선과 겹치지 않도록 옅은 외곽선
+      pen.save()
+      pen.font = `600 11px ${P.font}`
+      pen.textAlign = 'center'
+      pen.textBaseline = 'middle'
+      pen.strokeStyle = `rgba(244,247,247,${0.92 * a})`
+      pen.lineWidth = 3.5
+      pen.lineJoin = 'round'
+      pen.strokeText(label, cx, ly)
+      pen.fillStyle = rgba(INK, a)
+      pen.fillText(label, cx, ly)
+      pen.restore()
+    }
+
+    placeRefLabel(5, 'G6 (긴 유전자)', true)
+    placeRefLabel(9, 'G10 (변이율 높음)', false)
+
+    // 유의 유전자 5개 이름표 배치 (G11 오른쪽, G4 왼쪽, G9 오른쪽, G7 오른쪽 약간 아래, G2 왼쪽 위)
+    const sigPos = {
+      1: { side: -1, dx: -2, dy: -7 },
+      3: { side: -1, dx: 0, dy: 0 },
+      6: { side: 1, dx: 0, dy: 4 },
+      8: { side: 1, dx: 0, dy: 0 },
+      10: { side: 1, dx: 0, dy: 0 },
+    }
+    for (const gi of [1, 3, 6, 8, 10]) {
+      if (st.q[gi] >= 0.05) continue
+      const a = phase(time, CROSS_TIME[gi], CROSS_TIME[gi] + 0.35)
+      const [dx, dy] = dotCoords[gi]
+      const { side, dx: ox, dy: oy } = sigPos[gi]
+      const lx = dx + side * (PL.r + 5) + ox
+      const ly = dy + oy
+      pen.save()
+      pen.font = `700 11.5px ${P.font}`
+      pen.textAlign = side > 0 ? 'left' : 'right'
+      pen.textBaseline = 'middle'
+      pen.strokeStyle = `rgba(255,255,255,${0.88 * a})`
+      pen.lineWidth = 3
+      pen.lineJoin = 'round'
+      pen.strokeText(GENES[gi].id, lx, ly)
+      pen.fillStyle = rgba(FOCUS, a)
+      pen.fillText(GENES[gi].id, lx, ly)
+      pen.restore()
+    }
+  }
+
+  /* ---- 전체 장면 렌더링 ---- */
+
+  function paint(pen, time) {
+    const N = Math.round(cohortAt(time))
+    const st = statsAt(N)
+    const comp = time >= 29.9 ? 0 : phase(time, 24.8, 25.4) * (1 - phase(time, 29.3, 29.9))
+
+    pen.globalAlpha = 1
+    pen.setLineDash([])
+    pen.fillStyle = BG
+    pen.fillRect(0, 0, P.W, P.H)
+
+    // 머리글 띠 (종, 모의 데이터, 코호트 수 0~35초 고정 표시)
+    const nStr = N.toLocaleString('en-US')
+    if (P.narrow) {
+      text(pen, '사람 (자폐 trio exome)', 10, 14, { size: 12, weight: 700 })
+      text(pen, '모의 데이터', P.W - 10, 14, { size: 11, color: MUTED, align: 'right' })
+      text(pen, `코호트 ${nStr} / 10,000 trio`, 10, 31, { size: 12, weight: 700, color: TEAL })
+    } else {
+      text(pen, '사람 (자폐 코호트 trio exome)', 14, 19, { size: 12.5, weight: 700 })
+      text(pen, `코호트 ${nStr} / 10,000 trio`, 634, 19, { size: 12.5, weight: 700, color: TEAL, align: 'right' })
+      line(pen, 643, 12, 643, 26, rgba(INK, 0.22), 1)
+      text(pen, '모의 데이터', P.W - 14, 19, { size: 11.5, color: MUTED, align: 'right' })
+    }
+
+    // 상단 카드
+    card(pen, P.card1)
+    if (P.narrow) {
+      line(pen, 18, 100, 332, 100, rgba(INK, 0.11), 1)
+      line(pen, 18, 255, 332, 255, rgba(INK, 0.11), 1)
+    } else {
+      line(pen, 236, 46, 236, 130, rgba(INK, 0.12), 1)
+      line(pen, 24, 135, 698, 135, rgba(INK, 0.11), 1)
+    }
+    drawTrio(pen, time)
+    drawStepChart(pen, time, N)
+    drawExomeStrip(pen, time, N, st, comp)
+    drawInitialFlight(pen, time)
+
+    // 하단 카드
+    card(pen, P.card2)
+    drawScatter(pen, time, N, st, comp)
+  }
+
+  conceptAnimation({
+    seconds: END,
+    size: ({ narrow }) => (narrow ? [350, 704] : [722, 524]),
+    setup,
+    paint,
+    caption(time) {
+      if (time < 5.5) return '사람 자폐 trio에서 부모에게 없는 DNV가 자녀에게 생긴다. 초기 DNV는 서로 다른 유전자에 흩어진다.'
+      if (time < 11.5) return '1,000 trio에서는 기대 수보다 변이가 빠르게 쌓인 G11 하나만 FDR 5%를 넘는다.'
+      if (time < 18.0) return '4,000 trio로 늘면 G4와 G7이 더해져 세 개가 된다. 긴 유전자 G6은 4건이어도 우연 구간에 남는다.'
+      if (time < 24.5) return '10,000 trio에서는 G9와 G2까지 올라서 다섯 유전자가 FDR 5%를 넘는다.'
+      if (time < 30.0) return 'G6(9건)과 G10(8건)은 G2(5건)보다 변이가 많지만 기대 수가 커 우연 구간에 남는다.'
+      return '표본이 커질수록 우연의 기대를 넘는 연관 유전자가 드러난다. 개별 변이만으로 진단이 정해지지는 않는다.'
+    },
+    alt: () =>
+      '사람 자폐 코호트 모의 데이터 10,000 trio에서 가상 유전자 12개의 기대 DNV 수와 관찰 DNV 수를 비교한다. 코호트가 커질수록 길이가 긴 G6(9건)과 변이율이 높은 G10(8건)은 단일 유전자 95% 우연 구간 안에 남고 G11, G4, G7, G9, G2 다섯 유전자는 1,000, 4,000, 10,000 trio 순으로 BH-FDR 5%를 넘어선다.',
+  })
+})()
+</script>
+</body>
+</html>
