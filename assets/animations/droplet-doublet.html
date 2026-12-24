@@ -1,0 +1,506 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>세포를 진하게 넣을 때 doublet이 생기는 과정</title>
+</head>
+<body>
+<noscript><img src="droplet-doublet.png" alt="세포를 묽게 넣은 droplet과 진하게 넣은 droplet, 그리고 두 세포가 한 줄로 세어진 count matrix" style="width:100%"></noscript>
+<script src="player.js"></script>
+<script>
+/*
+ * 5장 QC 문단. Doublet.
+ *
+ * 위 줄은 세포를 묽게, 아래 줄은 진하게 넣은 droplet 126개다. 줄마다 데이터가 되는 droplet 하나를
+ * 확대해 세포가 녹고 mRNA가 bead의 primer에 붙는 모습을 보이고, 붙은 분자를 count matrix의 한 줄로 센다.
+ * 아래 줄의 droplet에는 세포가 두 개 들어 있어 두 유전자가 한 줄에 함께 세어진다.
+ * Droplet에 든 세포와 bead의 수는 Poisson 분포에서 뽑은 모의 데이터다. 노란색은 지금 세는 칸만 가리킨다.
+ */
+(() => {
+  const { clamp, mix, phase, flash, seeded } = motion
+  const INK = [38, 56, 58]
+  const MARK = [255, 205, 72]
+  const WATER = [220, 238, 248]
+  const OIL = [252, 240, 208]
+  const BEAD = [234, 236, 236]
+  const TYPE = [[230, 75, 53], [60, 84, 136]] // excitatory neuron, inhibitory neuron. 책 전체의 세포 색
+  const TYPE_NAME = ['excitatory neuron', 'inhibitory neuron']
+  const GENE = ['SLC17A7', 'GAD1']
+  const MONO = 'ui-monospace, Menlo, Consolas, monospace'
+  const TAU = Math.PI * 2
+  const rgba = ([r, g, b], a = 1) => `rgba(${r},${g},${b},${a})`
+  const tint = (c, t) => c.map((v) => Math.round(mix(255, v, t)))
+
+  const COLS = 14
+  const ROWS = 9
+
+  /** Droplet마다 세포와 bead의 수를 Poisson 분포에서 뽑는다. bead의 평균은 0.10개다. */
+  function draw(seed, mean) {
+    const random = seeded(seed)
+    const poisson = (m) => {
+      const floor = Math.exp(-m)
+      let k = 0
+      let p = random()
+      while (p > floor) {
+        k++
+        p *= random()
+      }
+      return k
+    }
+    return Array.from({ length: COLS * ROWS }, (_, i) => {
+      const cells = Array.from({ length: poisson(mean) }, () => (random() < 0.5 ? 0 : 1))
+      return { col: i % COLS, row: Math.floor(i / COLS), cells, bead: poisson(0.1) > 0 }
+    })
+  }
+
+  // 두 줄. come은 droplet이 흘러 들어오는 때, ring은 테두리가 생기는 때, open은 확대, lyse는 세포가 녹는 때,
+  // bind는 mRNA가 붙는 때, count는 분자를 세는 때다(초).
+  const RUNS = [
+    { name: '세포를 묽게', drops: draw(5315, 0.08), hue: [0, 160, 135], code: 'TGACCTGATCGA', come: [0.2, 3.4], ring: 4.1, open: [6, 6.9], lyse: 7, bind: [7.5, 9.6], count: [10.2, 12.4] },
+    { name: '세포를 진하게', drops: draw(10273, 0.48), hue: [230, 159, 0], code: 'CATTGCAGGTCA', come: [13, 16], ring: 16.4, open: [18, 18.9], lyse: 19.1, bind: [19.7, 22.4], count: [23.2, 26] },
+  ]
+  for (const run of RUNS) {
+    run.usable = run.drops.filter((d) => d.bead && d.cells.length)
+    run.pick = run.usable.reduce((a, b) => (b.cells.length > a.cells.length ? b : a))
+    run.shown = run.usable.filter((d) => d !== run.pick)
+    run.shown.unshift(run.pick)
+    const pair = run.usable.filter((d) => d.cells.length > 1).length
+    run.tally = `데이터가 되는 droplet ${run.usable.length}개` + (pair ? `, 그중 세포 2개가 든 것 ${pair}개` : '')
+  }
+  // 붙는 분자 [세포의 순서, 유전자]. 각도의 순서대로 적는다.
+  RUNS[0].mol = [[0, 0], [0, 0], [0, 0], [0, 0], [0, 0]]
+  RUNS[1].mol = [[0, 0], [0, 0], [1, 1], [0, 0], [1, 1], [0, 0], [1, 1]]
+  const ANGLE = { 5: [-78, -38, 2, 42, 82], 7: [-96, -64, -32, 0, 32, 64, 96] }
+
+  const END = 31
+  const LABEL = [26.8, 27.8]
+
+  let P
+
+  function setup(view) {
+    const { narrow } = view
+    const W = narrow ? 350 : 722
+    const H = narrow ? 700 : 484
+    const pitch = narrow ? 17.4 : 20.6
+    const lane = { w: pitch * (COLS + 0.5) + 12, h: pitch * 0.87 * (ROWS - 1) + pitch + 10 }
+    const R = narrow ? 51 : 66
+    const rows = [0, 1].map((k) => {
+      const top = narrow ? 64 + 336 * k : 50 + 226 * k
+      const x = narrow ? 10 : 14
+      const zoom = narrow ? { x: W - 14 - R, y: top + lane.h + 28 + R } : { x: 412, y: top + lane.h / 2 }
+      const table = narrow ? { x: 10, w: 194 } : { x: 512, w: 196 }
+      return { top, x, zoom, table }
+    })
+    P = { W, H, narrow, pitch, lane, R, rows, font: view.font, r: pitch * 0.455 }
+  }
+
+  /** 흐름 속 droplet의 자리 */
+  const spot = (k, d) => ({
+    x: P.rows[k].x + 6 + P.pitch * (d.col + 0.5 + (d.row % 2) * 0.5),
+    y: P.rows[k].top + 5 + P.pitch * (0.5 + 0.87 * d.row),
+  })
+
+  /* ---- 글자 ---- */
+
+  function text(pen, s, x, y, { size = 12, weight = 400, color = INK, alpha = 1, align = 'left', italic = false, family = P.font, halo = false } = {}) {
+    if (alpha <= 0) return
+    pen.save()
+    pen.globalAlpha *= alpha
+    pen.font = `${italic ? 'italic ' : ''}${weight} ${size}px ${family}`
+    pen.textAlign = align
+    pen.textBaseline = 'alphabetic'
+    if (halo) {
+      pen.strokeStyle = '#e9eeee'
+      pen.lineWidth = 4
+      pen.lineJoin = 'round'
+      pen.strokeText(s, x, y)
+    }
+    pen.fillStyle = rgba(color)
+    pen.fillText(s, x, y)
+    pen.restore()
+  }
+
+  /* ---- 세포, bead, mRNA ---- */
+
+  const WOBBLE = [1, 0.93, 1.04, 0.95, 1.02, 0.92, 1.05, 0.97]
+  function blob(pen, x, y, r) {
+    pen.beginPath()
+    const at = (i) => {
+      const a = (TAU * i) / 8
+      const q = r * WOBBLE[i % 8]
+      return [x + q * Math.cos(a), y + q * Math.sin(a)]
+    }
+    for (let i = 0; i < 8; i++) {
+      const [ax, ay] = at(i)
+      const [bx, by] = at(i + 1)
+      if (!i) pen.moveTo((ax + bx) / 2, (ay + by) / 2)
+      const [cx, cy] = at(i + 2)
+      pen.quadraticCurveTo(bx, by, (bx + cx) / 2, (by + cy) / 2)
+    }
+    pen.closePath()
+  }
+  /** lysed가 1이면 막이 점선으로 풀리고 옅어진다. */
+  function cell(pen, x, y, r, type, lysed = 0) {
+    const c = TYPE[type]
+    blob(pen, x, y, r)
+    pen.fillStyle = rgba(tint(c, 0.32), 1 - 0.55 * lysed)
+    pen.fill()
+    pen.strokeStyle = rgba(c, 1 - 0.35 * lysed)
+    pen.lineWidth = r > 8 ? 1.3 : 0.8
+    if (lysed > 0.02) pen.setLineDash([mix(9, 3.5, lysed), 3.2 * lysed])
+    pen.stroke()
+    pen.setLineDash([])
+    pen.fillStyle = rgba(c, 1 - 0.55 * lysed)
+    pen.beginPath()
+    pen.arc(x - r * 0.08, y + r * 0.05, r * 0.42, 0, TAU)
+    pen.fill()
+  }
+  function bead(pen, x, y, r, len, hue, n, width) {
+    pen.strokeStyle = rgba(hue)
+    pen.lineWidth = width
+    pen.lineCap = 'round'
+    for (let i = 0; i < n; i++) {
+      const a = (TAU * (i + 0.5)) / n
+      pen.beginPath()
+      pen.moveTo(x + r * Math.cos(a), y + r * Math.sin(a))
+      pen.lineTo(x + (r + len) * Math.cos(a), y + (r + len) * Math.sin(a))
+      pen.stroke()
+    }
+    pen.beginPath()
+    pen.arc(x, y, r, 0, TAU)
+    pen.fillStyle = rgba(BEAD)
+    pen.fill()
+    pen.strokeStyle = rgba(INK, 0.75)
+    pen.lineWidth = r > 8 ? 1.2 : 0.8
+    pen.stroke()
+  }
+  /** mRNA 한 가닥. (x, y)에서 각도 a로 뻗는 물결선이다. */
+  function strand(pen, x, y, a, len, color, alpha = 1, width = 2.6) {
+    pen.save()
+    pen.globalAlpha *= alpha
+    pen.translate(x, y)
+    pen.rotate(a)
+    pen.strokeStyle = rgba(color)
+    pen.lineWidth = width
+    pen.lineCap = 'round'
+    pen.lineJoin = 'round'
+    pen.beginPath()
+    for (let i = 0; i <= 24; i++) {
+      const u = i / 24
+      pen[i ? 'lineTo' : 'moveTo'](len * u, 2.6 * Math.sin(u * TAU * 1.75))
+    }
+    pen.stroke()
+    pen.restore()
+  }
+
+  /* ---- 흐르는 droplet 무리 ---- */
+
+  function field(pen, k, time) {
+    const run = RUNS[k]
+    const { top, x } = P.rows[k]
+    const { lane, r } = P
+    pen.save()
+    text(pen, run.name, x + 2, top - (P.narrow ? 26 : 9), { size: 13.5, weight: 600 })
+    pen.beginPath()
+    pen.roundRect(x, top, lane.w, lane.h, 5)
+    pen.fillStyle = rgba(OIL)
+    pen.fill()
+    pen.strokeStyle = rgba(INK, 0.35)
+    pen.lineWidth = 1
+    pen.stroke()
+    pen.save()
+    pen.clip()
+    // 한 무리가 oil을 타고 왼쪽에서 들어와 멈춘다.
+    const t = clamp((time - run.come[0]) / (run.come[1] - run.come[0]))
+    const shift = -(lane.w + 10) * (1 - (1 - (1 - t) ** 2.2))
+    for (const d of run.drops) {
+      const p = spot(k, d)
+      p.x += shift
+      if (p.x < x - r) continue
+      pen.beginPath()
+      pen.arc(p.x, p.y, r, 0, TAU)
+      pen.fillStyle = rgba(WATER)
+      pen.fill()
+      pen.strokeStyle = rgba(INK, 0.55)
+      pen.lineWidth = 0.8
+      pen.stroke()
+      const n = d.cells.length
+      const both = d.bead && n
+      const cr = r * (n > 2 ? 0.36 : n > 1 || both ? 0.42 : 0.5)
+      const seat = both
+        ? n > 1 ? [[0.4, -0.46], [0.4, 0.46]] : [[0.42, -0.3]]
+        : n > 2 ? [[-0.42, 0.28], [0.42, 0.28], [0, -0.46]] : n > 1 ? [[-0.44, -0.12], [0.44, 0.12]] : [[0, 0]]
+      d.cells.forEach((type, i) => cell(pen, p.x + r * seat[i][0], p.y + r * seat[i][1], cr, type))
+      if (d.bead) bead(pen, p.x - (both ? r * 0.42 : 0), p.y + (both && n < 2 ? r * 0.22 : 0), r * 0.27, r * 0.2, [110, 122, 124], 10, 0.9)
+    }
+    pen.restore()
+    // 데이터가 되는 droplet의 이중 테두리
+    run.shown.forEach((d, i) => {
+      const on = phase(time, run.ring + 0.18 * i, run.ring + 0.18 * i + 0.35)
+      if (on <= 0) return
+      const p = spot(k, d)
+      pen.globalAlpha = on
+      pen.strokeStyle = rgba(INK)
+      pen.lineWidth = 1.5
+      for (const q of [r + 0.2, r + mix(9, 3, on)]) {
+        pen.beginPath()
+        pen.arc(p.x, p.y, q, 0, TAU)
+        pen.stroke()
+      }
+    })
+    pen.restore()
+    // 이중 테두리의 뜻과 개수
+    const ty = P.narrow ? top - 13 : top + lane.h + 13.5
+    const told = phase(time, run.ring + 0.3, run.ring + 0.9)
+    if (told <= 0) return
+    pen.save()
+    pen.globalAlpha = told
+    pen.strokeStyle = rgba(INK)
+    pen.lineWidth = 1.2
+    for (const q of [3.4, 6]) {
+      pen.beginPath()
+      pen.arc(x + 9, ty, q, 0, TAU)
+      pen.stroke()
+    }
+    text(pen, run.tally, x + 20, ty + 4.5, { size: 12 })
+    pen.restore()
+  }
+
+  /* ---- 확대한 droplet ---- */
+
+  function inside(k) {
+    const { zoom } = P.rows[k]
+    const s = P.R / 66
+    const two = RUNS[k].pick.cells.length > 1
+    return {
+      s,
+      bead: { x: zoom.x - 20 * s, y: zoom.y, r: 13.5 * s, len: 9 * s },
+      cells: two ? [{ x: zoom.x + 24 * s, y: zoom.y - 32 * s, r: 19 * s }, { x: zoom.x + 24 * s, y: zoom.y + 32 * s, r: 19 * s }] : [{ x: zoom.x + 30 * s, y: zoom.y, r: 23 * s }],
+    }
+  }
+  /** 분자 i가 primer에 붙었을 때의 자리 */
+  function seat(k, i) {
+    const { bead: b } = inside(k)
+    const a = (ANGLE[RUNS[k].mol.length][i] * Math.PI) / 180
+    return { x: b.x + (b.r + b.len) * Math.cos(a), y: b.y + (b.r + b.len) * Math.sin(a), a }
+  }
+  const bindAt = (run, i) => mix(run.bind[0], run.bind[1] - 0.8, i / (run.mol.length - 1))
+  const countAt = (run, i) => mix(run.count[0], run.count[1] - 0.7, i / (run.mol.length - 1))
+
+  function magnified(pen, k, time) {
+    const run = RUNS[k]
+    const open = phase(time, ...run.open)
+    if (open <= 0) return
+    const { zoom, top } = P.rows[k]
+    const from = spot(k, run.pick)
+    const big = P.R
+    const cx = mix(from.x, zoom.x, open)
+    const cy = mix(from.y, zoom.y, open)
+    const cr = mix(P.r, big, open)
+    pen.save()
+    // 작은 droplet과 확대한 droplet을 잇는 점선
+    const dx = cx - from.x
+    const dy = cy - from.y
+    const dist = Math.hypot(dx, dy)
+    if (dist > cr) {
+      const base = Math.atan2(dy, dx)
+      const lean = Math.acos(clamp((cr - P.r - 3) / dist))
+      pen.strokeStyle = rgba(INK, 0.55)
+      pen.lineWidth = 1
+      pen.setLineDash([4, 3])
+      for (const side of [-1, 1]) {
+        const a = base + Math.PI + side * (Math.PI - lean)
+        pen.beginPath()
+        pen.moveTo(from.x - (P.r + 3) * Math.cos(a) * -1, from.y + (P.r + 3) * Math.sin(a))
+        pen.lineTo(cx + cr * Math.cos(a), cy + cr * Math.sin(a))
+        pen.stroke()
+      }
+      pen.setLineDash([])
+    }
+    pen.beginPath()
+    pen.arc(cx, cy, cr, 0, TAU)
+    pen.fillStyle = rgba(WATER)
+    pen.fill()
+    pen.strokeStyle = rgba(INK)
+    pen.lineWidth = 1.6
+    pen.stroke()
+    pen.translate(cx, cy)
+    pen.scale(cr / big, cr / big)
+    pen.translate(-zoom.x, -zoom.y)
+    const body = inside(k)
+    const lysed = phase(time, run.lyse, run.lyse + 1)
+    body.cells.forEach((c, i) => cell(pen, c.x, c.y, c.r, run.pick.cells[i], lysed))
+    bead(pen, body.bead.x, body.bead.y, body.bead.r, body.bead.len, run.hue, 18, 2)
+    run.mol.forEach(([who, gene], i) => {
+      const born = phase(time, run.lyse - 0.1, run.lyse + 0.6)
+      if (born <= 0) return
+      const c = body.cells[who]
+      const nth = run.mol.slice(0, i).filter((m) => m[0] === who).length
+      const turn = nth * 1.35 + who * 0.6
+      const to = seat(k, i)
+      const go = phase(time, bindAt(run, i), bindAt(run, i) + 0.8)
+      const len = 21 * body.s
+      const x0 = c.x + c.r * 0.55 * Math.cos(turn * 1.7) - len * 0.4
+      const y0 = c.y + c.r * 0.6 * Math.sin(turn * 1.7)
+      strand(pen, mix(x0, to.x, go), mix(y0, to.y, go), mix(0.4 * Math.sin(turn), to.a, go), len, TYPE[gene], born)
+    })
+    pen.restore()
+    // 이름표
+    const named = phase(time, run.open[1] - 0.1, run.open[1] + 0.4)
+    const type = (i) => run.pick.cells[i]
+    text(pen, TYPE_NAME[type(0)], zoom.x, zoom.y - big - 7, { size: 12, weight: 600, color: TYPE[type(0)], align: 'center', alpha: named, halo: true })
+    if (type(1) !== undefined) text(pen, TYPE_NAME[type(1)], zoom.x, zoom.y + big + 16, { size: 12, weight: 600, color: TYPE[type(1)], align: 'center', alpha: named })
+    else {
+      pen.save()
+      pen.globalAlpha = named
+      pen.strokeStyle = rgba(INK, 0.7)
+      pen.lineWidth = 1
+      pen.beginPath()
+      pen.moveTo(body.bead.x - 3, body.bead.y + body.bead.r + body.bead.len + 3)
+      pen.lineTo(zoom.x - 16, zoom.y + big + 5)
+      pen.stroke()
+      pen.restore()
+      text(pen, 'bead', zoom.x - 16, zoom.y + big + 16, { size: 12, align: 'center', alpha: named })
+    }
+  }
+
+  /* ---- Count matrix ---- */
+
+  const HEAD = 40
+  function sheets() {
+    // 넓은 배치는 표 하나에 두 줄을, 좁은 배치는 줄마다 표를 둔다.
+    const { rows, narrow } = P
+    const line = (k) => rows[k].zoom.y
+    if (!narrow) return [{ x: rows[0].table.x, w: rows[0].table.w, y: line(0) - 70, h: line(1) - line(0) + 70 + 62, lines: [0, 1] }]
+    return [0, 1].map((k) => ({ x: rows[k].table.x, w: rows[k].table.w, y: line(k) - 58, h: 112, lines: [k] }))
+  }
+  const column = (s) => ({ code: s.x + 8, gene: [s.x + s.w - 74, s.x + s.w - 24] })
+  const counted = (k, gene, time) => RUNS[k].mol.filter((m, i) => m[1] === gene && time >= countAt(RUNS[k], i) + 0.65).length
+
+  function matrix(pen, time) {
+    for (const s of sheets()) {
+      const col = column(s)
+      pen.save()
+      pen.save()
+      pen.shadowColor = 'rgba(28,52,56,0.2)'
+      pen.shadowBlur = 14
+      pen.shadowOffsetY = 3
+      pen.fillStyle = '#fff'
+      pen.beginPath()
+      pen.roundRect(s.x, s.y, s.w, s.h, 3)
+      pen.fill()
+      pen.restore()
+      text(pen, 'Count matrix', s.x + 8, s.y + 17, { size: 12.5, weight: 600 })
+      text(pen, 'mRNA 분자 수', s.x + s.w - 8, s.y + 17, { size: 11, align: 'right', alpha: 0.8 })
+      text(pen, 'cell barcode', col.code, s.y + HEAD - 5, { size: 11, alpha: 0.85 })
+      GENE.forEach((g, i) => text(pen, g, col.gene[i], s.y + HEAD - 5, { size: 11, weight: 600, italic: true, color: TYPE[i], align: 'center' }))
+      pen.fillStyle = rgba(INK, 0.5)
+      pen.fillRect(s.x + 6, s.y + HEAD + 1, s.w - 12, 0.8)
+      if (s.lines.length > 1) {
+        pen.fillStyle = rgba(INK, 0.18)
+        pen.fillRect(s.x + 6, (P.rows[0].zoom.y + P.rows[1].zoom.y) / 2, s.w - 12, 0.8)
+      }
+      for (const k of s.lines) row(pen, s, k, time)
+      pen.restore()
+    }
+  }
+  function row(pen, s, k, time) {
+    const run = RUNS[k]
+    const y = P.rows[k].zoom.y
+    const col = column(s)
+    const on = phase(time, run.count[0] - 0.5, run.count[0])
+    if (on <= 0) return
+    pen.save()
+    pen.globalAlpha *= on
+    const mark = k ? phase(time, ...LABEL) : 0
+    if (mark > 0) {
+      pen.fillStyle = rgba(MARK, 0.42 * mark)
+      pen.fillRect(s.x + 3, y - 17, s.w - 6, 34)
+    }
+    pen.fillStyle = rgba(run.hue)
+    pen.beginPath()
+    pen.roundRect(col.code - 1, y - 10, 88, 20, 2)
+    pen.fill()
+    text(pen, run.code, col.code + 43, y + 4, { size: 11, weight: 600, color: k ? INK : [255, 255, 255], align: 'center', family: MONO })
+    GENE.forEach((g, i) => {
+      const n = counted(k, i, time)
+      const lit = Math.max(0, ...run.mol.map((m, j) => (m[1] === i ? flash(time, countAt(run, j) + 0.65, 0.7) : 0)))
+      if (lit > 0.01) {
+        pen.fillStyle = rgba(MARK, 0.85 * lit)
+        pen.beginPath()
+        pen.roundRect(col.gene[i] - 15, y - 14, 30, 28, 3)
+        pen.fill()
+      }
+      text(pen, String(n), col.gene[i], y + 7, { size: 19, weight: 600, color: n ? TYPE[i] : INK, alpha: n ? 1 : 0.4, align: 'center' })
+    })
+    const done = k ? phase(time, ...LABEL) : phase(time, run.count[1], run.count[1] + 0.5)
+    if (k) {
+      text(pen, 'doublet', col.code, y + 32, { size: 13, weight: 600, alpha: done })
+      text(pen, '세포 2개가 한 줄에 세어짐', s.x + s.w - 8, y + 32, { size: 11, align: 'right', alpha: done })
+    } else text(pen, '세포 1개', col.code, y + 32, { size: 12, alpha: done })
+    pen.restore()
+  }
+
+  /** Barcode 꼬리가 달린 분자가 확대한 droplet에서 표로 옮겨 간다. */
+  function movers(pen, k, time) {
+    const run = RUNS[k]
+    const s = sheets().find((q) => q.lines.includes(k))
+    const col = column(s)
+    const y = P.rows[k].zoom.y
+    run.mol.forEach(([, gene], i) => {
+      const at = countAt(run, i)
+      if (time < at || time > at + 0.72) return
+      const go = phase(time, at, at + 0.68)
+      const from = seat(k, i)
+      const x = mix(from.x, col.gene[gene] - 12, go)
+      const yy = mix(from.y, y, go) - 26 * Math.sin(Math.PI * go)
+      const a = mix(from.a, 0, clamp(go * 1.6))
+      const fade = 1 - phase(time, at + 0.55, at + 0.72)
+      pen.save()
+      pen.globalAlpha = fade
+      pen.strokeStyle = rgba(run.hue)
+      pen.lineWidth = 3.4
+      pen.lineCap = 'butt'
+      pen.beginPath()
+      pen.moveTo(x - 11 * Math.cos(a), yy - 11 * Math.sin(a))
+      pen.lineTo(x, yy)
+      pen.stroke()
+      strand(pen, x, yy, a, 20, TYPE[gene])
+      pen.restore()
+    })
+  }
+
+  function paint(pen, time) {
+    pen.fillStyle = '#e9eeee'
+    pen.fillRect(0, 0, P.W, P.H)
+    text(pen, '모의 데이터. 농도와 비율은 실제와 다름', P.W - 12, 19, { size: 11, align: 'right', alpha: 0.75 })
+    for (const k of [0, 1]) field(pen, k, time)
+    matrix(pen, time)
+    for (const k of [0, 1]) magnified(pen, k, time)
+    for (const k of [0, 1]) movers(pen, k, time)
+  }
+
+  const CAPTIONS = [
+    [0, '세포와 bead를 묽게 흘려보내면 대부분의 droplet은 비어 있다.'],
+    [4, '세포와 bead가 함께 든 droplet에서만 데이터가 나온다.'],
+    [6, '세포가 녹으면 mRNA가 bead의 primer에 붙는다. 한 bead의 primer는 cell barcode가 모두 같다.'],
+    [10, '시퀀싱한 뒤 cell barcode가 같은 mRNA 분자를 유전자별로 세면 세포 하나의 발현이 된다.'],
+    [13, '세포를 진하게 넣으면 데이터가 되는 droplet이 늘지만 그중에 세포가 두 개 든 것도 생긴다.'],
+    [18, '두 세포의 mRNA가 한 bead에 붙어 같은 cell barcode를 받는다.'],
+    [23, 'Barcode가 하나이므로 두 세포의 mRNA가 한 줄에 함께 세어진다.'],
+    [26.5, 'Count matrix에서는 두 유전자를 함께 발현하는 세포 하나로 읽힌다. 두 세포가 한 droplet에 들어간 이런 경우가 doublet이다.'],
+  ]
+
+  conceptAnimation({
+    seconds: END,
+    size: (view) => (view.narrow ? [350, 700] : [722, 484]),
+    setup,
+    paint,
+    caption: (time) => CAPTIONS.findLast(([from]) => time >= from)[1],
+    alt: () => '세포를 묽게 넣은 droplet에서는 세포 하나의 mRNA가 한 barcode로 세어지고, 진하게 넣은 droplet에서는 두 세포의 mRNA가 한 barcode로 함께 세어지는 과정',
+  })
+})()
+</script>
+</body>
+</html>
