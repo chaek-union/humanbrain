@@ -1,63 +1,79 @@
-# Chapter 10. 흥분성 뉴런
+# Chapter 10. Excitatory neuron
 
-대뇌 피질을 구성하는 뉴런의 약 80%는 글루타메이트(glutamate)를 신경전달물질로 사용하는 흥분성 뉴런(excitatory neuron)이다. 이 세포들은 연결된 다음 뉴런의 활성을 높이고, 시냅스에서 정보를 피질 안팎으로 전달한다. 흥분성 뉴런이 여러 하위 집단으로 나뉜다는 것은 단일 세포 유전체학의 주요 발견 중 하나다. 성인 인간 뇌 전체를 단일 세포 수준에서 프로파일링한 BICCN 아틀라스는 수백 개 이상의 흥분성 뉴런 클러스터를 확인했으며 (Siletti et al. 2023), 이 다양성의 상당 부분이 세포가 어느 피질층에 위치하고 어느 영역에 자리잡느냐에 따라 결정된다. 흥분성 뉴런의 층 특이적 정체성과 영역 특이적 변이를 이해하는 것은 피질 회로가 어떻게 구성되는지, 그리고 그 구성이 어떻게 손상되는지를 파악하는 출발점이다.
+대뇌 피질을 구성하는 뉴런의 다수는 글루타메이트(glutamate)를 신경전달물질로 사용하는 excitatory neuron(흥분성 뉴런)이며 사람 피질의 대부분 영역에서 excitatory neuron의 수는 inhibitory neuron(억제성 뉴런)의 약 두 배다 (Jorstad et al. 2023). 이 세포들은 연결된 다음 뉴런의 활성을 높이고 시냅스에서 정보를 피질 안팎으로 전달한다. Excitatory neuron이 여러 하위 집단으로 나뉜다는 것은 단일 세포 유전체학의 주요 발견 중 하나다. 성인 인간 뇌 전체를 단일 세포 수준에서 프로파일링한 BICCN 아틀라스는 뉴런과 비신경세포를 합쳐 461개 클러스터를 정했고 피질의 excitatory neuron은 층과 투사 유형에 따라 여러 supercluster로 나뉘었다 (Siletti et al. 2023; 7장). 이 다양성의 상당 부분은 세포가 어느 피질층과 어느 영역에 자리잡느냐에 따라 달라진다 (Jorstad et al. 2023).
 
 
-# 흥분성 뉴런: 피질층의 건축학
+# 피질층에 따른 excitatory neuron의 정체성
 
-대뇌 피질의 흥분성 뉴런은 자신이 어느 층(layer)에 위치하느냐에 따라 판이하게 다른 분자적 정체성과 기능을 가진다. 인간 신피질의 여덟 가지 흥분성 뉴런 하위 유형을 가장 포괄적으로 정의한 연구는 Jorstad et al. (2023)으로, 8개 신피질 영역에서 110만 개 이상의 핵을 프로파일링한 이 연구는 피질 세포 구성의 체계적인 청사진을 제공했다. 가장 바깥쪽인 제2/3층을 차지하는 내측 투사 뉴런(intratelencephalic, IT) 세포들은 CUX2와 CBLN2를 발현하며 피질-피질 연결을 담당한다. 또한 이 상층 IT 뉴런들은 자폐스펙트럼장애(ASD) 사후 뇌 연구에서 가장 많은 차별적 발현 유전자를 보이는 세포 유형이기도 하다 (Velmeshev et al. 2019). 제4층의 IT 뉴런들은 RORB를 마커로 가지며, 이 RORB는 제5층 IT 뉴런과도 공유되는 마커다. 제5층에는 두 종류의 주요 흥분성 뉴런이 공존한다. RORB를 발현하지만 FEZF2는 발현하지 않는 IT 뉴런과, FEZF2와 [BCL11B](https://www.genecards.org/cgi-bin/carddisp.pl?gene=BCL11B)(CTIP2)를 발현하는 바깥뇌 투사 뉴런(extratelencephalic, ET)이 그것이다. ET 뉴런은 피질척수로(corticospinal tract)의 주요 구성 요소로, 뇌간과 척수에 직접 신호를 보내는 세포다. 팔을 움직이라는 명령이 뇌에서 근육까지 전달될 때 통과하는 핵심 전선이 바로 이 ET 뉴런이고, 근위축성 측삭경화증(ALS, 루게릭병)에서 가장 먼저 손상되는 뉴런이기도 하다. 제6층에는 시상으로 피드백 신호를 보내는 피질시상(corticothalamic, CT) 뉴런이 TLE4와 FOXP2를 발현하며 자리잡고 있다.
+대뇌 피질의 excitatory neuron은 자신이 어느 층(layer)에 위치하느냐에 따라 판이하게 다른 분자적 정체성과 기능을 가진다. 사람 신피질 8개 영역에서 110만 개가 넘는 핵을 분석한 연구는 모든 영역에 공통인 24개 subclass를 정했고 그 가운데 9개가 excitatory neuron이다(L2/3 IT, L4 IT, L5 IT, L6 IT, L6 IT Car3, L5 ET, L5/6 NP, L6 CT, L6b) (Jorstad et al. 2023). 제2/3층을 차지하는 IT(intratelencephalic, 종뇌 안으로 투사하는) 뉴런은 *CUX2*와 *CBLN2*를 발현하며 피질-피질 연결을 담당한다. 제4층의 IT 뉴런들은 *RORB*를 마커로 가지며 이 *RORB*는 제5층 IT 뉴런과도 공유되는 마커다. 제5층에는 두 종류의 주요 excitatory neuron이 공존한다. *RORB*를 발현하는 IT 뉴런과, *FEZF2*와 [*BCL11B*](https://www.genecards.org/cgi-bin/carddisp.pl?gene=BCL11B)(CTIP2)를 발현하는 ET(extratelencephalic, 종뇌 밖으로 투사하는) 뉴런이 그것이다. ET 뉴런은 피질척수로(corticospinal tract)의 주요 구성 요소로, 뇌간과 척수에 직접 신호를 보내는 세포다. 사람의 수의 운동의 바탕이 되는 피질척수 운동 뉴런이 이 ET 뉴런에 속하며 영장류 M1의 일부 Betz cell은 척수의 운동 뉴런에 직접 시냅스를 맺는다 (Molyneaux et al. 2007; Bakken et al. 2021). ET 뉴런은 근위축성 측삭경화증(ALS, 루게릭병)에서 선택적으로 퇴행하는 뉴런이기도 하다 (Molyneaux et al. 2007; Bakken et al. 2021). 제6층에는 시상으로 축삭을 보내는 CT(corticothalamic, 피질시상) 뉴런이 *TLE4*와 *FOXP2*를 발현하며 자리잡고 있다. 각 유형의 층과 투사 표적은 그림 7-2에 있다.
 
 | 아형 | 주요 피질 층 | 핵심 마커 | 투사 방향 | 기능 |
 |------|------------|----------|----------|------|
-| IT (intratelencephalic) | 2/3층, 4층 | CUX2, SATB2 | 같은 쪽/반대쪽 피질 | 피질 간 정보 통합 |
-| ET (extratelencephalic) | 5층 | FEZF2, BCL11B | 뇌간, 척수 | 운동 명령 전달 |
-| CT (corticothalamic) | 6층 | TLE4, FOXP2 | 시상 | 되먹임 조절 |
-| NP (near-projecting) | 5/6층 | — | 인접 피질 영역 | 근거리 연결 |
+| IT (intratelencephalic) | 2/3층에 가장 많고 4, 5, 6층에도 있음 | *CUX2*, *SATB2* | 같은 쪽/반대쪽 피질 | 피질 간 정보 통합 |
+| ET (extratelencephalic) | 5층 | *FEZF2*, *BCL11B* | 뇌간, 척수 | 운동 명령 전달 |
+| CT (corticothalamic) | 6층 | *TLE4*, *FOXP2* | 시상 | 시상으로 신호 전달 |
+| NP (near-projecting) | 5/6층 | *CHN2*(사람 M1) | 가까운 피질 | 근거리 연결 |
 
-일차 운동 피질(primary motor cortex, M1)처럼 과립층(granular layer, layer 4)이 조직학적으로 사실상 존재하지 않는 무과립 피질(agranular cortex)에서도, 전사체적으로 제4층 IT 뉴런에 해당하는 세포들이 존재한다 (Jorstad et al. 2023). 다시 말해, 현미경으로 보면 "4층"이 없는 것처럼 보이는 뇌 영역에서도, 유전자 발현 패턴을 분석하면 "4층처럼 행동하는" 세포들이 엄연히 있다. 세포의 분자적 정체성이 조직학적 위치보다 먼저 확립되며, 피질 유형에 따라 동일한 전사체적 정체성을 가진 세포들이 서로 다른 해부학적 배치를 취한다는 것이다. 이것은 유전자 발현이 세포 형태나 위치보다 더 근본적인 정체성을 규정한다는 단일 세포 유전체학의 주요 결론과 일치한다.
+일차 운동 피질(primary motor cortex, M1)처럼 과립층(granular layer, layer 4)이 조직학적으로 사실상 존재하지 않는 무과립 피질(agranular cortex)에서도, 전사체적으로 제4층 IT 뉴런에 해당하는 세포들이 존재한다 (Bakken et al. 2021; Jorstad et al. 2023). 사람 M1의 이 세포들은 뚜렷한 층을 이루지 않고 제3층과 제5층에 걸쳐 드물게 흩어져 있으며 시상 축삭의 입력을 받을 것으로 예측된다 (Bakken et al. 2021). M1과 앞띠 피질(ACC)에서 L4 IT 뉴런의 비율은 다른 영역보다 낮다 (Jorstad et al. 2023). 이 결과는 피질 전체가 subclass 수준에서 공통의 세포 구성을 공유함을 시사하며 같은 전사체 유형도 영역에 따라 다른 층에 놓인다 (Bakken et al. 2021; Jorstad et al. 2023). Excitatory neuron의 다양성은 피질 영역에 따라서도 다르다. 일차 시각 피질(V1)은 다른 피질 영역들로부터 가장 전사체적으로 독특한 영역이다. V1에는 확장된 제4층이 있고 excitatory neuron 대 inhibitory neuron의 비율이 다른 영역(약 2:1)의 두 배가 넘는 4.5:1이며 V1 특이적인 excitatory neuron 유형이 따로 존재한다 (Jorstad et al. 2023). 반면 inhibitory neuron과 비신경세포들은 V1을 빼면 피질 영역 간에 훨씬 균질하며 V1에는 고유한 inhibitory neuron 유형도 몇 가지 있다 (Jorstad et al. 2023). 이 비대칭적인 영역 다양성 패턴은 각 피질 영역의 특화된 기능이 주로 excitatory neuron의 구성 차이에 의해 구현된다는 것을 시사한다.
 
-흥분성 뉴런의 다양성은 피질 영역에 따라서도 다르다. 일차 시각 피질(V1)은 다른 피질 영역들로부터 가장 전사체적으로 독특한 영역이다. V1에는 확장된 제4층이 있고 흥분성 대 억제성 뉴런의 비율이 다른 영역에 비해 약 두 배이며, V1 특이적인 흥분성 세포 유형이 따로 존재한다. 반면 억제성 뉴런과 비신경세포들은 피질 영역 간에 훨씬 균질하다. 이 비대칭적인 영역 다양성 패턴은, 각 피질 영역의 특화된 기능이 주로 흥분성 뉴런의 구성 차이에 의해 구현된다는 것을 시사한다.
-
-흥분성 뉴런들이 어떻게 각자의 층 정체성을 획득하는지를 이해하려면 9장에서 다룬 안쪽에서 바깥쪽 방향의 신경 생성으로 돌아가야 한다. 가장 먼저 태어나는 세포들은 가장 깊은 층인 하판(subplate)과 제6층에 자리잡고, CTGF([CCN2](https://www.genecards.org/cgi-bin/carddisp.pl?gene=CCN2)), [TBR1](https://www.genecards.org/cgi-bin/carddisp.pl?gene=TBR1), [TLE4](https://www.genecards.org/cgi-bin/carddisp.pl?gene=TLE4) 같은 심층 마커를 발현한다. FEZF2와 SATB2는 서로를 억제하는 관계이므로, FEZF2가 높으면 피질하 투사 정체성이 결정되고 SATB2가 높으면 상층 뇌량(callosal) 정체성이 결정된다. 이 두 전사 인자의 균형이 IT 대 ET의 운명을 결정하는 핵심 스위치다. 마치 스위치를 어느 방향으로 누르느냐에 따라 같은 전선이 형광등(ET, 뇌간과 척수로)이 될 수도 있고 선풍기(IT, 피질-피질 연결)가 될 수도 있는 것처럼, 뉴런은 태어날 때 이 분자 스위치 하나로 자신의 평생 목적지가 결정된다. 임신 후기에 태어나는 세포들은 이미 아래층이 채워진 피질을 통과하여 더 바깥쪽에 자리잡고 [CUX2](https://www.genecards.org/cgi-bin/carddisp.pl?gene=CUX2), [SATB2](https://www.genecards.org/cgi-bin/carddisp.pl?gene=SATB2) 같은 상층 마커를 발현한다. 이 과정에서 방사 글리아가 제공하는 가이드 역할이 결정적이며, 방사 글리아의 정체성 차이가 자신에서 비롯된 뉴런의 피질 영역 정체성(아틀라스 발달 계층 연구에서 확인된 '원형 지도', protomap)까지 영향을 미친다.
+Excitatory neuron들이 어떻게 각자의 층 정체성을 획득하는지를 이해하려면 9장에서 다룬 안쪽에서 바깥쪽 방향의 신경 생성으로 돌아가야 한다. 가장 먼저 태어나는 세포들은 가장 깊은 층인 판밑층(subplate, SP)과 제6층에 자리잡고 *CTGF*([*CCN2*](https://www.genecards.org/cgi-bin/carddisp.pl?gene=CCN2)), [*TBR1*](https://www.genecards.org/cgi-bin/carddisp.pl?gene=TBR1), [*TLE4*](https://www.genecards.org/cgi-bin/carddisp.pl?gene=TLE4) 같은 심층 마커를 발현한다. 투사 정체성을 정하는 전사인자의 관계는 주로 마우스 연구에서 밝혀졌다 (Greig et al. 2013). *Fezf2*는 피질하 투사 뉴런(subcerebral projection neuron)에서 높게, CT 뉴런과 판밑층 뉴런에서 낮게 발현되며 *Fezf2*가 없는 마우스에서는 뇌간과 척수로 축삭을 보내는 피질 뉴런이 생기지 않는다 (Molyneaux et al. 2007; Greig et al. 2013). *Bcl11b*(Ctip2)는 *Fezf2*의 하류에서 피질하 투사 뉴런의 축삭이 척수까지 자라게 한다 (Greig et al. 2013). *Satb2*는 층과 관계없이 뇌량 투사 뉴런(callosal projection neuron)에서 높게 발현되고 Satb2 단백질은 *Bcl11b*의 조절 부위에 직접 결합해 그 발현을 억제한다 (Alcamo et al. 2008; Greig et al. 2013). *Satb2*가 없는 마우스에서는 뇌량을 건너는 축삭이 사라지고 그 축삭이 피질 아래로 내려간다 (Alcamo et al. 2008). 피질에서만 *Satb2*를 없앤 실험에서 피질 아래로 내려간 축삭은 상층이 아니라 심층의 뇌량 투사 뉴런에서 나온 것이었다 (Leone et al. 2015). 그러나 Satb2는 *Fezf2*의 전사를 직접 켜기도 하며 피질하 투사 뉴런도 발달 초기에 Satb2가 있어야 피질척수로를 만든다 (McKenna et al. 2015; Leone et al. 2015). Fezf2 역시 전사 억제인자로 작용해 CT 뉴런과 피질하 투사 뉴런 각각에 맞지 않는 유전자의 발현을 끈다 (Tsyporin et al. 2021). 투사 운명은 다른 정체성의 유전자를 억제하는 여러 전사인자의 관계로 정해지며 같은 Satb2도 세포의 맥락에 따라 뇌량 투사 뉴런과 피질하 투사 뉴런의 발달을 모두 돕는다 (McKenna et al. 2015; Tsyporin et al. 2021). 늦게 태어나는 세포들은 이미 아래층이 채워진 피질을 통과하여 더 바깥쪽에 자리잡고 [*CUX2*](https://www.genecards.org/cgi-bin/carddisp.pl?gene=CUX2) 같은 상층 마커를 발현한다. 이 과정에서 radial glia(방사 글리아)는 이동하는 뉴런의 가이드가 된다. Radial unit 가설에 따르면 배아 뇌실 벽의 증식 단위가 앞으로 생길 세포구축 영역의 protomap(원형 지도)을 이루고 그 산물은 glia 가이드를 따라 피질로 옮겨지며 영역마다 최종 단위 수는 들어오는 입력과의 상호작용으로 바뀔 수 있다 (Rakic 1988). 피질 영역화는 6장에서 다루었다.
 
 
-# 흥분성 뉴런의 마커 유전자
+# Excitatory neuron의 마커 유전자
 
-흥분성 뉴런을 억제성 뉴런으로부터 구분하는 가장 기본적인 마커는 신경전달물질 수송체 유전자다. 흥분성 뉴런은 [SLC17A7](https://www.genecards.org/cgi-bin/carddisp.pl?gene=SLC17A7)(VGLUT1, 글루타메이트 소포 수송체 1)을 발현하며, 성숙 뉴런의 일반적인 마커로는 [RBFOX3](https://www.genecards.org/cgi-bin/carddisp.pl?gene=RBFOX3)(NeuN)가 있다. 층 특이적 흥분성 뉴런 마커로는 제6b층의 CTGF(CCN2), 제6층 CT의 TLE4와 [FOXP2](https://www.genecards.org/cgi-bin/carddisp.pl?gene=FOXP2), 제5층 ET의 FEZF2와 BCL11B, 제5층 IT의 [RORB](https://www.genecards.org/cgi-bin/carddisp.pl?gene=RORB)(제4층과 공유), 그리고 제2/3층의 CUX2와 SATB2가 있다. 이 마커들은 세포의 투사 표적과 발달 기원 정보를 담고 있다. 예컨대 FEZF2는 피질하 투사 운명을 지정하는 전사 인자로, 이것이 높이 발현되는 세포는 뇌간이나 척수에 직접 축삭을 뻗는 세포다.
-
-전기생리학적 특성도 흥분성 뉴런 하위 유형을 정의하는 중요한 차원이다. 피질척수로 ET 뉴런은 큰 세포체와 두꺼운 유수 축삭을 가지며 빠르고 강한 신호를 멀리 보내는 데 특화되어 있다. 상층 IT 뉴런들은 좀 더 정교한 국소 연결 패턴과 복잡한 수지상 통합 특성을 보인다. 단일 세포 전사체학과 전기생리학, 그리고 형태학을 동시에 측정하는 패치-seq(patch-seq) 기술은 이 세 가지 특성이 얼마나 잘 일치하는지를 체계적으로 검증하는 도구로 활용되고 있다. 패치-seq는 살아있는 세포 하나를 유리 전극으로 직접 찌른 뒤, 그 세포의 전기적 발화 패턴을 기록하고 동시에 세포 내 RNA를 빨아내서 유전자 발현도 분석하는 기술이다. 유전자 발현이라는 정체성 카드와 실제 전기적 행동이 얼마나 들어맞는지를 직접 대조해볼 수 있는 유일한 방법이기도 하다. 이러한 다차원적 특성화는 세포 유형을 유전자 발현과 기능적 정체성으로 함께 정의하는 데 필수적이다.
+Excitatory neuron을 inhibitory neuron으로부터 구분하는 가장 기본적인 마커는 신경전달물질 수송체 유전자다. Excitatory neuron은 [*SLC17A7*](https://www.genecards.org/cgi-bin/carddisp.pl?gene=SLC17A7)(VGLUT1, 글루타메이트 소포 수송체 1)을 발현하며 성숙 뉴런의 일반적인 마커로는 [*RBFOX3*](https://www.genecards.org/cgi-bin/carddisp.pl?gene=RBFOX3)(NeuN)가 있다. 층 특이적 excitatory neuron 마커로는 판밑층 뉴런의 *CTGF*(*CCN2*), 제6층 CT의 *TLE4*와 [*FOXP2*](https://www.genecards.org/cgi-bin/carddisp.pl?gene=FOXP2), 제5층 ET의 *FEZF2*와 *BCL11B*, 제5층 IT의 [*RORB*](https://www.genecards.org/cgi-bin/carddisp.pl?gene=RORB)(제4층과 공유), 그리고 제2/3층의 *CUX2*가 있다. [*SATB2*](https://www.genecards.org/cgi-bin/carddisp.pl?gene=SATB2)는 제2/3층에 많지만 층과 관계없이 뇌량 투사 뉴런에서 높게 발현된다 (Greig et al. 2013). 이 마커들은 세포의 투사 표적과 발달 기원 정보를 담고 있다. 예컨대 마우스의 *Fezf2*는 피질하 투사 운명을 지정하는 전사인자로서 뇌간이나 척수에 직접 축삭을 뻗는 세포에서 높게 발현되고 CT 뉴런과 판밑층 뉴런에서는 낮게 발현된다 (Greig et al. 2013). 전기생리학적 특성도 excitatory neuron 하위 유형을 정의하는 중요한 차원이다. 영장류 M1의 피질척수로 ET 뉴런인 Betz cell은 세포체가 크고 활동전위의 특성이 빠른 신호 전도를 뒷받침한다 (Bakken et al. 2021). 사람 제3층 깊은 곳의 CARM1P1형과 deep FREM3형 IT 뉴런은 0.5 mm가 넘는 기저 수상돌기를 가져 국소 입력을 통합하는 데 특화된 것으로 보인다 (Berg et al. 2021). Patch-seq는 단일 세포 전사체학과 전기생리학, 그리고 형태학을 한 세포에서 함께 측정해 세 특성이 얼마나 잘 일치하는지를 확인하는 도구로 쓰인다 (Cadwell et al. 2016). 이 방법은 세포 하나에 유리 전극을 붙여 whole-cell patch-clamp로 전기적 발화 패턴을 기록한 뒤 같은 전극으로 세포 내용물을 빨아들여 RNA를 시퀀싱하고 전극으로 세포 안에 채운 biocytin으로 형태를 복원한다 (Cadwell et al. 2016; Berg et al. 2021). 그래서 유전자 발현이라는 정체성 카드와 실제 전기적 행동이 얼마나 들어맞는지를 같은 세포에서 직접 대조해 볼 수 있다. 신경외과 수술로 떼어 낸 사람 중측두 피질 조직에서 이 방법으로 얻은 385개 뉴런은 제2층과 제3층의 다섯 glutamatergic 유형에서 형태, 전기 특성, 전사체가 서로 대응함을 보였다 (Berg et al. 2021). 이렇게 여러 특성을 함께 잰 자료는 세포 유형을 분류하는 데 도움이 된다 (Cadwell et al. 2016).
 
 
-# 흥분성 뉴런과 질환
+# Excitatory neuron과 질환
 
-흥분성 뉴런의 층 특이적 취약성은 여러 신경 질환에서 뚜렷하게 나타난다. Velmeshev et al. (2019)의 ASD 사후 대뇌 피질 단일 핵 RNA 시퀀싱 연구에서 제2/3층 상층 IT 흥분성 뉴런에서 가장 많은 차별적 발현 유전자가 발견되었고, 이 변화는 임상적 중증도(ADI-R/ADOS 점수)와 상관관계가 있었다. 또한 Suresh et al. (2026)는 브로드만 영역 22(BA22, 상측두 피질)에서 ASD 사후 뇌를 분석하여 제4/5층 IT 흥분성 뉴런이 가장 많이 영향을 받으며, [RFX3](https://www.genecards.org/cgi-bin/carddisp.pl?gene=RFX3) 결합 모티프가 손상된 cis-조절 요소에서 차별적 접근성이 나타남을 보여주었다.
-
-알츠하이머 질환에서의 흥분성 뉴런 선택적 취약성도 중요한 발견이다. Liu et al. (2025)의 6개 뇌 영역, 111명의 사후 뇌 조직에 대한 후성유전체 아틀라스에서, 내후각 피질(entorhinal cortex)의 [RELN](https://www.genecards.org/cgi-bin/carddisp.pl?gene=RELN) 발현 흥분성 뉴런(RELN+, [COL5A2](https://www.genecards.org/cgi-bin/carddisp.pl?gene=COL5A2)+)이 후성유전체 정보를 가장 많이 잃는 가장 취약한 세포 유형으로 확인되었다. 후성유전체 정보란 DNA 서열 자체는 바뀌지 않지만, DNA를 감싸는 히스톤 단백질에 붙어 있는 화학적 표지들로, "이 유전자를 지금 켜도 된다" "저 유전자는 닫아 두어라"는 지침서와 같다. 알츠하이머 병이 진행되면서 이 지침서가 지워지는 셈이다. 해마 CA1 피라미드 세포와 치아이랑(dentate gyrus) 과립 세포도 심각한 후성유전체 침식(epigenomic erosion)을 보였다. 흥분성 뉴런의 보호와 관련된 유전자로는 [HES4](https://www.genecards.org/cgi-bin/carddisp.pl?gene=HES4), [PDE10A](https://www.genecards.org/cgi-bin/carddisp.pl?gene=PDE10A), [RPH3A](https://www.genecards.org/cgi-bin/carddisp.pl?gene=RPH3A), [ST6GAL2](https://www.genecards.org/cgi-bin/carddisp.pl?gene=ST6GAL2), UST가 확인되었다.
-
-뇌 전체에 걸쳐 흥분성 뉴런의 분류 체계가 얼마나 복잡한지를 이해하려면, 피질과 해마 바깥의 시상, 시상하부, 뇌간, 소뇌를 살펴봐야 한다. Siletti et al. (2023)이 3백만 개 이상의 세포를 분석한 전뇌 아틀라스에서, 텔렌세팔론 바깥의 뉴런들이 텔렌세팔론의 억제성 뉴런에 전사체적으로 더 가깝다는 흥미로운 사실이 확인되었다. 이것은 텔렌세팔론 흥분성 뉴런이 진화 과정에서 상대적으로 더 최근에 분기한 세포 유형임을 시사한다. 뇌간의 도파민성 뉴런(TH+)도 세 가지 서로 다른 하위 유형(TH+[SOX6](https://www.genecards.org/cgi-bin/carddisp.pl?gene=SOX6)+, TH+[CALB1](https://www.genecards.org/cgi-bin/carddisp.pl?gene=CALB1)+, TH+[GAD2](https://www.genecards.org/cgi-bin/carddisp.pl?gene=GAD2)+)으로 나뉘어 각기 다른 프로젝션 패턴과 기능을 지닌다. 이 모든 다양성은 결국 뇌라는 기관이 정교하게 특화된 수백, 수천 가지 세포 유형의 조화로운 앙상블임을 말해준다.
+Excitatory neuron의 층 특이적 취약성은 여러 신경 질환에서 뚜렷하게 나타난다. 자폐스펙트럼장애(ASD) 사후 대뇌 피질의 단일 핵 RNA 시퀀싱 연구에서 같은 수의 핵으로 맞춰 비교했을 때 differentially expressed gene(DEG)이 가장 많은 세포는 제2/3층 excitatory neuron이었고 제4층 excitatory neuron과 microglia(미세아교세포)가 뒤를 이었다 (Velmeshev et al. 2019). 임상적 중증도를 잰 ADI-R 점수와의 상관에서는 제2/3층 뉴런과 microglia의 DEG 변화가 중증도를 가장 잘 예측했다 (Velmeshev et al. 2019). 브로드만 영역 22(BA22, 베르니케 영역을 포함한다)의 ASD 사후 뇌에서는 제4/5층 IT excitatory neuron이 여러 측정에서 영향을 받았고 [RFX3](https://www.genecards.org/cgi-bin/carddisp.pl?gene=RFX3) 결합 모티프의 chromatin accessibility가 여러 세포 유형에서 대조군보다 높았다 (Suresh et al. 2026). 이 BA22 결과는 동료 심사를 거치기 전의 사전공개본(bioRxiv)에 실린 것이다. 알츠하이머병에서는 특정 영역의 excitatory neuron이 선택적으로 줄어든다 (Mathys et al. 2024). 48명의 여섯 뇌 영역에서 얻은 283개 사후 표본을 snRNA-seq으로 분석한 이 연구에서 내후각 피질(entorhinal cortex)의 RELN+ 유형 둘(2층의 RELN+ GPC5+와 3층의 RELN+ COL5A2+)이 알츠하이머병 환자에서 줄어 있었다. 111명의 여섯 뇌 영역(내후각 피질, 해마, 앞쪽 시상, 각회, 중측두 피질, 전전두 피질)에서 얻은 384개 사후 뇌 표본을 snATAC-seq과 snRNA-seq으로 분석한 후성유전체와 전사체 아틀라스에서, 내후각 피질의 [*RELN*](https://www.genecards.org/cgi-bin/carddisp.pl?gene=RELN) 발현 excitatory neuron(RELN+, [COL5A2](https://www.genecards.org/cgi-bin/carddisp.pl?gene=COL5A2)+)은 후기 알츠하이머병에서 다른 excitatory neuron 하위 유형보다 후성유전체 정보가 뚜렷하게 줄어든 취약한 세포 유형으로 확인되었다 (Liu et al. 2025). 이 연구가 말하는 후성유전체 정보는 snATAC-seq으로 잰 chromatin accessibility에서 계산한 값으로 조절 영역의 활성화와 억제 영역의 압축 사이의 균형을 나타낸다. 알츠하이머병이 진행하면 억제 영역이 열리고 활성 영역이 닫혀 이 구분이 흐려진다 (Liu et al. 2025). 해마 CA1 pyramidal cell과 치아이랑(dentate gyrus) granule cell도 뚜렷한 후성유전체 침식(epigenomic erosion)을 보였다. 한편 427명의 전전두 피질을 분석한 다른 연구에서는 병리 정도에 비해 인지 기능이 잘 유지되는 사람의 excitatory neuron에서 [*HES4*](https://www.genecards.org/cgi-bin/carddisp.pl?gene=HES4), [*PDE10A*](https://www.genecards.org/cgi-bin/carddisp.pl?gene=PDE10A), [*RPH3A*](https://www.genecards.org/cgi-bin/carddisp.pl?gene=RPH3A), [*ST6GAL2*](https://www.genecards.org/cgi-bin/carddisp.pl?gene=ST6GAL2), *UST*의 발현이 더 높았다 (Mathys et al. 2023). 뇌 전체 아틀라스의 덴드로그램에서 종뇌(telencephalon)의 excitatory neuron은 한 갈래를 이루고 종뇌의 inhibitory neuron과 간뇌, 중뇌, 후뇌의 뉴런은 다른 갈래를 이룬다 (Siletti et al. 2023; 7장). 중뇌의 TH+ 뉴런이 TH+[SOX6](https://www.genecards.org/cgi-bin/carddisp.pl?gene=SOX6)+, TH+[CALB1](https://www.genecards.org/cgi-bin/carddisp.pl?gene=CALB1)+, TH+[GAD2](https://www.genecards.org/cgi-bin/carddisp.pl?gene=GAD2)+의 세 class로 나뉜다는 결과는 17장에서 다룬다 (Siletti et al. 2023).
 
 
 References
 
-Jorstad, N. L., Close, J., Johansen, N., Yanny, A. M., Barkan, E. R., Travaglini, K. J., ... & Lein, E. S. (2023). Transcriptomic cytoarchitecture reveals principles of human neocortex organization. *Science*, 382(6668), eadf6812. doi:10.1126/science.adf6812
+Alcamo, E. A., Chirivella, L., Dautzenberg, M., Dobreva, G., Fariñas, I., Grosschedl, R., & McConnell, S. K. (2008). Satb2 Regulates Callosal Projection Neuron Identity in the Developing Cerebral Cortex. *Neuron*, 57(3), 364-377. doi:10.1016/j.neuron.2007.12.012
 
-Liu, B., Zhang, Z., Bhatt, D. L., & Bhatt, D. L. (2025). Single-cell multiregion dissection of Alzheimer's disease. *Nature*, 632, 858-868. doi:10.1038/s41586-024-07606-7
+Bakken, T. E., Jorstad, N. L., Hu, Q., Lake, B. B., Tian, W., Kalmbach, B. E., ... & Lein, E. S. (2021). Comparative cellular analysis of motor cortex in human, marmoset and mouse. *Nature*, 598(7879), 111-119. doi:10.1038/s41586-021-03465-8
 
-Siletti, K., Tiklová, K., Speckel, T., Bhatt, D. L., & Bhatt, D. L. (2023). Transcriptomic diversity of cell types across the adult human brain. *Science*, 382(6667), eadd7046. doi:10.1126/science.add7046
+Berg, J., Sorensen, S. A., Ting, J. T., Miller, J. A., Chartrand, T., Buchin, A., ... & Lein, E. S. (2021). Human neocortical expansion involves glutamatergic neuron diversification. *Nature*, 598(7879), 151-158. doi:10.1038/s41586-021-03813-8
 
-Suresh, H., Bhatt, D. L., & Bhatt, D. L. (2026). Molecular dynamics of Brodmann area 22 in autism spectrum disorder. *Nature Neuroscience*. doi:10.1038/s41593-025-01954-3
+Cadwell, C. R., Palasantza, A., Jiang, X., Berens, P., Deng, Q., Yilmaz, M., ... & Tolias, A. S. (2016). Electrophysiological, transcriptomic and morphologic profiling of single neurons using Patch-seq. *Nature Biotechnology*, 34(2), 199-203. doi:10.1038/nbt.3445
 
-Velmeshev, D., Schirmer, L., Jung, D., Haeussler, M., Perez, Y., Mayer, S., ... & Bhatt, D. L. (2019). Single-cell genomics identifies cell type-specific molecular changes in autism. *Science*, 364(6441), 685-689. doi:10.1126/science.aav8130
+Greig, L. C., Woodworth, M. B., Galazo, M. J., Padmanabhan, H., & Macklis, J. D. (2013). Molecular logic of neocortical projection neuron specification, development and diversity. *Nature Reviews Neuroscience*, 14(11), 755-769. doi:10.1038/nrn3586
+
+Jorstad, N. L., Close, J., Johansen, N., Yanny, A. M., Barkan, E. R., Travaglini, K. J., ... & Lein, E. S. (2023). Transcriptomic cytoarchitecture reveals principles of human neocortex organization. *Science*, 382(6667), eadf6812. doi:10.1126/science.adf6812
+
+Leone, D. P., Heavner, W. E., Ferenczi, E. A., Dobreva, G., Huguenard, J. R., Grosschedl, R., & McConnell, S. K. (2015). Satb2 Regulates the Differentiation of Both Callosal and Subcerebral Projection Neurons in the Developing Cerebral Cortex. *Cerebral Cortex*, 25(10), 3406-3419. doi:10.1093/cercor/bhu156
+
+Liu, Z., Zhang, S., James, B. T., Galani, K., Mangan, R. J., Fass, S. B., ... & Kellis, M. (2025). Single-cell multiregion epigenomic rewiring in Alzheimer's disease progression and cognitive resilience. *Cell*, 188(18), 4980-5002.e29. doi:10.1016/j.cell.2025.06.031
+
+Mathys, H., Peng, Z., Boix, C. A., Victor, M. B., Leary, N., Babu, S., ... & Tsai, L. H. (2023). Single-cell atlas reveals correlates of high cognitive function, dementia, and resilience to Alzheimer's disease pathology. *Cell*, 186(20), 4365-4385.e27. doi:10.1016/j.cell.2023.08.039
+
+Mathys, H., Boix, C. A., Akay, L. A., Xia, Z., Davila-Velderrain, J., Ng, A. P., ... & Kellis, M. (2024). Single-cell multiregion dissection of Alzheimer's disease. *Nature*, 632(8026), 858-868. doi:10.1038/s41586-024-07606-7
+
+McKenna, W. L., Ortiz-Londono, C. F., Mathew, T. K., Hoang, K., Katzman, S., & Chen, B. (2015). Mutual regulation between *Satb2* and *Fezf2* promotes subcerebral projection neuron identity in the developing cerebral cortex. *Proceedings of the National Academy of Sciences*, 112(37), 11702-11707. doi:10.1073/pnas.1504144112
+
+Molyneaux, B. J., Arlotta, P., Menezes, J. R. L., & Macklis, J. D. (2007). Neuronal subtype specification in the cerebral cortex. *Nature Reviews Neuroscience*, 8(6), 427-437. doi:10.1038/nrn2151
+
+Rakic, P. (1988). Specification of Cerebral Cortical Areas. *Science*, 241(4862), 170-176. doi:10.1126/science.3291116
+
+Siletti, K., Hodge, R., Mossi Albiach, A., Lee, K. W., Ding, S. L., Hu, L., ... & Linnarsson, S. (2023). Transcriptomic diversity of cell types across the adult human brain. *Science*, 382(6667), eadd7046. doi:10.1126/science.add7046
+
+Suresh, V., Wigdor, E. M., Hao, Y., Leonard, R., Asfouri, J., Griffiths, M., ... & Nowakowski, T. J. (2026). Molecular dynamics of Brodmann Area 22 in development and autism. *bioRxiv* (preprint, not peer reviewed). doi:10.64898/2026.03.31.715694
+
+Tsyporin, J., Tastad, D., Ma, X., Nehme, A., Finn, T., Huebner, L., ... & Chen, B. (2021). Transcriptional repression by FEZF2 restricts alternative identities of cortical projection neurons. *Cell Reports*, 35(12), 109269. doi:10.1016/j.celrep.2021.109269
+
+Velmeshev, D., Schirmer, L., Jung, D., Haeussler, M., Perez, Y., Mayer, S., ... & Kriegstein, A. R. (2019). Single-cell genomics identifies cell type–specific molecular changes in autism. *Science*, 364(6441), 685-689. doi:10.1126/science.aav8130
 
 
 ---
 
 > **주요 용어 안내**
 >
-> **흥분성 뉴런(excitatory neuron)**: 글루탐산(glutamate)을 신경전달물질로 사용하여 다음 뉴런을 활성화시키는 세포. 대뇌 피질 뉴런의 약 80%를 차지하며, 피질의 각 층마다 서로 다른 아형이 존재한다.
+> **Excitatory neuron(흥분성 뉴런)**: 글루타메이트(glutamate)를 신경전달물질로 사용하여 다음 뉴런을 활성화시키는 세포. 사람 대뇌 피질의 대부분 영역에서 inhibitory neuron의 약 두 배이며 피질의 각 층마다 서로 다른 아형이 존재한다.
 >
-> **IT 뉴런(intratelencephalic neuron)**: 대뇌 반구 안에서 같은 쪽 또는 반대쪽 피질로 축삭을 보내는 흥분성 뉴런. 피질 뉴런 중 가장 다수를 차지한다. ET(extratelencephalic) 뉴런은 뇌간이나 척수로 투사하고, CT(corticothalamic) 뉴런은 시상으로 투사한다.
+> **IT 뉴런(intratelencephalic neuron)**: 대뇌 반구 안에서 같은 쪽 또는 반대쪽 피질로 축삭을 보내는 excitatory neuron. ET(extratelencephalic) 뉴런은 뇌간이나 척수로 투사하고 CT(corticothalamic) 뉴런은 시상으로 투사한다.
 >
-> **FEZF2/SATB2 분자 스위치**: 심층 뉴런과 상층 뉴런의 운명을 결정하는 두 전사인자. FEZF2가 높으면 심층(5/6층) 뉴런이, SATB2가 높으면 상층(2/3층) 뉴런이 된다. 두 전사인자가 서로를 억제하여 양자택일을 강제한다.
+> **FEZF2, BCL11B, SATB2의 조절 관계**: 투사 운명을 정하는 전사인자의 관계로 주로 마우스에서 밝혀졌다. *Fezf2*는 피질하 투사 뉴런에서 높게 발현되어 그 정체성을 정하고 *Bcl11b*(Ctip2)는 그 하류에서 축삭이 척수까지 자라게 한다. *Satb2*는 층과 관계없이 뇌량 투사 뉴런에서 높게 발현되어 *Bcl11b*를 직접 억제하지만 *Fezf2*의 전사를 켜기도 하며 피질하 투사 뉴런의 발달 초기에도 필요하다.
 >
-> **후성유전체 침식(epigenomic erosion)**: 질환이 진행되면서 세포의 후성유전적 표지가 점진적으로 소실되는 현상. 알츠하이머병에서 특정 흥분성 뉴런이 후성유전체 정보를 잃어가는 것이 이에 해당한다.
+> **후성유전체 침식(epigenomic erosion)**: 질환이 진행되면서 chromatin accessibility로 계산한 세포의 후성유전체 정보가 점진적으로 줄어드는 현상. 알츠하이머병에서 특정 excitatory neuron이 후성유전체 정보를 잃어가는 것이 이에 해당한다.

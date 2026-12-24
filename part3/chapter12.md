@@ -1,56 +1,72 @@
-# Chapter 12. 성상세포
+# Chapter 12. Astrocyte
 
-성상세포(astrocyte)는 인간 뇌 세포의 절반 가까이를 차지하는 가장 풍부한 세포 유형이다. 이 세포들은 시냅스를 형성하고 가지치기하며, 뇌의 대사를 지원하고, 혈관과 신경을 연결하는 능동적인 기능을 수행한다. 단일 세포 유전체학이 성상세포를 두고 던진 가장 중요한 메시지 중 하나는, 이 세포들이 뇌 영역에 따라 깊이 다른 분자적 정체성을 타고난다는 것이다. 텔렌세팔론의 성상세포와 소뇌의 성상세포, 뇌간의 성상세포는 같은 이름을 달고 있지만 발달 과정에서 이미 서로 다른 유전자 프로그램을 획득하며, 그 차이는 성체까지 유지된다. 이 지역 정체성이 성상세포의 발달과 기능을 이해하는 출발점이다.
-
-
-# 성상세포: 지역 정체성을 타고난 세포
-
-성상세포는 인간 뇌 세포의 약 절반을 차지하며, 발달, 노화, 질환에 따라 다양한 상태를 보인다. 성상세포의 지역적 다양성은 태아기 발달 과정에서 이미 결정된다. Braun et al. (2023)의 임신 초기 인간 전뇌를 분석한 아틀라스는 44개의 글리아모세포(glioblast) 클러스터를 발견하였고, 이들이 강한 지역 특이적 정체성을 지닌다는 것을 보여주었다. 텔렌세팔론의 글리아모세포는 EMX1과 FOXG1을 발현하고, 간뇌와 시상의 글리아모세포는 BARHL2와 FEZF1을 발현하며, 중뇌는 EN1을, 뇌간은 각 부위별 HOX 유전자를 발현한다. 이 지역 특이적 글리아모세포들이 AQP4와 [GJA1](https://www.genecards.org/cgi-bin/carddisp.pl?gene=GJA1)(connexin-43)을 발현하기 시작하면 전-성상세포(pre-astrocyte)가 된다. 중뇌와 간뇌의 전-성상세포는 임신 8주 전후에 등장하지만, 텔렌세팔론(대뇌 피질)의 전-성상세포는 임신 14주 이후에야 나타난다. 이 후-전방(posterior-to-anterior) 성숙 기울기는 신경 생성에서도 관찰되는 패턴으로, 뇌의 발달이 뒤에서 앞으로 순차적으로 진행된다는 일반적인 원칙의 반영이다.
-
-성상세포의 지역 정체성이 얼마나 깊이 새겨지는지를 보여주는 가장 직접적인 증거는 Allen et al. (2023)의 운명 지도(fate mapping) 연구에서 나왔다. 이 연구는 방사 글리아의 하위 유형이 성체 성상세포의 형태적 아형을 결정한다는 것을 524개의 클론 표지 세포를 추적하여 보여주었다. 뇌실대 유래인 tRG(CRYAB+)에서 비롯된 성상세포는 피질판(cortical plate)의 회색질에 위치하는 '밀집 구형(dense bulbous)' 형태의 원형질 성상세포가 되고, 외측 뇌실하대 유래인 oRG([HOPX](https://www.genecards.org/cgi-bin/carddisp.pl?gene=HOPX)+)에서 비롯된 성상세포는 백질에 위치하는 '밀집 매끈(dense smooth)' 형태의 섬유성 성상세포가 된다. 성체 인간 성상세포의 패치-seq(patch-seq) 분석은 이 분자적 차이가 성체까지 유지된다는 것을 확인했다. 또한 tRG 유래 성상세포에서 발현되는 유전자들([ITGB4](https://www.genecards.org/cgi-bin/carddisp.pl?gene=ITGB4), [TMEM158](https://www.genecards.org/cgi-bin/carddisp.pl?gene=TMEM158), [MGMT](https://www.genecards.org/cgi-bin/carddisp.pl?gene=MGMT), [CELSR1](https://www.genecards.org/cgi-bin/carddisp.pl?gene=CELSR1))은 교아세포종(glioblastoma) 침윤 유전자들과 겹친다. 발달 과정에서 정상적으로 형성되는 성상세포 유형이, 가장 공격적인 뇌 종양의 분자적 특징을 일부 공유한다는 이 발견은, 종양 생물학을 발달 생물학의 관점에서 재해석할 필요성을 제기한다.
-
-성상세포의 기능은 크게 세 가지로 나눌 수 있다. 첫째, 시냅스 조절이다. 성상세포는 글루타메이트 흡수 수송체인 EAAT1([SLC1A3](https://www.genecards.org/cgi-bin/carddisp.pl?gene=SLC1A3))과 EAAT2([SLC1A2](https://www.genecards.org/cgi-bin/carddisp.pl?gene=SLC1A2))를 통해 시냅스 간극의 글루타메이트를 빠르게 제거하여 흥분 독성(excitotoxicity)을 방지한다. 흥분 독성이란 글루타메이트가 지나치게 오래 시냅스에 머물면서 수용 뉴런을 과도하게 자극해 죽이는 현상인데, 성상세포가 청소부처럼 이를 재빨리 치우지 않으면 뇌졸중이나 신경 손상 시 광범위한 뉴런 사망이 일어난다. 또한 Chrdl1 같은 인자를 분비하여 AMPA 수용체의 아형 전환(GluA2가 없는 형태에서 있는 형태로)을 촉진하고 시냅스 가소성을 조절한다 (Baldwin & Eroglu 2018). 성상세포가 미성숙할수록 시냅토솜(synaptosome) 포식 활동이 활발하고, 성숙할수록 [SPARCL1](https://www.genecards.org/cgi-bin/carddisp.pl?gene=SPARCL1) 같은 시냅스 형성 인자의 분비가 활발해진다 (Sloan et al. 2017). 인간 대뇌 피질 스피어로이드(spheroid)를 20개월에 걸쳐 추적한 Sloan et al. (2017) 연구는, 성상세포가 완전히 성숙하기까지 매우 긴 시간이 걸린다는 것을 보여주었다. 약 250일 시점이 지나야 성숙 프로그램이 태아 프로그램을 앞서기 시작하고, 590일이 지나도 1차 성체 성상세포와는 여전히 구별된다. 다른 동물의 성상세포가 몇 주 만에 성숙하는 것과 달리, 인간 성상세포는 1~2년에 걸쳐 천천히 성숙한다. 이 긴 성숙 시간이 인간의 뇌를 그토록 유연하고 학습 능력이 뛰어나게 만드는 이유 중 하나일 수 있다.
+Astrocyte(성상세포)는 글리아의 한 종류다. 인간 뇌에서 글리아의 수는 뉴런보다 조금 적거나 비슷하고, 세포 수를 센 여러 연구에서 대뇌 피질 회색질을 포함한 여러 영역의 글리아 가운데 가장 많은 것은 oligodendrocyte(희소돌기세포, 45~75%)이며 astrocyte는 19~40%다 (von Bartheld et al. 2016). Astrocyte는 시냅스의 형성과 제거, 기능을 조절하고 대사를 지원하며, 돌기를 뻗어 혈관과 뉴런에 함께 닿는다 (Allen & Lyons 2018). 단일 세포 자료에서 astrocyte는 뇌 영역에 따라 분자 정체성이 뚜렷하게 달랐고, 성인 인간 뇌의 astrocyte는 종뇌(telencephalon)형과 비종뇌형으로 나뉜다 (Siletti et al. 2023). 영역에 따른 차이는 임신 초기의 glioblast(글리아모세포)와 pre-astrocyte에서 이미 보인다 (Braun et al. 2023). 이 영역 정체성이 astrocyte의 발달과 기능을 이해하는 출발점이다.
 
 
-# 노화와 질환에서의 성상세포
+# Astrocyte의 영역 정체성
 
-노화와 알츠하이머 질환에서 성상세포는 독특한 이중 위상(biphasic) 활성화 과정을 거친다. Liu et al. (2025)의 384개 사후 조직, 6개 뇌 영역 후성유전체 아틀라스는 '성상세포 소진(exhaustion)'의 분자적 토대를 규명했다. 비질환 상태의 항상성(homeostatic) 성상세포에서 초기 알츠하이머 질환(earlyAD)으로 전환될 때 성상세포는 오히려 후성유전체 정체성을 강화하고 더 특이적인 크로마틴 프로필을 갖게 된다. 마치 위기 상황에서 처음엔 더 집중하고 긴장하는 것처럼, 초기 병리에 성상세포가 오히려 정체성을 강화하며 맞서는 것이다. 그러나 후기 알츠하이머 질환(lateAD)에서는 정반대로 후성유전체 정체성이 급격히 감소하면서 'Ast [DCLK1](https://www.genecards.org/cgi-bin/carddisp.pl?gene=DCLK1)'이라 불리는 소진된 상태가 된다. 이 후성유전체 침식은 내후각 피질과 해마에서 가장 먼저, 가장 심하게 나타나고 전두엽과 두정 피질로 나중에 확산되는데, 이는 알츠하이머 병리가 확산되는 브라크(Braak) 병기와 정확히 일치한다. APOE4 동형접합체 개체에서 침식이 가장 심하고, 이형접합체는 중간, 비보유자는 가장 낮다. PRC2([EZH2](https://www.genecards.org/cgi-bin/carddisp.pl?gene=EZH2)/[EED](https://www.genecards.org/cgi-bin/carddisp.pl?gene=EED)/[SUZ12](https://www.genecards.org/cgi-bin/carddisp.pl?gene=SUZ12)) 억압성 크로마틴 복합체의 약화가 이 소진의 핵심 분자 메커니즘으로 제시되었다.
+Astrocyte는 발달, 노화, 질환에 따라 여러 상태를 보이며, 영역별 차이는 태아기에 이미 나타난다. 수정 후 5~14주(PCW)의 인간 뇌 전체를 분석한 아틀라스에서 [*BCAN*](https://www.genecards.org/cgi-bin/carddisp.pl?gene=BCAN)과 [*TNC*](https://www.genecards.org/cgi-bin/carddisp.pl?gene=TNC)를 함께 발현하는 glioblast는 44개 클러스터로 나뉘었고, 이들의 차이는 발달 시기보다 뇌 영역에 따라 컸다 (Braun et al. 2023). 클러스터마다 발현하는 마커로 자리를 추정하면, 종뇌의 glioblast는 등쪽이 [*EMX1*](https://www.genecards.org/cgi-bin/carddisp.pl?gene=EMX1)을, 배쪽이 [*DLX2*](https://www.genecards.org/cgi-bin/carddisp.pl?gene=DLX2)를 발현했고, 간뇌에서는 시상(p2)의 glioblast가 [*BARHL2*](https://www.genecards.org/cgi-bin/carddisp.pl?gene=BARHL2)를, 시상앞(prethalamus, p3)의 glioblast가 [*FEZF1*](https://www.genecards.org/cgi-bin/carddisp.pl?gene=FEZF1)을, 시상하부의 glioblast가 [*SIX3*](https://www.genecards.org/cgi-bin/carddisp.pl?gene=SIX3)를 발현했다. 중뇌의 glioblast는 [*EN1*](https://www.genecards.org/cgi-bin/carddisp.pl?gene=EN1)을, 후뇌에서는 소뇌 뇌실대의 glioblast가 [*PTF1A*](https://www.genecards.org/cgi-bin/carddisp.pl?gene=PTF1A)를, rhombic lip(마름입술)의 glioblast가 [*ATOH1*](https://www.genecards.org/cgi-bin/carddisp.pl?gene=ATOH1)을 발현했다. 이 영역 특이적 glioblast가 [*AQP4*](https://www.genecards.org/cgi-bin/carddisp.pl?gene=AQP4)와 [*GJA1*](https://www.genecards.org/cgi-bin/carddisp.pl?gene=GJA1)(connexin-43)을 발현하기 시작하면 pre-astrocyte가 된다. Pre-astrocyte는 간뇌, 중뇌, 후뇌에서 나타났고, 종뇌에서는 표본의 마지막 시기인 수정 후 14주까지 보이지 않아 그 뒤에 생길 것으로 추정되었다. [*EGFR*](https://www.genecards.org/cgi-bin/carddisp.pl?gene=EGFR)과 [*DLL3*](https://www.genecards.org/cgi-bin/carddisp.pl?gene=DLL3)를 발현하는 pre-OPC는 pre-astrocyte보다 늦게, 적은 수로 나타났다. Glioblast는 모든 유형이 후뇌에서 먼저 나타났고 중뇌, 전뇌(종뇌와 간뇌)가 뒤를 이었다. Glioblast가 radial glia보다 많아진 시점은 후뇌에서 수정 후 약 7.5주, 중뇌에서 약 9.5주, 전뇌에서 약 10.5주였다. Oligodendrocyte precursor cell(OPC, 희소돌기세포 전구세포)도 영역 정체성을 가졌다. 전뇌, 중뇌, 후뇌의 OPC는 서로 다른 유전자를 발현했고, 그 가운데에는 영역 패턴 형성 유전자인 [*FOXG1*](https://www.genecards.org/cgi-bin/carddisp.pl?gene=FOXG1)(전뇌), *EN1*(중뇌), [*HOXD3*](https://www.genecards.org/cgi-bin/carddisp.pl?gene=HOXD3)(후뇌)가 있었으며, 분열 중인 OPC도 전뇌형과 후뇌형으로 나뉘어 영역 정체성은 OPC가 분열을 멈추기 전에 이미 정해져 있었다 (Braun et al. 2023).
+
+같은 피질 안에서도 astrocyte는 어느 전구세포 자리에서 태어났는지에 따라 자리와 모양이 달랐다 (Allen et al. 2022). 이 연구는 임신 18~23주(GW) 태아 피질 절편을 배양하면서 뇌실대(ventricular zone, VZ)나 바깥쪽 뇌실하대(outer subventricular zone, SZo)에 GFP를 내는 바이러스를 넣어 그 자리의 세포를 표지했고, 8~12일 뒤 GW20~23 절편에서 글리아 모양의 세포 524개를 골라 형태를 분류했다. 이 시기의 VZ에는 [*CRYAB*](https://www.genecards.org/cgi-bin/carddisp.pl?gene=CRYAB)+ truncated radial glia(tRG)가, SZo에는 [*HOPX*](https://www.genecards.org/cgi-bin/carddisp.pl?gene=HOPX)+ outer radial glia(oRG, 바깥쪽 방사 글리아)가 있지만(9장), 바이러스는 그 자리의 여러 전구세포를 함께 표지했다. 일차 돌기가 빽빽하고 큰 혹(varicosity)이 많은 dense bulbous astrocyte는 모두 VZ 표지에서 나왔고 70 ± 12%가 피질판(cortical plate, CP)에 있었다. 일차 돌기가 빽빽하고 혹이 적은 dense smooth astrocyte는 82 ± 13%가 SZo 표지에서 나왔고 78 ± 10%가 뇌실하대(SVZ)에 남았다. 저자들은 SZo의 전구세포가 백질 astrocyte를, VZ의 전구세포가 더 바깥쪽의 회색질 astrocyte를 만든다고 해석했다. 배양 절편의 두 형태 astrocyte를 Patch-seq(10장)로 분석해 445개 유전자의 발현 차이를 찾았고, 그 가운데 dense bulbous의 [*ITGB4*](https://www.genecards.org/cgi-bin/carddisp.pl?gene=ITGB4)와 dense smooth의 [*ANGPTL4*](https://www.genecards.org/cgi-bin/carddisp.pl?gene=ANGPTL4)는 이미 발표된 태아와 성인 피질의 단일 세포 자료에서도 astrocyte에 많았다. Dense bulbous astrocyte에 많은 유전자 가운데 *ITGB4*, [*TMEM158*](https://www.genecards.org/cgi-bin/carddisp.pl?gene=TMEM158), [*MGMT*](https://www.genecards.org/cgi-bin/carddisp.pl?gene=MGMT), [*CELSR1*](https://www.genecards.org/cgi-bin/carddisp.pl?gene=CELSR1)은 교모세포종(glioblastoma) 세포의 증식과 침윤에 관여한다고 보고된 유전자다.
+
+Astrocyte가 하는 일은 도입에서 말한 시냅스 조절, 대사 지원, 혈관과 뉴런의 연결이다(혈관 쪽은 15장). 시냅스에서 astrocyte는 글루타메이트 흡수 수송체인 EAAT1([*SLC1A3*](https://www.genecards.org/cgi-bin/carddisp.pl?gene=SLC1A3))과 EAAT2([*SLC1A2*](https://www.genecards.org/cgi-bin/carddisp.pl?gene=SLC1A2))를 통해 시냅스 간극의 글루타메이트를 빠르게 제거하여 흥분 독성(excitotoxicity)을 방지한다 (Bergles & Jahr 1997; Allen & Eroglu 2017). 흥분 독성이란 글루타메이트가 시냅스 밖에 쌓여 뉴런을 지나치게 자극하고 손상시키는 현상이다 (Allen & Eroglu 2017). 설치류에서 EAAT1과 EAAT2에 해당하는 GLAST나 GLT-1이 줄거나 없으면 뇌척수액의 글루타메이트가 높아지고 허혈 손상에 더 취약해진다 (Bergles & Jahr 1997). 마우스에서 astrocyte가 분비하는 Chrdl1은 시냅스의 AMPA 수용체를 GluA2가 없는 형태에서 GluA2가 있는 형태로 바꾸어 시냅스를 성숙시키고 가소성을 제한한다 (Blanco-Suarez et al. 2018; Baldwin & Eroglu 2018). 인간 astrocyte의 성숙은 만능줄기세포에서 만든 human cortical spheroid(hCS)를 최대 590일(약 20개월) 배양한 실험에서 아주 천천히 진행되었다 (Sloan et al. 2017). 이 실험에서 astrocyte가 미성숙할수록 시냅토솜(synaptosome) 포식 활동이 활발했고, 시냅스 형성을 돕는 능력은 배양 172일에서 495일 사이의 astrocyte에서 비슷했다. 태아와 성인 astrocyte 사이에는 수천 개 유전자의 발현이 다르고, 그 가운데에는 시냅스 형성에 관여하는 [*SPARCL1*](https://www.genecards.org/cgi-bin/carddisp.pl?gene=SPARCL1)이 있다. 약 250일이 지나야 성숙 프로그램이 태아 프로그램을 앞서기 시작했고, 590일이 지나도 사람 뇌에서 바로 정제한 성인 astrocyte와는 구별되었다. 마우스의 astrocyte는 생후 약 10일이면 성숙하며 분열을 멈추지만, 인간 astrocyte가 만들어지는 기간은 생후 처음 몇 해까지 이어진다 (Sloan et al. 2017).
+
+
+# 알츠하이머병의 astrocyte
+
+알츠하이머병에서 astrocyte의 후성유전체 정보는 활성화 초기에 늘었다가 뒤에 줄어드는 두 단계 변화를 보인다. 111명에게서 얻은 384개 사후 뇌 표본(6개 영역)의 단일 세포 후성유전체와 전사체 아틀라스는 알츠하이머병에서 활성화된 글리아가 소진(exhaustion) 상태로 가는 과정을 후성유전체 정보의 변화로 기술했다 (Liu et al. 2025). 항상성(homeostatic) 상태의 astrocyte가 활성화되기 시작하면 후성유전체 정보가 늘어 정체성이 더 뚜렷해진다. 그러나 후기 알츠하이머병(lateAD)에서는 활성화 점수가 높은 astrocyte 아형인 Ast [*DCLK1*](https://www.genecards.org/cgi-bin/carddisp.pl?gene=DCLK1)의 후성유전체 정보가 크게 줄었다. 같은 아틀라스에서 여러 세포 유형을 함께 보면 lateAD의 후성유전체 정보 감소는 신피질보다 내후각 피질과 해마에서 뚜렷했고, 저자들은 이 차이가 알츠하이머병 병리가 영역별로 진행하는 순서와 맞는다고 보았다. 이 감소가 두드러진 세포는 oligodendrocyte, OPC, microglia(미세아교세포)와 내후각 피질과 해마의 excitatory neuron(흥분성 뉴런) 아형이었다. *APOE* genotype에 따른 차이는 microglia에서 보고되었는데, *APOE4* 동형접합체에서 후성유전체 침식(erosion)이 가장 심했고 이형접합체, 비보유자가 뒤를 이었다(13장). 후성유전체 정보가 낮은 세포에서 발현이 높은 유전자에는 Polycomb 억압 복합체(PRC1/2: [EZH2](https://www.genecards.org/cgi-bin/carddisp.pl?gene=EZH2)/[EED](https://www.genecards.org/cgi-bin/carddisp.pl?gene=EED)/[SUZ12](https://www.genecards.org/cgi-bin/carddisp.pl?gene=SUZ12))의 표적이 많았고, 저자들은 Polycomb 억제가 인지 기능을 지키는 쪽으로 작용한다고 보았다.
 
 
 # 발달 중 신경 생성에서 글리아 생성으로의 전환
 
-성상세포는 발달 과정에서 하나의 중요한 전환점 이후에 본격적으로 만들어진다. 바로 신경 생성에서 글리아 생성으로의 전환(neurogenic-to-gliogenic switch)이다. 임신 약 20주를 전후로 피질 전구세포들이 뉴런을 만들던 것에서 성상세포와 다른 글리아 세포들을 만드는 것으로 전환된다. 이 전환은 La Manno et al. (2021)이 마우스 발달 뇌에서 정량화한 결과 7,000개 이상의 유전자가 차별적으로 발현되는 거대한 전사체 재프로그래밍이다. 거의 세포 전체의 분자적 정체성이 변한다는 뜻이다.
-
-이 전환을 제어하는 핵심 인자로는 [NFIA](https://www.genecards.org/cgi-bin/carddisp.pl?gene=NFIA), [NFIB](https://www.genecards.org/cgi-bin/carddisp.pl?gene=NFIB) 같은 NFI 계열 전사 인자들이 있으며, 이들이 성상세포 유전자 프로그램을 활성화한다. 전사 인자란 특정 유전자들의 스위치를 켜거나 끄는 단백질로, NFI 인자들은 "이제 뉴런 말고 성상세포를 만들 시간이야"라는 신호를 전구세포 전체에 일제히 보내는 총지휘자 역할을 한다. Wang et al. (2025)은 이 전환 시점에 세 가지 세포 유형, 즉 GABA성 뉴런, OPC, 성상세포를 모두 만들 수 있는 삼잠재성 중간 전구세포(tripotential IPC, Tri-IPC)가 존재한다는 것을 발견했다. 이 Tri-IPC는 전사체 프로파일이 교아세포종(glioblastoma) 세포와 유사하여, 뇌 종양이 이 발달적 전환 상태를 재활성화하거나 이 상태에 머무는 것일 수 있다는 가설을 낳았다. 성상세포, 미세아교세포, 희소돌기세포는 서로 독립적인 세포 유형이지만, 발달 중에 그리고 질환 상황에서 긴밀하게 소통한다. Jin et al. (2025)은 인간 신경교가 인간 뇌 발달 단계와 일치하는 다양한 발달 집단을 형성하며, 뉴런과 성상세포 사이에 NRXN-[NLGN3](https://www.genecards.org/cgi-bin/carddisp.pl?gene=NLGN3) 신호 전달이 작동한다는 것을 키메라 뇌 실험으로 보여주었다. 이 세포들이 서로 소통하는 분자적 언어를 이해하지 않고서는, 뇌 발달과 질환의 전체 그림을 볼 수 없다.
+Astrocyte는 신경 생성에서 글리아 생성으로의 전환(neurogenic-to-gliogenic switch) 뒤에 본격적으로 만들어진다. 인간 신피질의 radial glia(방사 글리아)는 임신 18주에서 26주(GW) 사이에 뉴런을 만들던 것에서 astrocyte와 oligodendrocyte 계통 세포를 만드는 것으로 서서히 바뀐다 (Wang et al. 2025). 마우스 발달 뇌에서는 이 전환이 배아 12일에서 16일(E12~E16) 사이에 일어났고, 뉴런을 만드는 radial glia와 glioblast 사이에 6,000개가 넘는 유전자의 발현이 달랐다 (La Manno et al. 2021). 전사인자는 특정 유전자의 스위치를 켜거나 끄는 단백질이다. 닭과 마우스의 배아 척수에서 NFI 계열 전사인자인 [*NFIA*](https://www.genecards.org/cgi-bin/carddisp.pl?gene=NFIA)와 [*NFIB*](https://www.genecards.org/cgi-bin/carddisp.pl?gene=NFIB)는 전구세포가 글리아 운명을 갖는 데 필요하고 충분했다 (Deneen et al. 2006). 인간 만능줄기세포에서 만든 신경 줄기세포에서도 *NFIA*를 잠시 발현시키면 5일 안에 글리아를 만들 수 있는 상태가 되었다 (Tchieu et al. 2019). 이 시기의 인간 피질에는 inhibitory neuron(억제성 뉴런), OPC, astrocyte를 모두 만드는 tripotential intermediate progenitor cell(Tri-IPC)이 있고, 교모세포종 악성 세포의 절반 이상이 전사체에서 Tri-IPC와 닮았다 (Wang et al. 2025, 6장). 발달 중의 글리아는 뉴런이나 다른 글리아와 신호를 주고받는다. 인간 만능줄기세포에서 만든 신경 전구세포와 대식세포 전구세포를 갓 태어난 마우스의 뇌에 함께 이식한 키메라 뇌에서 인간 astroglia는 인간 뇌와 닮은 발달 단계를 거쳤고, 세포 간 신호 분석은 뉴런과 astrocyte 사이의 NRXN-[NLGN3](https://www.genecards.org/cgi-bin/carddisp.pl?gene=NLGN3) 신호와 microglia와 astroglia 사이의 신호를 가리켰다 (Jin et al. 2025).
 
 
 References
 
-Allen, N. J., Bhatt, D. L., & Bhatt, D. L. (2023). Fate mapping of neural stem cells reveals the origin of astrocyte diversity in the human brain. *Nature Neuroscience*. doi:10.1038/s41593-023-01461-7
+Allen, D. E., Donohue, K. C., Cadwell, C. R., Shin, D., Keefe, M. G., Sohal, V. S., & Nowakowski, T. J. (2022). Fate mapping of neural stem cell niches reveals distinct origins of human cortical astrocytes. *Science*, 376(6600), 1441-1446. doi:10.1126/science.abm5224
 
-Baldwin, K. T., & Eroglu, C. (2018). Astrocytes coordinate synapse development through the multifunctional protein SPARC. *Trends in Neurosciences*, 41(8), 500-512. doi:10.1016/j.tins.2018.04.003
+Allen, N. J., & Eroglu, C. (2017). Cell biology of astrocyte-synapse interactions. *Neuron*, 96(3), 697-708. doi:10.1016/j.neuron.2017.09.056
 
-Braun, E., Danan-Gotthold, M., & Bhatt, D. L. (2023). Comprehensive cell atlas of the first-trimester developing human brain. *Science*, 382(6668), eadf1226. doi:10.1126/science.adf1226
+Allen, N. J., & Lyons, D. A. (2018). Glia as architects of central nervous system formation and function. *Science*, 362(6411), 181-185. doi:10.1126/science.aat0473
 
-Jin, M., Bhatt, D. L., & Bhatt, D. L. (2025). Chimeric brain reveals glial-neuronal interaction in human neurodevelopment via NRXN-NLGN3. *Nature*. doi:10.1038/s41586-025-00000-0
+Baldwin, K. T., & Eroglu, C. (2018). Astrocytes "Chordinate" synapse maturation and plasticity. *Neuron*, 100(5), 1010-1012. doi:10.1016/j.neuron.2018.11.027
 
-Liu, B., Zhang, Z., Bhatt, D. L., & Bhatt, D. L. (2025). Single-cell multiregion dissection of Alzheimer's disease. *Nature*, 632, 858-868. doi:10.1038/s41586-024-07606-7
+Bergles, D. E., & Jahr, C. E. (1997). Synaptic activation of glutamate transporters in hippocampal astrocytes. *Neuron*, 19(6), 1297-1308. doi:10.1016/S0896-6273(00)80420-1
 
-Sloan, S. A., Bhatt, D. L., & Bhatt, D. L. (2017). Human astrocyte maturation captured in 3D cerebral cortical spheroids derived from pluripotent stem cells. *Neuron*, 95(4), 779-790. doi:10.1016/j.neuron.2017.07.035
+Blanco-Suarez, E., Liu, T.-F., Kopelevich, A., & Allen, N. J. (2018). Astrocyte-secreted chordin-like 1 drives synapse maturation and limits plasticity by increasing synaptic GluA2 AMPA receptors. *Neuron*, 100(5), 1116-1132. doi:10.1016/j.neuron.2018.09.043
 
-Wang, L., Bhatt, D. L., & Bhatt, D. L. (2025). Molecular and cellular dynamics of the developing human neocortex at single-cell resolution. *Science*. doi:10.1126/science.adg3754
+Braun, E., Danan-Gotthold, M., Borm, L. E., Lee, K. W., Vinsland, E., Lönnerberg, P., ... & Linnarsson, S. (2023). Comprehensive cell atlas of the first-trimester developing human brain. *Science*, 382(6667), eadf1226. doi:10.1126/science.adf1226
+
+Deneen, B., Ho, R., Lukaszewicz, A., Hochstim, C. J., Gronostajski, R. M., & Anderson, D. J. (2006). The transcription factor NFIA controls the onset of gliogenesis in the developing spinal cord. *Neuron*, 52(6), 953-968. doi:10.1016/j.neuron.2006.11.019
+
+Jin, M., Ma, Z., Zhang, H., Dang, R., Papetti, A. V., Stillitano, A. C., ... & Jiang, P. (2025). Chimeric brain models to study human glial-neuronal and macroglial-microglial interactions. *Cell Reports*, 45(1), 116794. doi:10.1016/j.celrep.2025.116794
+
+La Manno, G., Siletti, K., Furlan, A., Gyllborg, D., Vinsland, E., Mossi Albiach, A., ... & Linnarsson, S. (2021). Molecular architecture of the developing mouse brain. *Nature*, 596(7870), 92-96. doi:10.1038/s41586-021-03775-x
+
+Liu, Z., Zhang, S., James, B. T., Galani, K., Mangan, R. J., Fass, S. B., ... & Kellis, M. (2025). Single-cell multiregion epigenomic rewiring in Alzheimer's disease progression and cognitive resilience. *Cell*, 188(18), 4980-5002. doi:10.1016/j.cell.2025.06.031
+
+Siletti, K., Hodge, R., Mossi Albiach, A., Lee, K. W., Ding, S.-L., Hu, L., ... & Linnarsson, S. (2023). Transcriptomic diversity of cell types across the adult human brain. *Science*, 382(6667), eadd7046. doi:10.1126/science.add7046
+
+Sloan, S. A., Darmanis, S., Huber, N., Khan, T. A., Birey, F., Caneda, C., ... & Paşca, S. P. (2017). Human astrocyte maturation captured in 3D cerebral cortical spheroids derived from pluripotent stem cells. *Neuron*, 95(4), 779-790. doi:10.1016/j.neuron.2017.07.035
+
+Tchieu, J., Calder, E. L., Guttikonda, S. R., Gutzwiller, E. M., Aromolaran, K. A., Steinbeck, J. A., Goldstein, P. A., & Studer, L. (2019). NFIA is a gliogenic switch enabling rapid derivation of functional human astrocytes from pluripotent stem cells. *Nature Biotechnology*, 37(3), 267-275. doi:10.1038/s41587-019-0035-0
+
+von Bartheld, C. S., Bahney, J., & Herculano-Houzel, S. (2016). The search for true numbers of neurons and glial cells in the human brain: A review of 150 years of cell counting. *Journal of Comparative Neurology*, 524(18), 3865-3895. doi:10.1002/cne.24040
+
+Wang, L., Wang, C., Moriano, J. A., Chen, S., Zuo, G., Cebrián-Silla, A., ... & Kriegstein, A. R. (2025). Molecular and cellular dynamics of the developing human neocortex. *Nature*, 647(8088), 169-178. doi:10.1038/s41586-024-08351-7
 
 
 ---
 
 > **주요 용어 안내**
 >
-> **성상세포(astrocyte)**: 뉴런 주변을 감싸며 영양을 공급하고, 시냅스 사이의 신경전달물질 농도를 조절하며, 뇌-혈관 장벽의 유지에 참여하는 교세포. 뇌 세포의 약 절반을 차지한다.
+> **Astrocyte(성상세포)**: 뉴런 주변을 감싸며 영양을 공급하고, 시냅스 사이의 신경전달물질 농도를 조절하며, 말단발(endfoot)로 혈관을 감싸는 글리아(15장).
 >
-> **글리아모세포(glioblast)**: 방사 글리아에서 분화하여 성상세포나 희소돌기세포로 발달하는 중간 단계의 전구세포. 태어난 뇌 영역에 따라 서로 다른 분자적 정체성을 가진다.
+> **Glioblast(글리아모세포)**: Radial glia에서 분화하여 astrocyte나 OPC로 발달하는 중간 단계의 전구세포. 태어난 뇌 영역에 따라 서로 다른 분자적 정체성을 가진다.
 >
-> **항상성(homeostasis)**: 생물체가 내부 환경을 일정하게 유지하는 능력. 성상세포는 뉴런 주변의 이온 농도, 신경전달물질 수준, pH를 조절하여 뇌의 항상성을 유지한다.
+> **항상성(homeostasis)**: 생물체가 내부 환경을 일정하게 유지하는 능력. Astrocyte는 시냅스 주변의 신경전달물질과 칼륨 이온 같은 이온의 농도를 조절하여 뇌의 항상성을 유지한다.
 >
-> **반응성 성상세포(reactive astrocyte)**: 손상이나 질환에 반응하여 유전자 발현 프로그램이 변한 성상세포. GFAP 발현이 증가하고 형태가 변하며, 염증 신호를 분비한다.
+> **반응성 astrocyte(reactive astrocyte)**: 중추신경계의 손상, 질환, 감염에 반응해 형태, 분자, 기능이 바뀐 astrocyte. GFAP 증가는 강한 징후이지만 반응성을 판정하는 절대 기준은 아니다.
 >
-> **신경교세포발생(gliogenesis)**: 신경 전구세포에서 교세포(성상세포, 희소돌기세포)가 만들어지는 과정. 뇌 발달의 후반부에 주로 일어나며, 신경 생성(neurogenesis)에서 전환되는 시점이 중요하다.
+> **글리아 생성(gliogenesis)**: 신경 전구세포에서 글리아(astrocyte, oligodendrocyte)가 만들어지는 과정. 뇌 발달의 후반부에 주로 일어나며, 신경 생성(neurogenesis)에서 전환되는 시점이 중요하다.
