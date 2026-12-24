@@ -371,8 +371,8 @@
   let P
   function setup({ narrow }) {
     P = narrow
-      ? { W: 350, H: 742, whole: { x: 58, y: 26, k: 1.38 }, zoom: { x: 8, y: 372, k: 4.05 }, legend: { x: 10, y: 732, gap: 12 } }
-      : { W: 722, H: 462, whole: { x: 8, y: 26, k: 1.8 }, zoom: { x: 346, y: 28, k: 4.68 }, legend: { x: 346, y: 446, gap: 20 } }
+      ? { W: 350, H: 756, whole: { x: 58, y: 34, k: 1.38 }, zoom: { x: 8, y: 386, k: 4.05 }, legend: { x: 10, y: 746, gap: 12 } }
+      : { W: 722, H: 468, whole: { x: 8, y: 32, k: 1.8 }, zoom: { x: 346, y: 34, k: 4.68 }, legend: { x: 346, y: 452, gap: 20 } }
     P.zoom.w = BOX.w * P.zoom.k
     P.zoom.h = BOX.h * P.zoom.k
     // 확대한 창의 오른쪽 끝에서 층의 경계가 놓인 높이
@@ -406,11 +406,6 @@
     drawBrain(pen, time, whole.k, 1.12)
     pen.restore()
     const spot = (x, y) => [whole.x + x * whole.k, whole.y + y * whole.k]
-    text(pen, view, 'MGE', ...spot(107, 143), { align: 'center', weight: 600, size: 12 })
-    text(pen, view, 'LGE', ...spot(88, 134), { align: 'center', size: 11 })
-    text(pen, view, 'Ventricle', ...spot(121, 108), { align: 'center', size: 11 })
-    text(pen, view, '사람 태아 대뇌 반구의 단면(모식도)', view.narrow ? 10 : 12, 17, { size: 12, weight: 600 })
-
     const open = phase(time, ...OPEN)
     if (open > 0) {
       const [bx, by] = spot(BOX.x, BOX.y)
@@ -467,18 +462,22 @@
           text(pen, view, 'plate', side, y + 11, { size: 11.5 })
         } else text(pen, view, name, side, y + 4, { size: 11.5 })
       }
-      if (!view.narrow) text(pen, view, '네모 부분 확대', zoom.x, 17, { size: 12, weight: 600 })
+      text(pen, view, '네모 부분 확대', zoom.x, view.narrow ? zoom.y - 8 : 20, { size: 12, weight: 600 })
       pen.restore()
     }
+    text(pen, view, 'MGE', ...spot(107, 143), { align: 'center', weight: 600, size: 12 })
+    text(pen, view, 'LGE', ...spot(88, 134), { align: 'center', size: 11 })
+    text(pen, view, 'Ventricle', ...spot(view.narrow ? 108 : 121, 108), { align: 'center', size: 11 })
+    text(pen, view, '사람 태아 대뇌 반구의 단면(모식도)', view.narrow ? 10 : 12, 20, { size: 12, weight: 600 })
 
     // 세포 이름
     let x = legend.x
-    for (const [name, color, draw] of [['Radial glia', RG, null], ['Excitatory neuron', EN, pyramidal], ['Inhibitory neuron', IN, mover]]) {
+    for (const [name, color, draw] of [['Radial glia', RG, null], ['Excitatory neuron', EN, pyramidal], ['Inhibitory neuron', IN, settled]]) {
       pen.save()
       pen.translate(x + 9, legend.y - 4)
       if (draw) {
         pen.rotate(draw === pyramidal ? -Math.PI / 2 : 0)
-        pen.scale(1.55, 1.55)
+        pen.scale(draw === settled ? 1.35 : 1.55, draw === settled ? 1.35 : 1.55)
         draw(pen, color)
       } else {
         pen.strokeStyle = rgba(RG)
@@ -493,14 +492,15 @@
         pen.fill()
       }
       pen.restore()
-      const gap = draw === mover ? 23 : draw ? 17 : 15
+      const gap = draw ? 17 : 15
       text(pen, view, name, x + gap, legend.y, { size: view.narrow ? 11 : 12 })
       x += gap + pen.measureText(name).width + legend.gap
     }
   }
 
   const CAPTIONS = [
-    [0, (n) => `사람 태아의 대뇌 반구를 자른 단면이다. 네모로 두른 피질 벽을 ${n ? '아래' : '오른쪽'}에 확대했다.`],
+    [0, () => '사람 태아의 대뇌 반구를 자른 단면이다.'],
+    [1.6, (n) => `네모로 두른 피질 벽을 ${n ? '아래' : '오른쪽'}에 확대한다.`],
     [4, () => 'Excitatory neuron은 cortical plate 아래의 VZ와 SVZ에서 태어난다. Radial glia의 돌기를 따라 cortical plate까지 올라간다.'],
     [11, () => '같은 시기에 피질의 inhibitory neuron은 대부분 멀리 떨어진 ganglionic eminence에서 태어난다. 이 단면에서는 MGE에서 나온 세포가 피질 벽을 따라 옆으로 이동한다.'],
     [19, () => '옆으로 가던 세포가 방향을 바꾸어 cortical plate로 들어가고 excitatory neuron 사이에 자리 잡는다. 방향을 바꾸는 과정은 주로 마우스 연구에서 밝혀졌다.'],
@@ -509,7 +509,7 @@
 
   conceptAnimation({
     seconds: SECONDS,
-    size: ({ narrow }) => (narrow ? [350, 742] : [722, 462]),
+    size: ({ narrow }) => (narrow ? [350, 756] : [722, 468]),
     setup,
     paint,
     caption: (time, { narrow }) => CAPTIONS.filter(([at]) => time >= at).pop()[1](narrow),

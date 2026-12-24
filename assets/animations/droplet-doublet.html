@@ -81,7 +81,7 @@
   function setup(view) {
     const { narrow } = view
     const W = narrow ? 350 : 722
-    const H = narrow ? 700 : 484
+    const H = narrow ? 710 : 484
     const pitch = narrow ? 17.4 : 20.6
     const lane = { w: pitch * (COLS + 0.5) + 12, h: pitch * 0.87 * (ROWS - 1) + pitch + 10 }
     const R = narrow ? 51 : 66
@@ -415,7 +415,7 @@
     pen.globalAlpha *= on
     const mark = k ? phase(time, ...LABEL) : 0
     if (mark > 0) {
-      pen.fillStyle = rgba(MARK, 0.42 * mark)
+      pen.fillStyle = rgba(INK, 0.06 * mark)
       pen.fillRect(s.x + 3, y - 17, s.w - 6, 34)
     }
     pen.fillStyle = rgba(run.hue)
@@ -437,7 +437,7 @@
     const done = k ? phase(time, ...LABEL) : phase(time, run.count[1], run.count[1] + 0.5)
     if (k) {
       text(pen, 'doublet', col.code, y + 32, { size: 13, weight: 600, alpha: done })
-      text(pen, '세포 2개가 한 줄에 세어짐', s.x + s.w - 8, y + 32, { size: 11, align: 'right', alpha: done })
+      text(pen, '세포 2개가 한 줄에 합쳐짐', s.x + s.w - 8, y + 32, { size: 11, align: 'right', alpha: done })
     } else text(pen, '세포 1개', col.code, y + 32, { size: 12, alpha: done })
     pen.restore()
   }
@@ -454,7 +454,7 @@
       const go = phase(time, at, at + 0.68)
       const from = seat(k, i)
       const x = mix(from.x, col.gene[gene] - 12, go)
-      const yy = mix(from.y, y, go) - 26 * Math.sin(Math.PI * go)
+      const yy = mix(from.y, y, go) + (P.narrow ? 12 : -26) * Math.sin(Math.PI * go)
       const a = mix(from.a, 0, clamp(go * 1.6))
       const fade = 1 - phase(time, at + 0.55, at + 0.72)
       pen.save()
@@ -474,7 +474,7 @@
   function paint(pen, time) {
     pen.fillStyle = '#e9eeee'
     pen.fillRect(0, 0, P.W, P.H)
-    text(pen, '모의 데이터. 농도와 비율은 실제와 다름', P.W - 12, 19, { size: 11, align: 'right', alpha: 0.75 })
+    text(pen, '인간 뉴런 기준 모의 데이터. 농도와 비율은 실제와 다름', P.W - 12, 19, { size: 11, align: 'right', alpha: 0.75 })
     for (const k of [0, 1]) field(pen, k, time)
     matrix(pen, time)
     for (const k of [0, 1]) magnified(pen, k, time)
@@ -488,17 +488,17 @@
     [10, '시퀀싱한 뒤 cell barcode가 같은 mRNA 분자를 유전자별로 세면 세포 하나의 발현이 된다.'],
     [13, '세포를 진하게 넣으면 데이터가 되는 droplet이 늘지만 그중에 세포가 두 개 든 것도 생긴다.'],
     [18, '두 세포의 mRNA가 한 bead에 붙어 같은 cell barcode를 받는다.'],
-    [23, 'Barcode가 하나이므로 두 세포의 mRNA가 한 줄에 함께 세어진다.'],
+    [23, 'Barcode가 하나이므로 두 세포의 mRNA를 한 줄에 함께 센다.'],
     [26.5, 'Count matrix에서는 두 유전자를 함께 발현하는 세포 하나로 읽힌다. 두 세포가 한 droplet에 들어간 이런 경우가 doublet이다.'],
   ]
 
   conceptAnimation({
     seconds: END,
-    size: (view) => (view.narrow ? [350, 700] : [722, 484]),
+    size: (view) => (view.narrow ? [350, 710] : [722, 484]),
     setup,
     paint,
     caption: (time) => CAPTIONS.findLast(([from]) => time >= from)[1],
-    alt: () => '세포를 묽게 넣은 droplet에서는 세포 하나의 mRNA가 한 barcode로 세어지고, 진하게 넣은 droplet에서는 두 세포의 mRNA가 한 barcode로 함께 세어지는 과정',
+    alt: () => '세포를 묽게 넣은 droplet에서는 세포 하나의 mRNA가 한 barcode로 집계되고, 진하게 넣은 droplet에서는 두 세포의 mRNA가 한 barcode로 함께 합쳐지는 과정',
   })
 })()
 </script>

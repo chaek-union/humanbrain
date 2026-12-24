@@ -24,13 +24,13 @@ Kang et al. 2011 연구([Chapter 2](chapter2.md))는 인간 뇌의 transcriptome
 
 연구진은 21주 표본 두 개에서 공통으로 특정 층에 많이 발현되는 유전자(layer-enriched gene)를 약 2,000개 찾았다. 층마다 그 층에 특이적인 유전자가 있었지만 SZi의 발현 양상은 이웃한 SZo, VZ와 겹치는 경향이 있었다. 연구진은 이 유전자들 중 일부를 골라 ISH로도 같은 층에서 발현되는지 확인했다. MZ와 SG에서는 [*CALB2*](https://www.genecards.org/cgi-bin/carddisp.pl?gene=CALB2)(단백질 이름은 calretinin)가 높이 발현되었는데 *CALB2*는 피질 바깥쪽 경계에 위치하는 Cajal-Retzius cell(카잘-레치우스 세포)의 마커다. 이 세포들은 reelin이라는 단백질을 분비하여 뉴런이 층을 이루는 과정에 관여하고 피질의 층이 완성된 후에는 대부분 사라진다. *LMO4*는 CPo와 CPi에서, *FOXP1*은 CPi에서 신호가 나타났다. VZ에서는 [*GFAP*](https://www.genecards.org/cgi-bin/carddisp.pl?gene=GFAP)(glial fibrillary acidic protein)가 발현되었는데 연구진은 이 신호가 radial glia를 표시하는 것으로 보았다. Neurogenesis(신경 생성) 초기의 radial glia는 한쪽 끝이 ventricle 표면에, 다른 쪽 끝이 피질 표면에 붙어 있는 긴 세포다. 이 세포는 뉴런을 만드는 progenitor다. 새로 태어난 뉴런들은 radial glia의 긴 basal process를 따라 뇌의 깊은 곳에서 피질 바깥쪽으로 이동한다. Germinal zone에서는 neural progenitor cell(신경 전구세포, NPC)에서 발현되는 *PAX6*와 [*EOMES*](https://www.genecards.org/cgi-bin/carddisp.pl?gene=EOMES)(단백질 이름은 TBR2)가 높게 나타났다. *PAX6*는 주로 radial glia에서, *EOMES*는 주로 intermediate progenitor cell(중간 전구세포, IPC)에서 발현된다고 알려져 있다(Englund et al. 2005). 이 마커들은 이전부터 알려져 있었지만 이 연구에서는 neocortex의 약 25개 영역마다 아홉 층을 따로 잘라 발현을 한꺼번에 비교했다.
 
-<iframe src="../assets/animations/layer-expression.html" title="태아 피질의 층을 하나씩 잘라 층별 발현표를 만드는 과정" loading="lazy" style="display:block;width:100%;height:579px;margin:1.5em 0 1em;border:0">
+<iframe src="../assets/animations/layer-expression.html?v=2" title="태아 피질의 층을 하나씩 잘라 층별 발현표를 만드는 과정" loading="lazy" style="display:block;width:100%;height:579px;margin:1.5em 0 1em;border:0">
 
 ![태아 피질의 아홉 층에서 따로 모은 RNA로 채운 유전자 일곱 개의 발현표](../assets/animations/layer-expression.png)
 
 </iframe>
 
-위 애니메이션은 층을 나누어 측정하는 까닭을 보여 준다. 표의 값은 BrainSpan에 공개된 microarray 자료에서 수정 후 21주 표본 두 개의 여러 피질 영역을 층마다 평균한 것이다(Miller et al. 2014). 색은 유전자마다 가장 높은 층을 1로 놓은 상대값이라 서로 다른 유전자의 발현량을 비교할 수는 없다. *DKK1*은 SP에 많은 유전자다. *GFAP*의 SZi와 IZ처럼 그림 3-2의 ISH에는 표시하지 않은 약한 신호도 microarray 값에는 나타난다. 조각을 통째로 갈아 측정한 값은 논문에 없으므로 맨 아래 점선 줄은 아홉 층의 RNA를 같은 양씩 섞었다고 보고 계산했다. 이 줄에서는 *LMO4*가 가장 높지만 그 RNA가 주로 CPo와 CPi에서 나왔다는 것은 층별 값을 보아야 알 수 있다. 조직 그림에서 층의 두께와 세포 수는 실제 비율이 아니다.
+위 애니메이션은 층을 나누어 측정하는 까닭을 보여 준다. 표의 값은 BrainSpan에 공개된 microarray 자료에서 수정 후 21주 표본 두 개의 여러 피질 영역을 층마다 평균한 것이다(Miller et al. 2014). 색은 유전자마다 가장 높은 층을 1로 놓은 상대값이라 서로 다른 유전자의 발현량을 비교할 수는 없다. *DKK1*은 SP에 많은 유전자다. *GFAP*의 SZi와 IZ처럼 그림 3-2의 ISH에는 표시하지 않은 약한 신호도 microarray 값에는 나타난다. 조각을 통째로 갈아 측정한 값은 논문에 없으므로 맨 아래 점선 줄은 아홉 층의 RNA를 같은 양씩 섞었다고 보고 계산했다. 이 줄에서는 *LMO4*의 상대값이 가장 높지만 그 RNA가 주로 CPo와 CPi에서 나왔다는 것은 층별 값을 보아야 알 수 있다. 조직 그림의 주황색 테두리는 레이저로 잘라 낸 자리이며 층의 두께와 세포 수는 실제 비율이 아니다.
 
 
 # 인간과 마우스의 차이
@@ -39,7 +39,7 @@ Kang et al. 2011 연구([Chapter 2](chapter2.md))는 인간 뇌의 transcriptome
 
 ![그림 3-3. 마우스와 인간의 태아 피질에서 progenitor가 있는 층](../assets/figures/chapter3_figure3_v2.png)
 
-**그림 3-3. 마우스와 인간의 태아 피질에서 progenitor가 있는 층.** 인간 피질에는 두꺼운 outer SVZ가 있고 그 안에 oRG가 많다. 마우스에는 뚜렷한 outer SVZ가 없고 oRG도 드물어 그리지 않았다. 기둥 옆의 띠는 *PAX6*(마우스 *Pax6*)가 주로 발현되는 층이다. Ventricle에 닿는 ventricular radial glia(뇌실 방사 글리아, vRG)는 neurogenesis 초기의 모양으로 그렸다. 인간에서는 임신 주 수(gestational week)로 17주 무렵부터 이 세포의 basal process가 outer SVZ에서 끝나 pia에 닿지 않는다(Nowakowski et al. 2016). 두 뇌의 크기, 층의 두께와 세포 수는 실제 비율이 아니다. (Hansen et al. 2010의 Figure 5e와 Miller et al. 2014를 바탕으로 다시 그림)
+**그림 3-3. 마우스와 인간의 태아 피질에서 progenitor가 있는 층.** 인간 피질에는 두꺼운 outer SVZ가 있고 그 안에 oRG가 많다. 마우스에는 뚜렷한 outer SVZ가 없고 oRG도 드물어 그리지 않았다. 기둥 옆의 띠는 *PAX6*(마우스 *Pax6*)가 주로 발현되는 층이다. Ventricle에 닿는 ventricular radial glia(뇌실 방사 글리아, vRG)는 Hansen et al. (2010)이 주로 다룬 임신 11.5~17주(대부분 임신 16.5주 이전) neurogenesis 초기의 모양으로 그렸다. 인간에서는 임신 16.5~17주(gestational week) 무렵부터 이 세포의 basal process가 outer SVZ에서 끝나 pia에 닿지 않는다(Nowakowski et al. 2016; 전환 과정은 9장 그림 9-1 참조). 두 뇌의 크기, 층의 두께와 세포 수는 실제 비율이 아니다. (Hansen et al. 2010의 Figure 5e와 Miller et al. 2014를 바탕으로 다시 그림)
 
 
 # Fronto-temporal transcriptional gradient

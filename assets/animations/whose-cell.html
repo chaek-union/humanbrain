@@ -56,11 +56,12 @@
       const who = i % 3
       const turn = -Math.PI / 2 + 0.35 + (2 * Math.PI * who) / 3
       let x, y
-      for (let k = 0; k < 4000; k++) {
+      for (let k = 0; k < 5000; k++) {
         x = 0.5 + 0.92 * (type.reach * Math.cos(turn) + SPREAD * normal(random))
         y = 0.5 + 1.25 * (type.reach * Math.sin(turn) + SPREAD * normal(random))
-        const free = cells.every((c) => Math.hypot((c.x - x) * 280, (c.y - y) * 184) > 20)
-        if (free && x > 0.05 && x < 0.95 && y > 0.07 && y < 0.93) break
+        const minGap = k < 3500 ? 26 : 23
+        const free = cells.every((c) => Math.hypot((c.x - x) * 280, (c.y - y) * 172) > minGap)
+        if (free && x > 0.06 && x < 0.94 && y > 0.08 && y < 0.92) break
       }
       cells.push({ x, y, who, fold: Math.floor(i / 6), i })
     }
@@ -143,17 +144,17 @@
   function setup(view) {
     const { narrow } = view
     const W = narrow ? 350 : 722
-    const H = narrow ? 742 : 474
+    const H = narrow ? 758 : 474
     const cards = narrow
-      ? [{ x: 12, y: 104, w: 326, h: 288 }, { x: 12, y: 402, w: 326, h: 288 }]
+      ? [{ x: 12, y: 120, w: 326, h: 288 }, { x: 12, y: 418, w: 326, h: 288 }]
       : [{ x: 20, y: 112, w: 334, h: 318 }, { x: 368, y: 112, w: 334, h: 318 }]
-    for (const c of cards) c.plot = { x: c.x + 32, y: c.y + 32, w: c.w - 46, h: narrow ? 172 : 200 }
+    for (const c of cards) c.plot = { x: c.x + 32, y: c.y + 34, w: c.w - 46, h: narrow ? 170 : 198 }
     // 세 사람의 조직 조각
     const tw = narrow ? 100 : 128
     const th = narrow ? 58 : 66
     const people = [0, 1, 2].map((k) => {
       const mid = narrow ? 62 + 113 * k : 134 + 227 * k
-      return narrow ? { x: mid - tw / 2, y: 34, w: tw, h: th, face: [mid - 26, 18], name: [mid - 14, 23] } : { x: mid - 42, y: 24, w: tw, h: th, face: [mid - 72, 52], name: [mid - 72, 88] }
+      return narrow ? { x: mid - tw / 2, y: 50, w: tw, h: th, face: [mid - 26, 34], name: [mid - 14, 39] } : { x: mid - 42, y: 24, w: tw, h: th, face: [mid - 72, 52], name: [mid - 72, 88] }
     })
     const random = seeded(4)
     const homes = people.map((t) => {
@@ -392,45 +393,70 @@
       }
       pen.restore()
     }
-    if (c.guess !== c.who) cross(pen, x + 7.5, y - 7.5, 4.6, phase(time, opened(c) + 0.1, opened(c) + 0.35))
+    if (c.guess !== c.who) {
+      const [bx, by] = crossSpot(t, c, x, y)
+      cross(pen, bx, by, 4.6, phase(time, opened(c) + 0.1, opened(c) + 0.35))
+    }
   }
 
-  /** 다른 세포를 가장 적게 가리는 자리 */
-  function spot(plot, cells, x, y, w, h) {
+  /** X 배지를 이웃 세포와 플롯 테두리에서 가장 먼 방향에 둔다 */
+  function crossSpot(t, c, x, y) {
+    const { plot } = P.cards[t]
+    const others = RESULT[t].cells
     let best = null
-    for (let k = 0; k < 24; k++) {
-      const a = (2 * Math.PI * k) / 24
-      const left = Math.max(plot.x + 2, Math.min(plot.x + plot.w - w, x - w / 2 + (w / 2 + 22) * Math.cos(a)))
-      const top = Math.max(plot.y + 2, Math.min(plot.y + plot.h - h - 2, y - h / 2 + (h / 2 + 22) * Math.sin(a)))
-      let cost = 0
-      for (const c of cells) {
-        const [u, v] = [plot.x + c.x * plot.w, plot.y + c.y * plot.h]
-        const gap = Math.hypot(Math.max(left - u, 0, u - left - w), Math.max(top - v, 0, v - top - h))
-        cost += Math.max(0, (Math.hypot(u - x, v - y) < 1 ? 17 : 11) - gap)
+    for (const deg of [-45, 45, -135, 135, 0, -90, 90, 180]) {
+      const a = (deg * Math.PI) / 180
+      const bx = x + 10.2 * Math.cos(a)
+      const by = y + 10.2 * Math.sin(a)
+      let clearance = Math.min(bx - (plot.x + 5), plot.x + plot.w - 5 - bx, by - (plot.y + 5), plot.y + plot.h - 5 - by)
+      for (const o of others) {
+        if (o === c) continue
+        const ox = plot.x + o.x * plot.w
+        const oy = plot.y + o.y * plot.h
+        clearance = Math.min(clearance, Math.hypot(bx - ox, by - oy) - P.R - 5.8)
       }
-      if (!best || cost < best.cost - 0.01) best = { cost, at: [left, top] }
+      if (!best || clearance > best.clearance) best = { clearance, at: [bx, by] }
     }
     return best.at
   }
 
-  /** 천천히 보이는 세포 곁의 말: 답과 실제 */
+  /** 천천히 보이는 세포의 답과 실제. 카드 상단 오른쪽 빈 자리에 두고 지시선으로 잇는다 */
   function note(pen, time, c) {
     const s = c.slow
     const on = phase(time, s.answer, s.answer + 0.25) * (1 - phase(time, s.off - 0.25, s.off))
     if (on <= 0) return
-    const { plot } = P.cards[0]
+    const card = P.cards[0]
+    const { plot } = card
     const [x, y] = [plot.x + c.x * plot.w, plot.y + c.y * plot.h]
-    const w = 82
-    const h = 40
-    const [left, top] = spot(plot, RESULT[0].cells, x, y, w, h)
+    const w = 152
+    const h = 24
+    const left = card.x + card.w - w - 8
+    const top = card.y + 5
+    const ax = Math.max(left + 12, Math.min(left + w - 12, x))
+    const ay = top + h
+    const dx = x - ax
+    const dy = y - ay
+    const dist = Math.hypot(dx, dy) || 1
+    pen.save()
     pen.globalAlpha = on
+    pen.strokeStyle = rgba(INK, 0.55)
+    pen.lineWidth = 1.2
+    pen.setLineDash([3, 3])
+    pen.beginPath()
+    pen.moveTo(ax, ay)
+    pen.lineTo(x - (dx / dist) * (P.R + 4), y - (dy / dist) * (P.R + 4))
+    pen.stroke()
+    pen.setLineDash([])
     sheet(pen, left, top, w, h, 4)
-    text(pen, left + 9, top + 16, '답', { size: 12 })
-    text(pen, left + 38, top + 16, `사람 ${c.guess + 1}`, { size: 12, weight: 600, color: dark(PERSON[c.guess]) })
+    pen.strokeStyle = rgba(INK, 0.25)
+    pen.lineWidth = 0.8
+    pen.strokeRect(left, top, w, h)
+    text(pen, left + 8, top + 16, '답', { size: 11.5 })
+    text(pen, left + 24, top + 16, `사람 ${c.guess + 1}`, { size: 11.5, weight: 600, color: dark(PERSON[c.guess]) })
     pen.globalAlpha = on * phase(time, s.open, s.open + 0.25)
-    text(pen, left + 9, top + 32, '실제', { size: 12 })
-    text(pen, left + 38, top + 32, `사람 ${c.who + 1}`, { size: 12, weight: 600, color: dark(PERSON[c.who]) })
-    pen.globalAlpha = 1
+    text(pen, left + 74, top + 16, '실제', { size: 11.5 })
+    text(pen, left + 102, top + 16, `사람 ${c.who + 1}`, { size: 11.5, weight: 600, color: dark(PERSON[c.who]) })
+    pen.restore()
   }
 
   function paint(pen, time) {
@@ -443,17 +469,18 @@
       person(pen, ...t.face, PERSON[k], narrow ? 14 : 28)
       text(pen, ...t.name, `사람 ${k + 1}`, { size: 12.5, weight: 600, color: dark(PERSON[k]), align: narrow ? 'left' : 'center' })
     })
-    if (!narrow) text(pen, W / 2 - 14 + 28, 16, '피질 조직', { size: 11.5, align: 'center' })
+    const tissueMid = narrow ? W / 2 : (people[0].x + people[2].x + people[2].w) / 2
+    text(pen, tissueMid, 16, '피질 조직', { size: 11.5, weight: 600, align: 'center' })
     TYPES.forEach((_, t) => panel(pen, time, t))
     RESULT.forEach(({ cells }, t) => cells.forEach((c) => cell(pen, time, t, c)))
     RESULT[0].cells.forEach((c) => c.slow && note(pen, time, c))
 
     // 범례
     const y = narrow ? H - 34 : H - 22
-    disc(pen, narrow ? 22 : 32, y, 8, rgba(PERSON[0], 1), '1')
-    text(pen, narrow ? 36 : 46, y + 4, '원판 하나가 세포 하나, 숫자와 색은 사람', { size: 11.5 })
+    disc(pen, narrow ? 22 : 32, y, 9, rgba(PERSON[0], 1), '1')
+    text(pen, narrow ? 37 : 47, y + 4, '원판 하나가 세포 하나, 숫자와 색은 사람', { size: 11.5 })
     cross(pen, narrow ? 22 : 300, narrow ? y + 19 : y, 5, 1)
-    text(pen, narrow ? 36 : 311, narrow ? y + 23 : y + 4, '틀린 세포', { size: 11.5 })
+    text(pen, narrow ? 37 : 311, narrow ? y + 23 : y + 4, '틀린 세포', { size: 11.5 })
     text(pen, W - (narrow ? 14 : 22), narrow ? y + 23 : y + 4, '모의 데이터', { size: 11.5, align: 'right' })
   }
 
@@ -461,7 +488,7 @@
 
   conceptAnimation({
     seconds: END,
-    size: ({ narrow }) => (narrow ? [350, 742] : [722, 474]),
+    size: ({ narrow }) => (narrow ? [350, 758] : [722, 474]),
     setup(view) {
       setup(view)
       P.font = view.font

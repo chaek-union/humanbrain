@@ -16,13 +16,13 @@
 
 Inhibitory neuron(억제성 뉴런, GABAergic neuron)은 excitatory neuron과 태어나는 곳도 이동하는 길도 다르다. Excitatory neuron은 대뇌 피질 안에서 태어나 피질 표면 쪽으로 곧게 올라가고 피질의 inhibitory neuron은 대부분 훨씬 먼 ganglionic eminence(신경절융기)에서 태어나 피질 벽을 따라 옆으로 이동해온다. Medial ganglionic eminence(내측 신경절융기, MGE)는 발달 중인 뇌의 ventral(배쪽) forebrain에 위치한 구조로, 피질 inhibitory neuron의 주요 공급처로 이미 알려져 있었다. Braun et al. 아틀라스의 피질에서는 MGE 유래 세포가 수정 후 6주부터, caudal ganglionic eminence(미측 신경절융기, CGE) 유래 세포가 9주부터 나타났다. MGE에서 태어난 세포는 thalamus(시상)로도 이동하는 것으로 보인다. 수정 후 14주의 thalamus 표본에서 MGE 마커와 telencephalon(종뇌) 마커 *FOXG1*을 함께 발현하는 세포가 관찰되었고 그 가운데 뉴런은 [*CRABP1*](https://www.genecards.org/cgi-bin/carddisp.pl?gene=CRABP1)을 발현하는 telencephalon 뉴런과 함께 묶였다. 연구팀은 이 세포들이 thalamus에서 *CRABP1*을 발현하는 inhibitory neuron이 될 것으로 보았다. 다만 이 관찰은 표본 하나에서 나왔고 해부할 때 이웃한 조직이 섞여 들어갔을 가능성이 남아 있다. Thalamus에는 MGE에서 온 세포와 유전자 발현은 비슷하지만 *FOXG1*을 발현하지 않아 telencephalon 밖에서 태어난 것으로 보이는 세포도 있었다. 마우스에서는 prethalamus와 hypothalamus(시상하부)의 *Foxd1*+ progenitor가 parvalbumin(파르발부민, [*Pvalb*](https://www.genecards.org/cgi-bin/carddisp.pl?gene=PVALB))을 발현하는 thalamus inhibitory neuron의 일부를 만들며 연구팀은 인간에도 비슷한 progenitor가 있다고 보았다.
 
-<iframe src="../assets/animations/two-birthplaces.html" title="같은 피질에 자리 잡는 excitatory neuron과 inhibitory neuron의 출생지" loading="lazy" style="display:block;width:100%;height:560px;margin:1.5em 0 1em;border:0">
+<iframe src="../assets/animations/two-birthplaces.html?v=2" title="같은 피질에 자리 잡는 excitatory neuron과 inhibitory neuron의 출생지" loading="lazy" style="display:block;width:100%;height:567px;margin:1.5em 0 1em;border:0">
 
 ![같은 피질에 자리 잡는 excitatory neuron과 inhibitory neuron의 출생지](../assets/animations/two-birthplaces.png)
 
 </iframe>
 
-이 장면은 두 종류의 뉴런이 태어나 같은 피질에 자리 잡기까지를 그린 모식도다. 세포의 색은 세포 유형을 나타내고 세포의 수와 속도는 임의로 정했다. MZ는 피질 표면 바로 아래의 층이고 cortical plate는 새로 온 뉴런이 자리 잡는 층이다. Cortical plate와 SVZ 사이의 밝은 층은 이동하는 뉴런이 지나가는 곳이다. CGE는 이 단면보다 뒤쪽에 있어 그리지 않았다. Radial glia는 돌기가 피질 표면까지 이어지는 이른 시기의 모습으로 단순하게 그렸다. 사람의 이동 경로는 태아 조직에서 세포가 놓인 자리로 추론한 것이고 옆으로 가던 inhibitory neuron이 방향을 바꾸는 과정은 주로 마우스 연구에서 밝혀졌다. Inhibitory neuron의 이동은 11장에서 더 다룬다.
+이 장면은 두 종류의 뉴런이 태어나 같은 피질에 자리 잡기까지를 그린 모식도다. 세포의 색은 세포 유형을 나타내고 세포의 수와 속도는 임의로 정했다. MZ는 피질 표면 바로 아래의 층이고 cortical plate는 새로 온 뉴런이 자리 잡는 층이다. Cortical plate와 SVZ 사이의 밝은 층은 이동하는 뉴런이 지나가는 곳이다. MGE 옆의 LGE는 lateral ganglionic eminence(외측 신경절융기)이며 CGE는 이 단면보다 뒤쪽에 있어 그리지 않았다. Radial glia는 돌기가 피질 표면까지 이어지는 이른 시기의 모습으로 단순하게 그렸다. 사람의 이동 경로는 태아 조직에서 세포가 놓인 자리로 추론한 것이고 옆으로 가던 inhibitory neuron이 방향을 바꾸는 과정은 주로 마우스 연구에서 밝혀졌다. Inhibitory neuron의 이동은 11장에서 더 다룬다.
 
 # 발달 중인 thalamus의 시공간 아틀라스
 

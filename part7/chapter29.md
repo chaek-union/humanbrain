@@ -98,4 +98,4 @@ Zhou J, Park CY, Theesfeld CL, Wong AK, Yuan Y, Scheckel C, Fak JJ, Funk J, Yao 
 >
 > **롱리드 시퀀싱(long-read sequencing)**: PacBio HiFi나 Oxford Nanopore 기술을 이용하여 수천~수만 염기 길이의 DNA나 RNA(또는 RNA에서 만든 cDNA)를 한 분자씩 읽는 방법. 숏리드 시퀀싱으로는 보기 어려웠던 isoform 다양성과 structural variant(구조 변이)를 분석할 수 있다.
 >
-> **Isoform**: 같은 유전자에서 alternative splicing이나 서로 다른 전사 시작점과 끝점으로 만들어지는 서로 다른 형태의 RNA나 단백질. 임신 중기 인간 neocortex의 롱리드 자료에서 214,516개의 isoform이 확인되었으며 그 가운데 72.6%는 Gencode v33에 없던 것이다.
+> **Isoform**: 같은 유전자에서 alternative splicing이나 서로 다른 transcription start site(전사 시작점, TSS)와 끝점으로 만들어지는 서로 다른 형태의 RNA나 단백질. 임신 중기 인간 neocortex의 롱리드 자료에서 214,516개의 isoform이 확인되었으며 그 가운데 72.6%는 Gencode v33에 없던 것이다.
