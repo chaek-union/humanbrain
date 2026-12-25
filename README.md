@@ -56,9 +56,9 @@
 
 ### Part 5. 인간 뇌의 진화적 특성
 
-* [22장. 인간 뇌는 어떻게 달라졌는가](part5/chapter22.md)
-* [23장. 진화가 남긴 복잡성](part5/chapter23.md)
-* [24장. Transposable element와 뇌 진화](part5/chapter24.md)
+- [22장. 인간 뇌는 어떻게 달라졌는가](part5/chapter22.md)
+- [23장. 진화가 남긴 복잡성](part5/chapter23.md)
+- [24장. Transposable element와 뇌 진화](part5/chapter24.md)
 
 ### Part 6. 뇌 오가노이드와 어셈블로이드
 
