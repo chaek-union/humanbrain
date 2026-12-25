@@ -1,4 +1,4 @@
-# Chapter 14. Oligodendrocyte와 OPC
+# 14장. Oligodendrocyte와 OPC
 
 Axon(축삭)이 myelin sheath(수초)로 얼마나 잘 감싸여 있느냐가 전기 신호의 saltatory conduction(도약 전도) 효율을 결정한다. 중추신경계에서 이 myelin을 만드는 세포가 oligodendrocyte(희소돌기세포)다. 이 세포는 progenitor(전구세포)인 oligodendrocyte precursor cell(OPC, 희소돌기세포 전구세포)에서 분화한다. Myelin이 파괴되는 염증성 질환인 다발성 경화증(multiple sclerosis)은 젊은 성인에게 외상과 관계없는 후천적 장애를 일으키는 중요한 질환이다([Lubetzki et al. 2020](https://doi.org/10.1016/S1474-4422%2820%2930140-X)). 단일 세포 유전체학 연구에서 OPC는 뇌 영역마다 다른 유전자를 발현했고 성숙 oligodendrocyte는 두 유형으로 나뉘었다([Braun et al. 2023](https://doi.org/10.1126/science.adf1226), [Siletti et al. 2023](https://doi.org/10.1126/science.add7046)).
 

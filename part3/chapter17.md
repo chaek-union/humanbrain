@@ -1,4 +1,4 @@
-# Chapter 17. Thalamus, hypothalamus, striatum, brainstem의 세포 지도
+# 17장. Thalamus, hypothalamus, striatum, brainstem의 세포 지도
 
 Thalamus(시상), hypothalamus(시상하부), striatum(선조체), brainstem(뇌간)은 감각 정보를 중계하고 운동을 조율하고 각성과 기분을 조절한다. 이 영역들의 세포 다양성은 오랫동안 피질보다 덜 연구되었다. 최근의 단일 세포 transcriptome(전사체) 아틀라스는 피질 밖 영역들의 세포 구성이 피질만큼, 때로는 피질보다 더 복잡하다는 것을 보여 주었다([Siletti et al. 2023](https://doi.org/10.1126/science.add7046)). 이 장에서는 thalamus, hypothalamus, striatum, midbrain(중뇌)과 brainstem의 세포 유형 지도를 차례로 다룬다.
 

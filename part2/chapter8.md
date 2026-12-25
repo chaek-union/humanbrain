@@ -1,4 +1,4 @@
-# Chapter 8. 멀티오믹스와 epigenome
+# 8장. 멀티오믹스와 epigenome
 
 대뇌 피질의 excitatory neuron(흥분성 뉴런)과 척수의 motor neuron(운동 뉴런)은 유전체가 같지만 유전자 발현 프로파일이 서로 완전히 다르다. 이 차이가 어디에서 오는지 알려면 transcriptome(전사체)을 조절하는 epigenome(후성유전체)을 살펴야 한다. Epigenome은 DNA 서열 자체를 바꾸지 않으면서 유전자 발현을 조절하는 화학적 변형과 구조를 통틀어 이르는 말이다. DNA methylation(DNA 메틸화), histone modification(히스톤 변형), chromatin accessibility(크로마틴 접근성), 3D genome 구조(3차원 유전체 구조)가 모두 여기에 해당한다. 이런 변형과 구조는 책에 붙인 포스트잇이나 형광펜으로 친 줄처럼 어느 부분을 읽고 어느 부분을 넘길지 세포에 알려준다. 단일 세포 transcriptomics는 뇌 세포들의 유전자 발현 패턴을 밝혀냈고 단일 세포 epigenomics는 그 패턴이 왜, 어떻게 유지되는지를 알아보는 데 쓰인다. Transcriptome에서는 지금 어떤 유전자가 얼마나 발현되는지를 읽는다. Epigenome에서는 유전자를 켜고 끄는 서열이 어디에 있으며 앞으로 어떤 유전자가 켜질 수 있는지를 읽는다.
 

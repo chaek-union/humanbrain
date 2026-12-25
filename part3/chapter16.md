@@ -1,4 +1,4 @@
-# Chapter 16. 소뇌의 세포 다양성
+# 16장. 소뇌의 세포 다양성
 
 앞선 장들에서 우리는 대뇌 피질의 세포 유형들을 하나씩 살펴보았다. Radial glia(방사 글리아), excitatory neuron(흥분성 뉴런), inhibitory neuron(억제성 뉴런), 글리아, 혈관 세포가 피질을 이룬다. 뇌 전체 뉴런의 약 80%는 소뇌(cerebellum)에 있다([Azevedo et al. 2009](https://doi.org/10.1002/cne.21974)). 피질은 여섯 층으로 이루어지지만(그림 7-2) 소뇌 피질은 molecular layer(분자층), Purkinje cell layer(푸르키네 세포층), granule cell layer(과립층)의 세 층으로 이루어진다(그림 16-1c). 소뇌 피질은 다시 정중 시상면과 나란한(parasagittal) 줄무늬(stripe)로 구획이 나뉜다. Purkinje cell은 dendrite(수상돌기)를 납작한 부채꼴로 펼치며 쥐(rat)에서는 세포 하나가 약 17만 5천 개의 parallel fiber(평행 섬유) 시냅스를 받는다([Napper & Harvey 1988](https://doi.org/10.1002/cne.902740204)). 소뇌의 세포는 두 발생 구역에서 만들어진다. 출생 이후에도 대규모 neurogenesis(신경 생성)가 계속된다([Kim et al. 2026](https://doi.org/10.1016/j.cell.2026.02.014)).
 

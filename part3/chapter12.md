@@ -1,4 +1,4 @@
-# Chapter 12. Astrocyte
+# 12장. Astrocyte
 
 Astrocyte(성상세포)는 글리아의 한 종류다. 인간 뇌에서 글리아의 수는 뉴런보다 조금 적거나 비슷하다. 세포 수를 센 여러 연구를 모으면 대뇌 피질의 gray matter(회색질)를 포함한 여러 영역에서 가장 많은 글리아는 oligodendrocyte(희소돌기세포, 45~75%)이며 astrocyte는 19~40%를 차지한다([von Bartheld et al. 2016](https://doi.org/10.1002/cne.24040)). Astrocyte는 시냅스의 형성과 제거, 기능을 조절하고 대사를 지원한다. 돌기를 뻗어 혈관과 뉴런에 함께 닿는다([Allen & Lyons 2018](https://doi.org/10.1126/science.aat0473)). 단일 세포 자료에서 astrocyte는 뇌 영역에 따라 분자 정체성이 뚜렷하게 달랐다. 성인 인간 뇌의 astrocyte는 telencephalon(종뇌)에 있는 유형과 그 밖의 영역에 있는 유형으로 나뉜다([Siletti et al. 2023](https://doi.org/10.1126/science.add7046)). 영역에 따른 차이는 임신 초기의 glioblast(글리아모세포)와 pre-astrocyte에서 이미 보인다([Braun et al. 2023](https://doi.org/10.1126/science.adf1226)).
 

@@ -1,4 +1,4 @@
-# Chapter 24. Transposable element와 뇌 진화
+# 24장. Transposable element와 뇌 진화
 
 22장에서 우리는 인간 뇌가 다른 영장류와 어떻게 달라졌는지를 살펴봤다. 인간 뇌는 다른 영장류와 같은 세포 유형을 갖지만 유전자 발현이 다르고 neocortex(신피질)가 더 크다. 그런데 이 차이를 만들어낸 원인은 무엇인가? 인간과 침팬지가 갈라진 뒤 두 유전체에는 약 3,500만 개의 단일 염기 변화와 약 500만 개의 indel이 쌓였다([Chimpanzee Sequencing and Analysis Consortium 2005](https://doi.org/10.1038/nature04072)). 두 종의 단백질 코딩 유전자에서 일어난 변화는 대부분 중립이거나 약간 해로운 allele이 고정된 것이었다. 두 종의 형태 차이를 만든 변화는 대부분 유전자를 언제, 어디서, 얼마나 켜고 끄는지를 정하는 cis-regulatory element(시스 조절 요소, CRE)에서 일어났을 것으로 추정되어 왔다([Agoglia et al. 2021](https://doi.org/10.1038/s41586-021-03343-3)). 새 CRE가 생기는 길 가운데 하나가 transposable element(전이인자, TE)다. 한때 "쓰레기 DNA(junk DNA)"로 불렸던 이 서열들이 뇌의 진화에 어떻게 쓰였는지를 이 장에서 다룬다.
 
