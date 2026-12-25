@@ -1702,7 +1702,7 @@
       return '인간 iPSC 오가노이드 네 개를 감각 경로 순서로 붙여 융합한다. 비교 구역에서는 hSeO와 hCO를 바로 붙인다.'
     }
     if (time < T.mature1) {
-      return '융합 후 28일 동안 hASA에서는 axon이 표적 영역으로 뻗고 hdSpO는 hDiO 쪽으로 더 많이 자란다. hSeO–hCO 직접 부착은 projection이 거의 늘지 않는다.'
+      return '융합 후 28일 동안 hASA에서는 axon이 표적 영역으로 뻗고 hdSpO는 hDiO 쪽으로 더 많이 자란다. 직접 붙인 hSeO–hCO 대조에서는 projection이 거의 늘지 않는다.'
     }
     if (time < T.mature2) {
       return '성숙기까지 따로 키운 대조군의 배양액 전체에 αβ-MeATP를 넣으면 P2X3 receptor가 있는 hSeO만 오른다. 나머지 셋은 직접 반응도 연결도 없어 평평하다.'
@@ -1711,10 +1711,10 @@
       return '성숙한 hASA의 배양액 전체에 같은 αβ-MeATP를 넣으면 세 시냅스로 신호가 건너가 네 영역의 칼슘이 모두 오른다.'
     }
     if (time < T.zoom) {
-      return '배양액의 caged glutamate에 405 nm 빛을 hSeO에만 비추면 hSeO 자리에서만 glutamate가 풀린다.'
+      return '배양액의 caged glutamate에 405 nm 빛을 hSeO에만 비추면 hSeO 영역에서만 glutamate가 방출된다.'
     }
     if (time < T.resume) {
-      return 'hSeO에서 시작한 흥분이 세 시냅스를 차례로 건너 hdSpO, hDiO, hCO로 전달된다. Membrane potential 확대는 ms 단위 지연을 가정한 모의 곡선이다.'
+      return '감각 오가노이드인 hSeO에서 시작한 흥분이 세 시냅스를 차례로 건너 hdSpO, hDiO, hCO로 전달된다. Membrane potential 확대는 ms 단위 지연을 가정한 모의 곡선이다.'
     }
     if (time < T.still) {
       return '전기적 전달이 초 단위 calcium imaging의 한 프레임보다 훨씬 짧아 네 영역의 칼슘 곡선이 거의 함께 오른다.'

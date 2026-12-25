@@ -43,7 +43,7 @@ Guided 프로토콜은 unguided 프로토콜보다 재현성이 높았고([Yoon 
 
 피질-striatum과 감각 경로 어셈블로이드에서는 axon이 어느 정도 표적을 골라 자랐다. 피질 뉴런은 striatum으로 axon을 보내지만 역방향 projection은 거의 생기지 않았고 척수 오가노이드의 뉴런은 감각 오가노이드보다 thalamus 오가노이드(hDiO) 쪽으로 axon을 더 많이 보냈다. 감각 오가노이드를 피질 오가노이드에 바로 붙이면 projection이 조금만 생기고 시간이 지나도 늘지 않았다. 두 어셈블로이드에서 한쪽 영역을 자극하면 다른 쪽 영역에서 반응이 나타나 기능적 시냅스가 생겼음을 시사했다. Thalamus-피질 어셈블로이드에서는 시냅스 단백질이 axon에 맞닿아 있는 것까지 확인했다.
 
-<iframe src="../assets/animations/sensory-assembloid-relay.html" title="상행 감각 경로 어셈블로이드(hASA)의 표적 선택적 axon 성장과 시냅스 전달" loading="lazy" style="display:block;width:100%;height:624px;margin:1.5em 0 1em;border:0">
+<iframe src="../assets/animations/sensory-assembloid-relay.html?v=2" title="상행 감각 경로 어셈블로이드(hASA)의 표적 선택적 axon 성장과 시냅스 전달" loading="lazy" style="display:block;width:100%;height:624px;margin:1.5em 0 1em;border:0">
 
 ![상행 감각 경로 어셈블로이드(hASA)의 표적 선택적 axon 성장과 시냅스 전달](../assets/animations/sensory-assembloid-relay.png)
 

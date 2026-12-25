@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>같은 조직을 세 기술이 읽을 때 남는 정보와 잃는 정보</title>
+<title>같은 조직을 세 기술로 분석할 때 남는 정보와 잃는 정보</title>
 </head>
 <body>
-<noscript><img src="same-tissue-three-readouts.png" alt="같은 조직을 bulk RNA-seq, single-cell RNA-seq, spatial transcriptomics로 읽은 결과" style="width:100%"></noscript>
+<noscript><img src="same-tissue-three-readouts.png" alt="같은 조직을 bulk RNA-seq, single-cell RNA-seq, spatial transcriptomics로 분석한 결과" style="width:100%"></noscript>
 <script src="player.js"></script>
 <script>
 /*
@@ -332,7 +332,7 @@
   function bulk(pen, time) {
     const { cards, bars, rnas, narrow } = P
     const lost = phase(time, 11, 11.6)
-    card(pen, cards[0], 1, 'Bulk RNA-seq', [{ str: '세포 구분 안 됨', on: lost }, { str: '위치 잃음', on: lost }])
+    card(pen, cards[0], 1, 'Bulk RNA-seq', [{ str: '세포 구분 안 됨', on: lost }, { str: '공간 정보 소실', on: lost }])
     const lit = phase(time, LAST + 0.2, LAST + 0.7)
     if (lit > 0) {
       pen.fillStyle = rgba(YELLOW, 0.75 * lit)
@@ -369,7 +369,7 @@
   function single(pen, time) {
     const { cards, line, narrow, home, jumble, rnas, k, dot, slice } = P
     const lost = phase(time, 17.4, 18)
-    card(pen, cards[1], 2, 'Single-cell RNA-seq', [{ str: '세포 구분됨', kept: true, on: phase(time, 20.4, 21) }, { str: '위치 잃음', on: lost }])
+    card(pen, cards[1], 2, 'Single-cell RNA-seq', [{ str: '세포 구분됨', kept: true, on: phase(time, 20.4, 21) }, { str: '공간 정보 소실', on: lost }])
     const lit = phase(time, LAST + 1, LAST + 1.5)
     if (lit > 0) {
       pen.fillStyle = rgba(YELLOW, 0.75 * lit)
@@ -439,7 +439,7 @@
   function spatial(pen, time) {
     const { cards, maps, slice, home, dot, narrow } = P
     const on = phase(time, 29.8, 30.4)
-    card(pen, cards[2], 3, 'Spatial transcriptomics', [{ str: '세포 구분됨', kept: true, on }, { str: '위치 남음', kept: true, on }])
+    card(pen, cards[2], 3, 'Spatial transcriptomics', [{ str: '세포 구분됨', kept: true, on }, { str: '공간 정보 보존', kept: true, on }])
     const lit = phase(time, LAST + 1.8, LAST + 2.3)
     text(pen, maps[0].x + 1, cards[2].y + cards[2].h - (narrow ? 7 : 10), '점 하나가 세포 하나. 작은 회색 점은 RNA가 없는 세포.', { size: 11 })
     maps.forEach((m, g) => {
@@ -538,17 +538,17 @@
     setup,
     paint,
     caption(time) {
-      if (time < 3.1) return `대뇌 피질 조각에 세포 ${CELLS.length}개가 있다. Gene A의 RNA는 모든 세포에 두 개씩 있다.`
+      if (time < 3.1) return `세포 ${CELLS.length}개로 이루어진 대뇌 피질 조각이 있고 Gene A의 RNA가 모든 세포에 두 개씩 들어 있다고 해 보자.`
       if (time < GRIND - 0.2) return `Gene B의 RNA는 microglia 두 개에만 스무 개씩 있다. 두 유전자의 RNA는 합하면 각각 ${TOTAL[1]}개다.`
       if (time < COUNT - 0.1) return 'Bulk RNA-seq는 조각을 갈아 RNA를 한데 섞는다. 섞인 RNA가 어느 세포에서 나왔는지는 알 수 없게 된다.'
       if (time < SECOND) return `RNA 하나를 read 하나로 읽었다고 하면 Gene A와 Gene B의 값은 똑같이 ${TOTAL[0]}이다.`
-      if (time < SORT - 0.4) return 'Single-cell RNA-seq는 조각 2의 세포를 흩어 하나씩 읽는다. 세포가 조각의 어디에 있었는지는 알 수 없게 된다.'
-      if (time < THIRD) return '읽은 뒤 여기 그리지 않은 유전자까지 견주어 발현이 비슷한 세포끼리 모으고 유형을 정한다. Gene B의 RNA는 microglia 두 개에서만 나온다.'
-      if (time < LAST) return 'Spatial transcriptomics는 조각 3을 흩지 않고 RNA와 그 위치를 함께 기록한다. 이 가상의 조각에서는 Gene B의 RNA가 있는 세포 두 개가 이웃해 있다.'
+      if (time < SORT - 0.4) return 'Single-cell RNA-seq는 조각 2의 세포를 하나씩 분리해 분석한다. 세포가 원래 조직의 어디에 있었는지는 알 수 없게 된다.'
+      if (time < THIRD) return '분석한 뒤 여기 그리지 않은 유전자까지 비교해 발현이 비슷한 세포끼리 모으고 유형을 정한다. Gene B의 RNA는 microglia 두 개에서만 나온다.'
+      if (time < LAST) return 'Spatial transcriptomics는 조각 3의 세포를 분리하지 않고 RNA와 공간 좌표를 함께 기록한다. 이 가상의 조각에서는 Gene B의 RNA가 있는 세포 두 개가 이웃해 있다.'
       return 'Gene B는 bulk RNA-seq에서 값 하나로, single-cell RNA-seq에서 세포 두 개로, spatial transcriptomics에서 조각 안에 이웃한 세포 두 개로 나타난다.'
     },
     alt: () =>
-      '세포 20개로 이루어진 같은 대뇌 피질 조각 셋을 세 기술로 읽는다. Bulk RNA-seq에서는 RNA의 합이 같은 Gene A와 Gene B의 값이 40으로 같고 RNA가 어느 세포에서 나왔는지는 알 수 없다. Single-cell RNA-seq에서는 세포가 흩어져 위치를 잃지만 Gene B의 RNA가 microglia 두 개에서만 나온다. Spatial transcriptomics에서는 그 두 세포가 조각 안에서 이웃해 있는 것까지 보인다.',
+      '세포 20개로 이루어진 같은 대뇌 피질 조각 셋을 세 기술로 분석한다. Bulk RNA-seq에서는 RNA의 합이 같은 Gene A와 Gene B의 값이 40으로 같고 RNA가 어느 세포에서 나왔는지는 알 수 없다. Single-cell RNA-seq에서는 세포를 분리해 공간 정보를 잃지만 Gene B의 RNA가 microglia 두 개에서만 나온다. Spatial transcriptomics에서는 그 두 세포가 조각 안에서 이웃해 있는 것까지 보인다.',
   })
 })()
 </script>

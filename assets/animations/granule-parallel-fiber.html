@@ -1754,7 +1754,7 @@
     const stackOn = phase(time, 29.7, 30.5)
     const c1FootText = narrow && stackOn > 0.5
       ? '↑ 위: 늦은 섬유    ↓ 아래: 이른 섬유'
-      : '세로 점선 ②: 단면 ②의 절단 위치'
+      : '세로 점선 ②: 단면 ②의 절단면'
     const c1FootColor = narrow && stackOn > 0.5 ? GC_FOCUS : MUTED
     const c1FootWeight = narrow && stackOn > 0.5 ? 600 : 400
 
@@ -1876,13 +1876,13 @@
     setup,
     paint,
     caption(time) {
-      if (time < 4.0) return '마우스 출생 후 초기 소뇌 피질의 모형이다. 바깥쪽 outer EGL에서 Atoh1+ progenitor가 분열하며 세포 수가 빠르게 늘어난다.'
+      if (time < 4.0) return '마우스 출생 후 초기 소뇌 피질의 발달 과정을 따라가 보자. 바깥쪽 outer EGL에서 Atoh1+ progenitor가 분열하며 세포 수가 빠르게 늘어난다.'
       if (time < 8.5) return '분열을 마친 이른 시기의 granule cell 하나가 inner EGL로 내려와 양옆으로 두 돌기를 뻗는다. 이 가로 돌기가 parallel fiber의 시작이며 soma는 가까운 Bergmann glia 섬유에 닿는다.'
       if (time < 13.0) return 'Soma가 Bergmann glia 섬유를 따라 Purkinje cell 사이를 지나 IGL로 내려간다. 가로로 뻗은 parallel fiber는 그 높이에 남고 내려간 길에 세로 axon이 이어져 T자 모양을 이룬다.'
       if (time < 20.5) return 'Granule cell이 잇달아 내려가며 새 parallel fiber가 앞선 섬유 위에 차례로 쌓인다. Molecular layer가 아래에서 위로 두꺼워지며 EGL을 밀어 올리고 Purkinje cell dendrite가 parallel fiber와 직각인 면으로 자라 오른다.'
-      if (time < 25.5) return '늦은 시기의 granule cell은 위로 밀려 올라간 inner EGL에서 parallel fiber를 뻗는다. 이 세포가 더 긴 길을 따라 IGL로 내려가면서 늦게 만든 섬유일수록 pia 가까이에 놓인다.'
+      if (time < 25.5) return '늦은 시기의 granule cell은 위로 밀려 올라간 inner EGL에서 parallel fiber를 뻗는다. 이 세포가 더 긴 길을 따라 IGL로 내려가면서 늦게 만든 섬유일수록 pia 가까운 위층에 쌓인다.'
       if (time < 30.0) return '마지막 progenitor까지 분화해 이동을 마치면 바깥의 EGL은 완전히 사라진다. 성체 소뇌 피질에는 molecular layer, Purkinje cell layer, granule cell layer의 세 층만 남는다.'
-      return '이른 세포의 parallel fiber는 아래쪽에 놓이고 늦은 세포의 parallel fiber는 위쪽에 쌓인다. 90도 단면에서는 납작한 Purkinje cell dendrite 부채꼴에 이 섬유들이 직각으로 만난다.'
+      return '이른 세포의 parallel fiber는 아래쪽에 남고 늦은 세포의 parallel fiber는 위쪽에 쌓인다. 90도 단면에서는 납작한 Purkinje cell dendrite 부채꼴에 이 섬유들이 직각으로 만난다.'
     },
     alt: () => '마우스 출생 후 소뇌 피질의 두 직각 단면에서 outer EGL의 Atoh1+ progenitor가 분열한 뒤 분화해 inner EGL에서 양옆으로 parallel fiber를 뻗고 Bergmann glia 섬유를 따라 Purkinje cell 사이를 지나 IGL로 내려가 T자 axon을 완성한다. 새 parallel fiber가 아래에서 위로 쌓이며 molecular layer가 두꺼워지고 마지막 progenitor까지 이동을 마치면 EGL이 사라져 성체 세 층 구조가 남는다. 모의 데이터.',
   })

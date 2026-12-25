@@ -1081,7 +1081,7 @@
       const first = view.narrow ? '위쪽' : '왼쪽'
       const second = view.narrow ? '아래쪽' : '오른쪽'
       if (time < T.initEnd) {
-        return `길이가 같고 뇌에서 모두 많이 발현되는 두 exon을 인간 16명(exon 사본 32개)의 모의 집단에서 비교한다. ${first} tolerated exon은 변이가 fitness를 낮추지 않고 ${second} critical exon은 해로운 변이가 fitness를 80% 낮춘다.`
+        return `인간 16명(exon 사본 32개)의 모의 집단에 길이가 같고 뇌 발현이 높은 두 exon이 있다고 가정해 보자. ${first} tolerated exon은 변이가 fitness를 낮추지 않고 ${second} critical exon은 해로운 변이가 fitness를 80% 낮춘다.`
       }
       if (time < T.g1End) {
         return '1세대에서 두 exon 모두 사본당 같은 확률(5%)로 새 DNV가 생긴다. Tolerated exon에 3개, critical exon에 2개가 무작위로 나타났다.'
@@ -1099,7 +1099,7 @@
         return '세대를 거듭하면 tolerated exon에서는 물려받은 변이가 무작위 전달을 거치며 점차 쌓인다. Critical exon에서는 대부분 한 세대 만에 제거되고 드물게 다음 세대로 건너간 변이도 곧 줄어든다.'
       }
       if (time < T.fastEnd) {
-        return '15세대처럼 critical exon에 물려받은 변이가 잠시 3개까지 남아도 다음 세대에 다시 제거된다. 20세대에 이르면 두 exon의 변이 분포가 뚜렷하게 갈린다.'
+        return '15세대처럼 critical exon에 물려받은 변이가 잠시 3개까지 남아도 다음 세대에 다시 제거된다. 20세대에 이르면 두 exon의 변이 분포가 뚜렷하게 달라진다.'
       }
       return '20세대 동안 새로 생긴 DNV는 두 exon이 33개와 36개로 비슷했지만 20세대에 남은 변이는 25개와 2개로 크게 벌어졌다. Purifying selection은 critical exon의 물려받은 변이를 낮게 묶어 두지만 매 세대 새로 생기는 DNV까지 막지는 못한다.'
     },

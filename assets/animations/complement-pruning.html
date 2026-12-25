@@ -1021,7 +1021,7 @@
         iw: 14,
       },
       {
-        label: '제거된 자리',
+        label: '제거된 시냅스',
         icon: (x, y) => {
           pen.save()
           pen.translate(x + 7, y)
@@ -1114,8 +1114,8 @@
       const R1 = view.narrow ? '아래는' : '오른쪽은'
       const LP = view.narrow ? '위 패널' : '왼쪽 패널'
       const RP = view.narrow ? '아래 패널' : '오른쪽 패널'
-      if (time < 2.5) return '마우스 생후 5일 dLGN의 RGC 시냅스 모형이다. 두 조건 모두 dLGN 뉴런 dendrite(수상돌기) 하나에 RGC presynaptic 말단 다섯 개가 연결된 상태에서 시작한다.'
-      if (time < 6.0) return `C1q가 시냅스에 붙으면 그 하류의 C3가 같은 자리에 쌓인다. ${L1} 두 곳에만 표지가 붙었고 ${R1} 네 곳에 넓게 쌓였다고 가정했다.`
+      if (time < 2.5) return '마우스 생후 5일 dLGN 뉴런의 dendrite(수상돌기) 하나에 RGC presynaptic 말단 다섯 개가 연결되어 있다고 해 보자.'
+      if (time < 6.0) return `C1q가 시냅스에 붙으면 그 하류의 C3가 같은 시냅스에 쌓인다. ${L1} 두 시냅스에만 표지가 붙고 ${R1} 네 시냅스에 넓게 쌓였다고 가정해 보자.`
       if (time < 10.5) return '이 모형에서는 CR3와 C3 경로만 분리해 본다. Microglia가 돌기를 뻗어 닿아도 C3가 없는 시냅스에서는 CR3가 결합하지 못하므로 돌기를 거두고 시냅스를 남긴다.'
       if (time < 16.0) return 'C3가 붙은 시냅스에 닿으면 microglia 표면의 CR3가 C3를 알아보고 결합한다. 돌기가 RGC presynaptic 말단을 감싸 떼어 낸 뒤 soma(세포체) 안 phagosome(포식소체)으로 삼키고 아래 dendrite를 남긴다.'
       if (time < 21.6) return `${LP}의 나머지 시냅스를 차례로 살핀다. 표지가 없던 세 곳은 남고 C3가 붙은 두 말단만 삼켜져 세 개의 시냅스가 남는다.`

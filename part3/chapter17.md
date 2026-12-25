@@ -52,7 +52,7 @@ Striatum에서는 patch(또는 striosome)와 matrix라는 두 구획이 서로 �
 
 **그림 17-4. 마우스 dorsal striatum의 두 직접 경로 MSN과 substantia nigra 도파민 뉴런.** (a) 마우스 뇌의 sagittal 단면에서 본 dorsal striatum과 substantia nigra(흑질, SN). *Kremen1*+ dMSN(남색)과 *Calb1*+ dMSN(하늘색)이 SN으로 axon을 보내고 SN의 도파민 뉴런(주황색)은 dorsal striatum으로 axon을 보낸다. (b) Striatum의 coronal 단면 한쪽과 patch 둘레의 확대. Patch가 matrix 사이에 섬처럼 흩어져 있다. *Kremen1*+ dMSN은 patch MSN의 약 절반을 차지하고 matrix에도 일부 있다. (c) SN의 확대. 도파민 뉴런은 SNc에서 SNr로 긴 dendrite를 뻗는다. *Kremen1*+ dMSN의 axon이 이 dendrite를 감싸 dendron bouquet를 만든다. 흰 점은 도파민 뉴런의 *Gabbr1* receptor다. *Calb1*+ dMSN의 axon도 SNr에서 도파민 뉴런의 dendrite와 만나고 드물게 bouquet와 비슷한 구조를 만든다. (d) 보행 시작(onset)과 멈춤(offset)에 맞춘 두 dMSN의 활동과 이동 속도(velocity). *Calb1*+ dMSN은 보행 시작 전에 활동이 오르기 시작하고 *Kremen1*+ dMSN은 시작 직후에 오른다. 멈출 때는 *Kremen1*+ dMSN의 활동이 커진다. 점의 시각은 논문에 실린 평균값이고 곡선의 모양은 가상의 예다. (e) SN에서 각 dMSN의 axon을 빛으로 자극할 때 dorsal striatum의 도파민 신호. *Kremen1*+ axon을 자극하면 크게 줄었다가 자극이 끝난 뒤 기준선 위로 반동한다. *Calb1*+ axon을 자극하면 잠깐 늘었다가 조금 줄어든다. 곡선은 변화의 방향과 상대적인 크기만 보인다. ([Dong et al. 2025](https://doi.org/10.1038/s41467-025-58007-x)의 Figure 2, 3, 7을 바탕으로 다시 그림)
 
-<iframe src="../assets/animations/direct-pathway-brake-loop.html" title="마우스 dorsal striatum 직접 경로의 두 dMSN과 substantia nigra 도파민 되먹임 회로" loading="lazy" style="display:block;width:100%;height:618px;margin:1.5em 0 1em;border:0">
+<iframe src="../assets/animations/direct-pathway-brake-loop.html?v=2" title="마우스 dorsal striatum 직접 경로의 두 dMSN과 substantia nigra 도파민 되먹임 회로" loading="lazy" style="display:block;width:100%;height:595px;margin:1.5em 0 1em;border:0">
 
 ![마우스 dorsal striatum의 Calb1+ matrix dMSN과 Kremen1+ patch dMSN을 SN에서 5초간 20 Hz 빛으로 자극할 때 달라지는 도파민 되먹임 회로와 모의 도파민 곡선](../assets/animations/direct-pathway-brake-loop.png)
 

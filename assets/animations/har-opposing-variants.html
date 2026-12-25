@@ -6,7 +6,7 @@
 <title>한 HAR 안의 반대 방향 변이가 lentiMPRA에서 상쇄되는 과정</title>
 </head>
 <body>
-<noscript><img src="har-opposing-variants.png" alt="배양한 인간 NPC의 lentiMPRA 모형에서 세 변이 자리를 가진 HAR의 침팬지 서열(T-G-C, 0.00)과 인간 서열(C-A-T, +0.20)의 최종 차이는 작지만 v1은 +1.47로 높이고 v2와 v3은 -1.00과 -0.38로 낮추며 중간 조합 전체 폭은 2.81이다. 모의 데이터." style="width:100%"></noscript>
+<noscript><img src="har-opposing-variants.png" alt="배양한 인간 NPC의 lentiMPRA 모형에서 변이 부위가 세 곳인 HAR의 침팬지 서열(T-G-C, 0.00)과 인간 서열(C-A-T, +0.20)의 최종 차이는 작지만 v1은 +1.47로 높이고 v2와 v3은 -1.00과 -0.38로 낮추며 중간 조합 전체 폭은 2.81이다. 모의 데이터." style="width:100%"></noscript>
 <script src="player.js"></script>
 <script>
 /*
@@ -1087,16 +1087,16 @@
     setup,
     paint,
     caption(time) {
-      if (time < 5.5) return '배양한 인간 NPC에서 침팬지 HAR 서열을 lentiMPRA로 잰다. 기준 log2 값은 0.00이다.'
+      if (time < 5.5) return '배양한 인간 NPC에서 침팬지 HAR 서열의 활성을 lentiMPRA로 측정한다고 해 보자. 기준 log2 값은 0.00이다.'
       if (time < 10.0) return '인간 최종 서열은 +0.20으로 차이가 작다. 각 변이의 작용 방향은 아직 보이지 않는다.'
-      if (time < 14.5) return '변이 1(v1, T→C)만 넣으면 TF1이 붙어 활성이 +1.47(약 2.8배)로 치솟는다.'
+      if (time < 14.5) return '변이 1(v1, T→C)만 넣으면 TF1이 붙어 활성이 +1.47(약 2.8배)로 크게 오른다.'
       if (time < 19.5) return '변이 2(v2)와 변이 3(v3)은 TF가 떨어져 활성이 -1.00과 -0.38로 내려간다.'
-      if (time < 27.0) return '두 변이를 조합하면 v1의 상승을 v2와 v3이 눌러 가운데로 모인다. 약화 변이 둘만 겹치면 가장 낮다.'
+      if (time < 27.0) return '두 변이를 조합하면 v1의 상승 효과를 v2와 v3이 상쇄해 활성이 중간 수준으로 낮아진다. 약화 변이 둘만 겹치면 가장 낮다.'
       if (time < 31.0) return '세 변이가 모이면 상쇄되어 +0.20이 된다. 중간 폭(2.81)이 훨씬 넓다.'
-      return '변이 순서는 알 수 없지만 중간 조합을 재면 반대 방향 변이의 조율이 드러난다.'
+      return '변이 순서는 알 수 없지만 중간 조합을 측정하면 반대 방향 변이의 상쇄 작용이 드러난다.'
     },
     alt: () =>
-      '배양한 인간 NPC의 lentiMPRA 모형에서 세 변이 자리를 가진 HAR의 침팬지 서열(T-G-C, 0.00)과 인간 서열(C-A-T, +0.20)의 최종 차이는 작지만 v1은 +1.47로 높이고 v2와 v3은 -1.00과 -0.38로 낮추며 중간 조합 전체 폭은 2.81이다. 모의 데이터.',
+      '배양한 인간 NPC의 lentiMPRA 모형에서 변이 부위가 세 곳인 HAR의 침팬지 서열(T-G-C, 0.00)과 인간 서열(C-A-T, +0.20)의 최종 차이는 작지만 v1은 +1.47로 높이고 v2와 v3은 -1.00과 -0.38로 낮추며 중간 조합 전체 폭은 2.81이다. 모의 데이터.',
   })
 })()
 </script>

@@ -6,7 +6,7 @@
 <title>Mosaic 오가노이드의 클론 분화와 오가노이드 내 비교</title>
 </head>
 <body>
-<noscript><img src="mosaic-organoid-clones.png" alt="인간 hESC mosaic 오가노이드 두 개에서 서로 다른 gRNA 클론의 세포 구성이 갈라지고 오가노이드 내 비교(CMH)로 ARID1B 효과가 드러나는 과정" style="width:100%"></noscript>
+<noscript><img src="mosaic-organoid-clones.png" alt="인간 hESC mosaic 오가노이드 두 개에서 서로 다른 gRNA 클론의 세포 구성이 달라지고 오가노이드 내 비교(CMH)로 ARID1B 효과가 드러나는 과정" style="width:100%"></noscript>
 <script src="player.js"></script>
 <script>
 /*
@@ -1578,13 +1578,13 @@
   /* ---- 설명 문구 (설계안 3절과 100% 일치) ---- */
 
   function caption(time) {
-    if (time < 4.5) return '배양 5일 인간 hESC embryoid body 두 개에 4-OHT를 넣어 약 22% progenitor에서 eCas9을 켜는 모의 조건이다. 같은 덩어리에 Control, 유전자 X, ARID1B gRNA 세포가 섞여 있다.'
+    if (time < 4.5) return '배양 5일 인간 hESC embryoid body 두 개에 4-OHT를 넣어 약 22% progenitor에서 eCas9을 켠다고 가정해 보자. 같은 덩어리에 Control, 유전자 X, ARID1B gRNA 세포가 섞여 있다.'
     if (time < 9.0) return 'Neural induction 뒤 같은 조건으로 키워도 오가노이드 1은 dorsal 우세, 오가노이드 2는 ventral 우세로 자란다. 각 영역에서 서로 다른 gRNA를 가진 progenitor가 분열을 시작한다.'
     if (time < 15.5) return '4개월 동안 각 progenitor가 분열해 클론을 이룬다. 같은 오가노이드 안에서도 ARID1B 클론은 dorsal IPC와 L5/6, L2/3 EN을 적게 만들고 ventral v-RGC를 크게 늘린다.'
     if (time < 20.5) return '4개월째에 eCas9이 켜진 세포의 scRNA-seq 자료를 gRNA별로 모아 세포 구성을 집계한다. 두 오가노이드 모두에서 ARID1B 막대는 같은 오가노이드의 Control보다 ventral 비율이 높다.'
     if (time < 26.0) return '그러나 오가노이드 1의 ARID1B(dorsal 6/14)와 오가노이드 2의 Control(dorsal 7/15)은 비율이 비슷하다. 따로 키운 오가노이드를 비교하면 오가노이드 간 편차가 효과를 가린다.'
-    if (time < 31.0) return '같은 오가노이드 안의 Control gRNA와 비교해 두 오가노이드 결과를 CMH로 합치면 바탕 편차가 사라진다. 유전자 X는 0 부근에 남고 ARID1B에서만 dorsal IPC와 L5/6, L2/3 EN 감소, v-RGC 증가가 드러난다.'
-    return 'Mosaic 오가노이드에서는 서로 다른 gRNA와 Control gRNA가 같은 조직 안에서 함께 자란다. 내부 대조군과 비교하면 오가노이드 간 편차를 걷어 내고 세포 구성 변화를 가려낼 수 있다.'
+    if (time < 31.0) return '같은 오가노이드 안의 Control gRNA와 비교해 두 오가노이드 결과를 CMH로 합치면 오가노이드 간 기저 편차가 사라진다. 유전자 X는 0 부근에 남고 ARID1B에서만 dorsal IPC와 L5/6, L2/3 EN 감소, v-RGC 증가가 드러난다.'
+    return 'Mosaic 오가노이드에서는 서로 다른 gRNA와 Control gRNA가 같은 조직 안에서 함께 자란다. 내부 대조군과 비교하면 오가노이드 간 편차를 제거하고 세포 구성 변화를 가려낼 수 있다.'
   }
 
   conceptAnimation({

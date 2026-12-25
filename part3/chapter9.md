@@ -47,7 +47,7 @@ PTEN은 PI3K/AKT 경로를 억제하는 lipid phosphatase다([Varga et al. 2009]
 
 Radial glia는 직접 뉴런을 만들기도 하지만 많은 경우 IPC를 먼저 만든다([Nowakowski et al. 2016](https://doi.org/10.1016/j.neuron.2016.09.005), 6장). IPC는 SVZ에서 분열하며 [EOMES](https://www.genecards.org/cgi-bin/carddisp.pl?gene=EOMES)(TBR2로도 알려진), [PPP1R17](https://www.genecards.org/cgi-bin/carddisp.pl?gene=PPP1R17) 같은 마커를 발현한다([Cadwell et al. 2019](https://doi.org/10.1016/j.neuron.2019.07.009); [Keefe et al. 2025](https://doi.org/10.1038/s41586-025-09033-8)). IPC는 symmetric division으로 두 개의 neuroblast(신경모세포)를 만들며 인간 SZo의 IPC는 여러 번 분열하기도 한다. 이런 transit amplification(증폭 분열) 덕분에 radial glia 하나가 만들 수 있는 뉴런의 수가 늘어난다([Hansen et al. 2010](https://doi.org/10.1038/nature08845); [Braun et al. 2023](https://doi.org/10.1126/science.adf1226)). Radial glia가 한 번 분열해 뉴런 하나를 직접 만들 때와 비교하면 IPC를 거칠 때는 같은 분열에서 뉴런이 적어도 두 개 나온다. 수정 후 5~14주(PCW) 인간 뇌 전체 아틀라스의 발현 양상은 IPC의 cell fate(세포 운명)가 G1기 후반에 정해진다는 앞선 연구와 맞았고 BCL11B, NEUROD6, INA 같은 뉴런 유전자의 발현은 G1기를 지나면서 늘기 시작했다([Braun et al. 2023](https://doi.org/10.1126/science.adf1226)). 뉴런 유전자를 발현하는 IPC는 radial glia와 비슷한 IPC보다 세포 전체의 RNA 분자 수가 많았다. 이 차이는 세포의 성장과 분화 결정을 잇는 기전의 후보다.
 
-<iframe src="../assets/animations/transit-amplification.html" title="IPC 분열 횟수가 0회, 1회, 2회일 때 6주기 동안 쌓이는 neuroblast 수 비교" loading="lazy" style="display:block;width:100%;height:617px;margin:1.5em 0 1em;border:0">
+<iframe src="../assets/animations/transit-amplification.html?v=2" title="IPC 분열 횟수가 0회, 1회, 2회일 때 6주기 동안 쌓이는 neuroblast 수 비교" loading="lazy" style="display:block;width:100%;height:617px;margin:1.5em 0 1em;border:0">
 
 ![VZ의 radial glia 1개에서 시작해 IPC 분열이 0회, 1회, 2회일 때 6주기 끝에 누적 neuroblast가 6개, 10개, 16개로 달라지는 모의 모형](../assets/animations/transit-amplification.png)
 

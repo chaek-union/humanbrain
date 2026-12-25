@@ -92,13 +92,13 @@ PCW = 수정 후 주수 (post-conceptional weeks).
 
 연구진은 공여자의 genotype(유전형)을 분석한 결과로 expression quantitative trait locus(발현 양적 형질 유전좌, eQTL)도 찾았다. eQTL이란 사람들 사이의 genotype 차이가 어떤 유전자의 발현량 차이와 연관되는 유전체 자리를 말한다. 유전자 가까이에 있으면 cis-eQTL, 멀리 떨어져 있거나 다른 염색체에 있으면 trans-eQTL이라고 부른다. 예를 들어 유전자 X의 promoter(프로모터) 근처에 있는 SNP에서 allele(대립유전자) G를 가진 염색체가 allele A를 가진 염색체보다 유전자 X의 mRNA를 더 많이 만들면 발현량은 genotype GG, AG, AA의 순서로 낮아진다(그림 2-3a). SNP란 유전체의 특정 위치에서 DNA 염기 하나가 사람마다 다른 자리를 말하며 그 자리에 올 수 있는 염기 각각을 allele이라고 한다. 이 연구는 표본 수를 고려해 cis-eQTL만 찾았고 전사가 시작되거나 끝나는 자리에서 10 kb 이내에 있는 SNP를 검사했다. 그 결과 neocortex에서 39개, hippocampus에서 8개, amygdala에서 4개, striatum에서 2개, mediodorsal nucleus of thalamus에서 6개, cerebellar cortex에서 5개 유전자의 eQTL이 나왔다. 한 예로 rs10785190의 genotype이 AA인 사람은 neocortex에서 [*GLIPR1L2*](https://www.genecards.org/cgi-bin/carddisp.pl?gene=GLIPR1L2)의 발현이 GG나 AG인 사람보다 낮았다(그림 2-3b).
 
-<iframe src="../assets/animations/eqtl-people-add-up.html" title="사람 수가 늘면서 eQTL이 드러나는 과정" loading="lazy" style="display:block;width:100%;height:583px;margin:1.5em 0 1em;border:0">
+<iframe src="../assets/animations/eqtl-people-add-up.html?v=2" title="사람 수가 늘면서 eQTL이 드러나는 과정" loading="lazy" style="display:block;width:100%;height:583px;margin:1.5em 0 1em;border:0">
 
 ![사람 수가 늘면서 eQTL이 드러나는 과정(모의 데이터)](../assets/animations/eqtl-people-add-up.png)
 
 </iframe>
 
-위의 장면은 모의 데이터로 eQTL이 드러나는 과정을 보인다. 점선은 아홉 명, 굵은 선은 60명일 때의 중앙값이다. 그림 2-3a처럼 allele이 G인 염색체는 유전자 X의 mRNA를 평균 3개, A인 염색체는 평균 1개 만든다고 정했다. 유전자 Y의 mRNA는 allele과 관계없이 염색체마다 평균 2개다. 여기에 사람마다 다른 정도를 더했다. 사람이 적으면 중앙값이 우연히 높거나 낮게 나와 두 유전자를 구별하기 어렵다. 60명이 모이면 유전자 X에서는 genotype에 따른 차이가 뚜렷하고 유전자 Y에서는 중앙값이 서로 비슷해진다. 실제로 필요한 사람 수는 차이의 크기, 사람마다 발현량이 다른 정도, allele의 빈도에 따라 다르다. SNP, 사람 수, 발현량은 모두 가상으로 정했고 SNP와 유전자 사이의 거리도 실제 비율이 아니다.
+위 장면은 모의 데이터로 eQTL이 드러나는 과정을 보여 준다. 점선은 아홉 명, 굵은 선은 60명일 때의 중앙값이다. 그림 2-3a처럼 allele이 G인 염색체는 유전자 X의 mRNA를 평균 3개, A인 염색체는 평균 1개 만든다고 정했다. 유전자 Y의 mRNA는 allele과 관계없이 염색체마다 평균 2개다. 여기에 사람마다 다른 정도를 더했다. 사람이 적으면 중앙값이 우연히 높거나 낮게 나와 두 유전자를 구별하기 어렵다. 60명이 모이면 유전자 X에서는 genotype에 따른 차이가 뚜렷하고 유전자 Y에서는 중앙값이 서로 비슷해진다. 실제로 필요한 사람 수는 차이의 크기, 사람마다 발현량이 다른 정도, allele의 빈도에 따라 다르다. SNP, 사람 수, 발현량은 모두 가상으로 정했고 SNP와 유전자 사이의 거리도 실제 비율이 아니다.
 
 eQTL은 genome-wide association study(전장 유전체 연관 분석, GWAS)의 결과를 해석하는 데 쓰인다. GWAS란 많은 사람의 유전체를 비교하여 특정 trait(형질, 키나 질병 같은 특성)와 연관된 DNA 변이를 찾는 통계 분석이다. 어떤 SNP의 특정 allele을 가진 사람들에게서 어떤 병이 더 흔하거나 키가 더 크다는 연관을 찾아낸다. 하지만 그 변이가 어떤 유전자를 거쳐 영향을 미치는지는 GWAS만으로는 알기 어렵다. 같은 자리에서 GWAS 신호와 유전자 X의 eQTL 신호가 겹치고 유전자 Y의 eQTL 신호는 없다면 유전자 X가 그 연관을 설명할 후보가 된다(그림 2-3c). 다만 가까이 있는 변이들은 함께 유전되는 경우가 많아 서로 다른 변이가 만든 두 신호가 같은 자리에 겹쳐 보일 수도 있다. 그래서 신호가 겹친 유전자는 후보로만 보고 인과관계는 별도의 분석과 실험으로 확인한다. 성인 뇌의 eQTL은 2011년 이전에도 주로 대뇌 피질에서 보고되어 있었고 [Kang et al. 2011](https://doi.org/10.1038/nature10523)은 여러 영역과 발달 시기의 표본으로 범위를 넓혔다.
 

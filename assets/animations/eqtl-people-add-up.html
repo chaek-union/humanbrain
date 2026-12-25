@@ -227,7 +227,7 @@
 
     /* 60명 가운데 잰 사람 */
     const done = people.filter((p) => time >= p.land).length
-    text(pen, `발현을 잰 사람 ${done}명`, ...P.count, { size: 12.5, weight: 600 })
+    text(pen, `발현을 측정한 사람 ${done}명`, ...P.count, { size: 12.5, weight: 600 })
     people.forEach((p, i) => {
       const lit = i < 9 ? time >= p.start && time < p.land : time >= p.start && time < p.land + 0.1
       person(pen, ...seat(i), P.crowd.s, time >= p.start ? rgba(INK, 0.85) : rgba(INK, 0.16), Math.max(lit ? 1 : 0, i === 1 ? home : 0))
@@ -323,7 +323,7 @@
     setup,
     paint,
     caption(time) {
-      if (time < SLOW[1]) return '가상의 SNP 하나와 가까운 두 유전자를 본다. 한 사람의 두 염색체에서 나온 mRNA를 유전자마다 더한 수가 점의 높이다.'
+      if (time < SLOW[1]) return '가상의 SNP 하나와 그 가까이 있는 두 유전자가 있다고 해 보자. 한 사람의 두 염색체에서 나온 mRNA를 유전자마다 더한 수가 점의 높이다.'
       if (time < QUICK) return 'Genotype이 같은 AG라도 발현량은 사람마다 다르다.'
       if (time < STOP) return '사람을 더할 때마다 genotype에 맞는 칸에 점이 하나씩 늘어난다.'
       if (time < MANY[0] - 0.4) return '이 아홉 명만으로는 두 유전자 모두 발현량의 중앙값이 GG, AG, AA 순서로 낮아지지 않는다. 어느 유전자가 이 SNP와 연관되는지 알기 어렵다.'

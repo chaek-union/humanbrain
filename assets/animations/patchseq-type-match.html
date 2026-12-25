@@ -6,7 +6,7 @@
 <title>Patch-seq로 한 세포의 발화, transcriptome, 형태를 연결하는 과정</title>
 </head>
 <body>
-<noscript><img src="patchseq-type-match.png" alt="사람 MTG 제2~3층 뉴런 15개를 Patch-seq로 차례로 재어 transcriptome, 전기 특성, 형태에서 다섯 glutamatergic 유형이 서로 대응하는 결과" style="width:100%"></noscript>
+<noscript><img src="patchseq-type-match.png" alt="사람 MTG 제2~3층 뉴런 15개를 Patch-seq로 차례로 측정해 transcriptome, 전기 특성, 형태에서 다섯 glutamatergic 유형이 서로 대응하는 결과" style="width:100%"></noscript>
 <script src="player.js"></script>
 <script>
 /*
@@ -1502,16 +1502,16 @@
     setup,
     paint,
     caption(time) {
-      if (time < T.c1Start) return 'snRNA-seq는 조직을 풀어 핵만 분리해 다섯 유형을 나누므로 발화와 형태는 남지 않는다.'
-      if (time < T.c1Asp) return '새 glass pipette을 membrane에 붙이고 끝만 열어(break-in) 발화를 재면서 biocytin을 채운다.'
+      if (time < T.c1Start) return '핵만 분리해 분석하는 snRNA-seq는 다섯 유형을 나누지만 발화와 형태 정보는 남지 않는다.'
+      if (time < T.c1Asp) return '새 glass pipette을 membrane에 붙이고 끝만 열어(break-in) 발화를 기록하면서 biocytin을 채운다.'
       if (time < T.c2Start) return '같은 pipette으로 cytosol과 핵을 회수해 RNA를 맞추면 전기 특성 점에 LTK가 붙는다.'
       if (time < T.c3Start) return '깊은 제3층의 큰 뉴런은 같은 전류에 전압 변화가 작고 자극 직후 빠르게 발화하며 CARM1P1에 맞는다.'
       if (time < T.b1) return '옆의 다른 뉴런은 input resistance가 높아 전압 변화가 크고 dendrite가 단순하며 COL22A1에 맞는다.'
-      if (time < T.fixStart) return '새 pipette으로 남은 12개 세포를 층별로 차례로 재면 전기 특성에서도 유형끼리 모인다.'
+      if (time < T.fixStart) return '새 pipette으로 남은 12개 세포를 층별로 차례로 측정하면 전기 특성에서도 유형끼리 모인다.'
       if (time < T.finalStart) return '기록을 마친 절편을 고정해 biocytin을 염색하면 같은 유형 색이 dendrite 형태에도 대응한다.'
-      return '세 측정을 한 세포에 묶으면 다섯 유형이 서로 대응하고 FREM3는 깊이를 따라 이어지며 COL22A1은 갈린다.'
+      return '세 측정을 한 세포에 연결하면 다섯 유형이 서로 대응하고 FREM3는 깊이를 따라 이어지며 COL22A1은 뚜렷이 구분된다.'
     },
-    alt: () => '사람 MTG 제2~3층 acute slice의 뉴런 15개를 Patch-seq로 차례로 재어 발화, transcriptome, 형태를 연결한다. 다섯 glutamatergic 유형(LTK, GLP2R, FREM3, CARM1P1, COL22A1)이 세 공간에서 서로 대응하며 FREM3는 깊이를 따라 이어지고 COL22A1은 높은 input resistance와 단순한 dendrite로 갈린다. 모의 데이터.',
+    alt: () => '사람 MTG 제2~3층 acute slice의 뉴런 15개를 Patch-seq로 차례로 측정해 발화, transcriptome, 형태를 연결한다. 다섯 glutamatergic 유형(LTK, GLP2R, FREM3, CARM1P1, COL22A1)이 세 공간에서 서로 대응하며 FREM3는 깊이를 따라 이어지고 COL22A1은 높은 input resistance와 단순한 dendrite로 구분된다. 모의 데이터.',
   })
 })()
 </script>

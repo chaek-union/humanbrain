@@ -40,13 +40,13 @@ Droplet을 쓰든 plate를 쓰든, 핵을 읽든 세포를 읽든 시퀀서에�
 
 Count matrix를 만들면 먼저 quality control(품질 관리, QC)을 한다. 각 세포(또는 핵)에서 검출된 유전자의 수, 총 UMI의 수, mitochondrial gene(미토콘드리아 유전자)에서 온 UMI의 비율 등을 살펴보고 죽은 세포나 파괴된 핵, 혹은 두 세포가 하나의 droplet에 들어간 doublet을 제거한다(그림 5-3b). 혈액의 특정 효소 수치로 간세포의 손상을 알아내듯이 mitochondrial gene의 비율이 높으면 세포가 스트레스를 받았거나 cytoplasm이 유출되었다고 본다. QC 기준은 조직마다 다르게 설정해야 한다. 사람 조직 44개를 조사한 연구([Osorio & Cai 2021](https://doi.org/10.1093/bioinformatics/btaa751))에서는 mitochondrial gene 비율 5%라는 흔한 기준이 13개 조직에 맞지 않았고 이런 조직에 같은 기준을 그대로 쓰면 건강한 세포까지 걸러질 수 있다.
 
-<iframe src="../assets/animations/droplet-doublet.html?v=2" title="세포를 진하게 넣을 때 doublet이 생기는 과정" loading="lazy" style="display:block;width:100%;height:583px;margin:1.5em 0 1em;border:0">
+<iframe src="../assets/animations/droplet-doublet.html?v=3" title="세포를 진하게 넣을 때 doublet이 생기는 과정" loading="lazy" style="display:block;width:100%;height:583px;margin:1.5em 0 1em;border:0">
 
 ![세포를 진하게 넣을 때 doublet이 생기는 과정](../assets/animations/droplet-doublet.png)
 
 </iframe>
 
-위 애니메이션은 세포를 묽게 넣을 때와 진하게 넣을 때를 견준 모의 데이터다. 한 droplet에 들어간 두 세포의 mRNA는 같은 bead에 붙으므로 count matrix에서는 세포 하나로 읽힌다. 그래서 excitatory neuron(흥분성 뉴런)의 [*SLC17A7*](https://www.genecards.org/cgi-bin/carddisp.pl?gene=SLC17A7)과 inhibitory neuron(억제성 뉴런)의 [*GAD1*](https://www.genecards.org/cgi-bin/carddisp.pl?gene=GAD1)이 한 줄에 함께 나타난다. 같은 종류의 세포 두 개가 섞이면 이런 표시가 나타나지 않는다. 사람 세포와 마우스 세포를 섞은 Drop-seq 실험에서는 세포 농도를 1마이크로리터당 12.5개에서 100개로 높이자 doublet의 추정 비율이 0.36%에서 11.3%로 늘었다([Macosko et al. 2015](https://doi.org/10.1016/j.cell.2015.05.002)).
+위 애니메이션은 세포를 묽게 넣을 때와 진하게 넣을 때를 비교한 모의 데이터다. 한 droplet에 들어간 두 세포의 mRNA는 같은 bead에 붙으므로 count matrix에서는 세포 하나로 기록된다. 그래서 excitatory neuron(흥분성 뉴런)의 [*SLC17A7*](https://www.genecards.org/cgi-bin/carddisp.pl?gene=SLC17A7)과 inhibitory neuron(억제성 뉴런)의 [*GAD1*](https://www.genecards.org/cgi-bin/carddisp.pl?gene=GAD1)이 한 줄에 함께 나타난다. 같은 종류의 세포 두 개가 섞이면 이런 표시가 나타나지 않는다. 사람 세포와 마우스 세포를 섞은 Drop-seq 실험에서는 세포 농도를 1마이크로리터당 12.5개에서 100개로 높이자 doublet의 추정 비율이 0.36%에서 11.3%로 늘었다([Macosko et al. 2015](https://doi.org/10.1016/j.cell.2015.05.002)).
 
 QC를 통과한 데이터는 세포마다 capture efficiency(포획 효율)가 달라서 생기는 기술적 차이를 줄이기 위해 normalization(정규화)을 거친다. 각 세포의 count를 총 count로 나눈 후 로그 변환하는 방법이 가장 흔하고 SCTransform 같은 통계 모델 기반 방법도 사용된다.
 

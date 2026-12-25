@@ -54,7 +54,7 @@ Purifying selection(정화 선택)은 특정 유전자나 유전체 영역에 �
 
 Purifying selection이 강한 영역에도 DNV는 매 세대 꾸준히 새로 생긴다. 한 사람의 유전체 전체에서는 평균 60여 개(아이슬란드에서 부모와 자녀 세 사람을 한 조로 묶은 trio 78조의 평균 63.2개; [Kong et al. 2012](https://doi.org/10.1038/nature11396)), exome에서는 약 1개가 생긴다([Uddin et al. 2014](https://doi.org/10.1038/ng.2980)). UK Biobank의 28가지 complex trait(복잡 형질)을 분석하면 23개 형질(생식, 심혈관, 체격 형질과 교육 수준 등)에서 purifying selection의 신호가 나왔다([Zeng et al. 2018](https://doi.org/10.1038/s41588-018-0101-4)). 신호가 가장 강한 형질은 폐경 나이, 맥박처럼 생식과 심장 기능에 관련된 형질이었고 fluid intelligence(유동 지능) 점수의 신호는 0에 가까웠다. 선택의 신호가 나온 형질에서는 효과가 큰 변이일수록 빈도가 낮은데 그 변이들이 fitness를 낮추어 드문 상태로 남는다는 해석이다. 자연선택은 이미 존재하는 해로운 변이를 줄일 수 있지만 새로 생기는 DNV의 속도를 늦출 수는 없다. 매 세대 새로 생기는 DNV는 자연선택으로 제거되기 전에 자녀에게 나타난다. 그래서 강한 purifying selection 아래에서도 질환이 계속 나타나며 이것은 여러 이유 가운데 하나다. 자폐 위험의 개인차 가운데 DNV가 설명하는 몫은 2.6%로 common variant보다 작다([Gaugler et al. 2014](https://doi.org/10.1038/ng.3039)).
 
-<iframe src="../assets/animations/purifying-selection-dnv.html" title="Purifying selection 아래에서 tolerated exon과 critical exon의 변이가 20세대 동안 갈라지는 과정" loading="lazy" style="display:block;width:100%;height:648px;margin:1.5em 0 1em;border:0">
+<iframe src="../assets/animations/purifying-selection-dnv.html?v=2" title="Purifying selection 아래에서 tolerated exon과 critical exon의 변이가 20세대 동안 달라지는 과정" loading="lazy" style="display:block;width:100%;height:648px;margin:1.5em 0 1em;border:0">
 
 ![인간 16명(exon 사본 32개)의 모의 집단에서 20세대 동안 tolerated exon은 물려받은 변이가 23개까지 쌓여 총 25개가 남지만 purifying selection을 받는 critical exon은 물려받은 변이가 0개로 억제되고 새 DNV 2개만 남는다](../assets/animations/purifying-selection-dnv.png)
 

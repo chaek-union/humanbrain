@@ -6,7 +6,7 @@
 <title>SCN2A 변이 방향에 따른 Nav1.2 채널 개폐와 뉴런 발화 변화</title>
 </head>
 <body>
-<noscript><img src="scn2a-channel-gating.png" alt="발달 중인 피질 pyramidal neuron의 AIS 계산 모델에서 GoF 변이, Typical, LoF 변이의 Nav1.2 채널 개폐, Na⁺ 유입 전류, membrane potential, 자극 세기별 발화 수와 누적 Na⁺ 유입량이 반대로 갈라진다" style="width:100%"></noscript>
+<noscript><img src="scn2a-channel-gating.png" alt="발달 중인 피질 pyramidal neuron의 AIS 계산 모델에서 GoF 변이, Typical, LoF 변이의 Nav1.2 채널 개폐, Na⁺ 유입 전류, membrane potential, 자극 세기별 발화 수와 누적 Na⁺ 유입량이 반대 방향으로 달라진다" style="width:100%"></noscript>
 <script src="player.js"></script>
 <script>
 /*
@@ -1420,17 +1420,17 @@
     setup,
     paint,
     caption(time) {
-      if (time < T.restEnd) return '발달 중인 피질 pyramidal neuron의 AIS 모델이다. 변이 뉴런도 정상과 변이 Nav1.2를 절반씩 만든다.'
+      if (time < T.restEnd) return '발달 중인 피질 pyramidal neuron의 AIS 모델에서 변이 뉴런(GoF, LoF)은 정상과 변이 Nav1.2 채널을 절반씩 만든다고 가정해 보자.'
       if (time < T.openEnd) return '같은 자극에 GoF 채널이 가장 낮은 전압에서 먼저 열린다. LoF는 절반이 막혀 Na⁺ 유입이 줄어든다.'
       if (time < T.inactEnd) return '발화 직후 정상 채널은 안쪽 마개가 닫혀 유입을 끊는다. GoF는 마개가 느리게 닫혀 유입이 이어진다.'
       if (time < T.recEnd) return `전위가 돌아오면 마개가 다시 열리고 GoF가 먼저 회복한다. 1회 Na⁺ 유입은 GoF ${rGof1}배, LoF ${rLof1}배다.`
       if (time < T.weakEnd) return `약한 지속 자극에서는 Typical과 LoF가 문턱 아래에 머문다. 문턱이 낮은 GoF만 ${nWeakGof}회 반복 발화한다.`
       if (time < T.midEnd) return `중간 자극에서 Typical이 ${nMidTyp}회, GoF가 ${nMidGof}회 발화한다. 문턱이 높은 LoF는 여전히 발화하지 않는다.`
-      if (time < T.strongEnd) return `강한 자극에서 LoF도 남은 정상 채널로 ${nStrLof}회 발화한다. 같은 자극에서 GoF ${nStrGof}회, Typical ${nStrTyp}회, LoF ${nStrLof}회로 갈라진다.`
-      return '같은 유전자라도 변이 방향에 따라 발화가 반대로 갈린다. GoF는 영아 뇌전증, LoF는 자폐 및 지적장애와 연관된다.'
+      if (time < T.strongEnd) return `강한 자극에서 LoF도 남은 정상 채널로 ${nStrLof}회 발화한다. 같은 자극에서 GoF ${nStrGof}회, Typical ${nStrTyp}회, LoF ${nStrLof}회로 차이가 난다.`
+      return '같은 유전자라도 변이 방향에 따라 발화 반응이 반대로 달라진다. GoF는 영아 뇌전증, LoF는 자폐 및 지적장애와 연관된다.'
     },
     alt: () =>
-      `발달 중인 피질 pyramidal neuron의 AIS 계산 모델(모의 데이터). GoF 변이, Typical, LoF 변이 줄에 정상과 변이 Nav1.2 채널을 절반씩 놓았다. 강한 자극에서 발화 수는 GoF ${nStrGof}회, Typical ${nStrTyp}회, LoF ${nStrLof}회로 갈라지고 발화 문턱과 누적 Na⁺ 유입량도 반대 방향으로 바뀐다.`,
+      `발달 중인 피질 pyramidal neuron의 AIS 계산 모델(모의 데이터). GoF 변이, Typical, LoF 변이 줄에 정상과 변이 Nav1.2 채널을 절반씩 배치했다. 강한 자극에서 발화 수는 GoF ${nStrGof}회, Typical ${nStrTyp}회, LoF ${nStrLof}회로 달라지고 발화 문턱과 누적 Na⁺ 유입량도 반대 방향으로 바뀐다.`,
   })
 })()
 </script>

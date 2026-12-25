@@ -1065,8 +1065,8 @@
     setup,
     paint,
     caption(time) {
-      if (time < T.r1) return '설치류 흥분성 시냅스와 astrocyte 돌기 모형이다. 글루타메이트 transporter인 GLAST와 GLT-1(인간 EAAT1, EAAT2)이 정상인 조건과 줄어든 조건을 함께 비교한다.'
-      if (time < T.r2) return '글루타메이트가 방출되면 synaptic cleft를 지나 바깥으로 퍼져 나온다. 정상 조건에서는 transporter가 분자를 빠르게 거두지만 감소 조건에서는 수가 적어 일부가 시냅스 밖에 남는다.'
+      if (time < T.r1) return '설치류 흥분성 시냅스와 astrocyte 돌기 모형에서 글루타메이트 transporter(GLAST와 GLT-1, 인간 EAAT1과 EAAT2에 해당)가 정상인 조건과 줄어든 조건을 비교해 보자.'
+      if (time < T.r2) return '글루타메이트가 방출되면 synaptic cleft를 지나 바깥으로 퍼져 나온다. 정상 조건에서는 transporter가 분자를 빠르게 흡수하지만 감소 조건에서는 수가 적어 일부가 시냅스 밖에 남는다.'
       if (time < T.r3) return '두 번째 방출 뒤에도 정상 조건은 시냅스 밖 농도가 다시 바닥 가까이 내려온다. 감소 조건은 먼저 나온 분자가 남았을 때 새 분자가 더해져 농도가 높아진다.'
       if (time < T.stop) return '같은 간격으로 방출이 네 번 이어지면 차이가 커진다. 정상 조건은 매번 원래 수준 가까이 내려오지만 감소 조건은 글루타메이트가 시냅스 밖에 계속 쌓인다.'
       if (time < T.freeze) return '방출이 멈춘 뒤에도 감소 조건은 transporter가 적어 시냅스 밖 글루타메이트가 오래 남는다. 글루타메이트가 시냅스 밖에 오래 쌓이면 뉴런이 지나치게 자극되어 excitotoxicity 위험이 커진다.'

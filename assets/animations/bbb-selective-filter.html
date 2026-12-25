@@ -1465,7 +1465,7 @@
     caption(time, view) {
       if (time < 3.0) {
         const pos = view.narrow ? '위아래로' : '나란히'
-        return `마우스의 다른 장기 capillary와 뇌 capillary(BBB) 벽을 ${pos} 두었다. 잠시 뒤 두 혈관의 lumen으로 세 종류 분자가 섞인 같은 혈액이 흐른다.`
+        return `마우스의 다른 장기 capillary와 뇌 capillary(BBB) 벽을 ${pos} 비교해 보자. 잠시 뒤 두 혈관의 lumen으로 세 종류 분자가 섞인 같은 혈액이 흐른다.`
       }
       if (time < 9.5) {
         return '다른 장기 capillary에서는 수용성 분자가 세포 사이 틈과 비특이적 caveolae 소포를 거쳐 조직 쪽으로 넘어간다. 뇌 capillary에서는 tight junction이 틈을 막고 MFSD2A가 caveolae 형성을 억제해 수용성 분자가 통과하지 못한다.'
@@ -1477,7 +1477,7 @@
         return '작은 지용성 약물은 세포 사이 틈을 거치지 않고 cell membrane으로 직접 들어간다. 다른 장기 capillary에서는 세포를 건너 조직 쪽으로 넘어가지만 뇌 capillary에서는 혈액 쪽 막의 P-gp와 BCRP가 인식하는 약물을 다시 혈액으로 되돌려 보낸다.'
       }
       if (time < 30.0) {
-        return '세 분자가 섞인 혈액이 계속 흐르면 두 조직의 조성이 뚜렷하게 갈라진다. 다른 장기 capillary의 조직 쪽에는 세 분자가 함께 쌓이지만 뇌 capillary의 뇌 쪽에는 이 세 분자 가운데 정해진 transporter를 지나는 glucose만 쌓인다.'
+        return '세 분자가 섞인 혈액이 계속 흐르면 두 조직의 분자 조성이 뚜렷하게 달라진다. 다른 장기 capillary의 조직 쪽에는 세 분자가 함께 쌓이지만 뇌 capillary의 뇌 쪽에는 이 세 분자 가운데 정해진 transporter를 지나는 glucose만 쌓인다.'
       }
       return 'BBB는 비특이적 통과를 막고 필요한 물질은 정해진 경로로 들이며 efflux transporter 대상 약물은 혈액으로 되돌려 보내 뇌의 분자 환경을 혈액과 다르게 유지한다.'
     },

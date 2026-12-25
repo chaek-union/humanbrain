@@ -6,7 +6,7 @@
 <title>Myelin과 saltatory conduction</title>
 </head>
 <body>
-<noscript><img src="saltatory-conduction.png" alt="굵기가 같은 두 axon에서 myelin이 감긴 쪽은 action potential이 node of Ranvier마다 다시 만들어져 도착 지점에 일찍 닿고 myelin이 없는 쪽은 막 전체에서 차례로 다시 만들어져 늦게 닿는다" style="width:100%"></noscript>
+<noscript><img src="saltatory-conduction.png" alt="굵기가 같은 두 axon에서 myelin이 감긴 쪽은 action potential이 node of Ranvier마다 다시 만들어져 도착 지점에 일찍 도달하고 myelin이 없는 쪽은 막 전체에서 차례로 다시 만들어져 늦게 도달한다" style="width:100%"></noscript>
 <script src="player.js"></script>
 <script>
 /*
@@ -1240,11 +1240,11 @@
   }
 
   const CAPTIONS = [
-    [0, '굵기가 같은 두 axon을 나란히 놓았다. 아직 둘 다 myelin이 없고 sodium channel이 막을 따라 고르게 퍼져 있다.'],
+    [0, '굵기가 같은 두 axon이 나란히 있고 아직 둘 다 myelin 없이 sodium channel이 막 전체에 고르게 퍼져 있다고 해 보자.'],
     [3.5, 'Oligodendrocyte가 process를 뻗어 위쪽 axon을 여러 마디의 myelin으로 감싼다. 마디 사이의 node of Ranvier에는 sodium channel이 빽빽하게 모여 있고 myelin 아래에는 드물다.'],
     [9.0, '이제 두 axon의 왼쪽 끝에서 같은 시각에 action potential을 일으켜 전달 과정을 비교한다.'],
-    [10.0, '두 axon의 왼쪽 끝에서 동시에 action potential이 출발한다. 위쪽 axon에서는 전기 신호가 myelin 아래를 빠르게 지나가고 node마다 다시 만들어져 도착 지점에 먼저 닿는다.'],
-    [16.0, '지나간 최고점 자취를 보면 myelin 아래에서는 membrane potential이 node에서보다 낮게 지나가고 node에서만 최고 높이에 이른다. 그사이 아래쪽 axon은 막의 모든 자리에서 action potential을 차례로 다시 만들며 천천히 나아간다.'],
+    [10.0, '두 axon의 왼쪽 끝에서 동시에 action potential이 출발한다. 위쪽 axon에서는 전기 신호가 myelin 아래를 빠르게 지나가고 node마다 다시 만들어져 도착 지점에 먼저 도달한다.'],
+    [16.0, '점선으로 표시된 최고점 곡선을 보면 myelin 아래에서는 membrane potential이 node에서보다 낮게 지나가고 node에서만 최고 높이에 이른다. 그사이 아래쪽 axon은 막의 모든 구간에서 action potential을 차례로 다시 만들며 천천히 나아간다.'],
     [21.5, 'Myelin이 없는 axon에서도 신호는 끊기지 않고 끝까지 전달된다. 다만 막의 모든 구간에서 차례로 다시 만들어야 하므로 도착 시각이 늦다.'],
     [27.0, '같은 굵기의 axon이라도 myelin이 감기면 action potential이 node마다 다시 만들어져 훨씬 일찍 도착한다. 이 전달 방식이 saltatory conduction이다.'],
   ]
@@ -1259,7 +1259,7 @@
       for (const [from, textStr] of CAPTIONS) if (time >= from) msg = textStr
       return msg
     },
-    alt: () => '포유류 중추신경계에서 굵기가 같은 두 axon의 전도 과정을 1차원 전기 전도 모형으로 비교한다. Oligodendrocyte가 myelin sheath를 감은 위쪽 axon은 전기 신호가 myelin 아래를 빠르게 지나가고 node of Ranvier마다 action potential이 최고 높이로 다시 만들어져 도착 지점에 일찍 닿는다. Myelin이 없는 아래쪽 axon은 막 전체에서 차례로 다시 만들어져 끝까지 전달되지만 도착이 늦다. 모의 데이터.',
+    alt: () => '포유류 중추신경계에서 굵기가 같은 두 axon의 전도 과정을 1차원 전기 전도 모형으로 비교한다. Oligodendrocyte가 myelin sheath를 감은 위쪽 axon은 전기 신호가 myelin 아래를 빠르게 지나가고 node of Ranvier마다 action potential이 최고 높이로 다시 만들어져 도착 지점에 일찍 도달한다. Myelin이 없는 아래쪽 axon은 막 전체에서 차례로 다시 만들어져 끝까지 전달되지만 도착이 늦다. 모의 데이터.',
   })
 })()
 </script>

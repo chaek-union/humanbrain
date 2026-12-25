@@ -1335,11 +1335,11 @@
     setup,
     paint,
     caption(time) {
-      if (time < 4.5) return '인간 PFC-MSC 15개 시기의 모의 발현이다. Seed 3개와 pASD 후보 8개는 높아지는 시기가 다르다.'
+      if (time < 4.5) return '인간 PFC-MSC 15개 발달 시기에서 seed 유전자 3개와 pASD 후보 8개가 서로 다른 시기에 정점을 이룬다고 가정해 보자.'
       if (time < 9.5) return '세 시기 폭의 창을 옮기며 창 안에서 |r| ≥ 0.7인 유전자로 네트워크를 만든다. 이른 창은 유의 기준을 넘지 못한다.'
-      if (time < 15.5) return '창이 태아 중기 3–5와 4–6에 닿으면 seed 유전자와 pASD 후보가 함께 오르내리며 모인다. 두 창만 유의 기준을 넘는다.'
-      if (time < 20.0) return '출생 전후와 성인기 창은 궤적이 갈라져 배경 유전자가 주로 모인다. 가장 강한 3–5 네트워크를 고정한다.'
-      if (time < 24.5) return '시기 3–5 유전자는 IZ, SP, CPi, CPo에 넓게 발현한다. VZ부터 층마다 쌍별 연결을 잰다.'
+      if (time < 15.5) return '창이 태아 중기 3–5와 4–6 구간에 이르면 seed 유전자와 pASD 후보가 함께 오르내리며 모인다. 두 창만 유의 기준을 넘는다.'
+      if (time < 20.0) return '출생 전후와 성인기 창에서는 발현 변화가 서로 어긋나 배경 유전자가 주로 모인다. 가장 강한 3–5 네트워크를 고정한다.'
+      if (time < 24.5) return '시기 3–5 유전자는 IZ, SP, CPi, CPo에 넓게 발현한다. VZ부터 층마다 유전자 쌍의 상관을 계산한다.'
       if (time < 30.5) return 'CPi에서만 네트워크 유전자 쌍이 함께 오르내려 연결 강도가 permutation 기준을 넘는다. CPo는 발현이 높아도 연결이 약하다.'
       return '정점이 다른 위험 유전자가 태아 중기 PFC-MSC와 CPi co-expression network로 수렴한다.'
     },

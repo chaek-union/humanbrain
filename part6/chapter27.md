@@ -24,13 +24,13 @@ HNOCA의 세포는 dorsal telencephalon(등쪽 종뇌), ventral telencephalon(�
 
 **그림 27-2. 여러 연구실의 오가노이드를 태아 뇌 아틀라스에 비춘 결과.** (a) Unguided 프로토콜로 만든 오가노이드에는 여러 뇌 영역의 세포가 섞여 있고 그 비율은 데이터셋마다 다르다. Guided 프로토콜로 만든 오가노이드에는 목표 영역의 세포가 많고 이웃 영역의 세포가 함께 늘기도 한다(예: midbrain 프로토콜 데이터셋의 hindbrain(후뇌) 뉴런). 작은 뇌 그림의 칠은 많고 적음만 보이는 가상의 예이고 흰 영역은 세포가 거의 없는 곳이다. (a)와 (b)에서 뇌의 맨 아래 끝은 척수이며 비교에 넣지 않았다. (b) 임신 1분기 태아 뇌 아틀라스의 세포 유형이 HNOCA에 얼마나 나타나는지를 영역에 칠했다. Telencephalon의 세포 유형이 가장 많이 나타나고 thalamus, midbrain, 소뇌의 세포 유형(예: thalamic reticular nucleus(시상그물핵)의 GABAergic neuron(억제성 신경전달물질 GABA를 쓰는 뉴런), dorsal midbrain의 뉴런, Purkinje cell(푸르키네 세포))이 가장 적게 나타난다. 흰 영역은 논문 본문이 많다거나 적다고 따로 적지 않은 곳이다. Neuroectoderm에서 오지 않는 erythrocyte, immune cell, vascular endothelial cell은 HNOCA에 없다. (c) 오가노이드의 dorsal telencephalon 세포를 임신 1분기부터 청소년기까지의 피질 아틀라스와 비교했다. 배양 3개월까지는 임신 1분기의 세포와, 그 뒤로는 임신 2분기의 세포와 가장 비슷했고 그보다 늦은 시기와는 뚜렷하게 대응되지 않았다. 발달 단계 칸의 길이는 실제 기간에 비례하지 않는다. 데이터 통합과 batch effect 보정은 그림 5-4에서 다룬다. ([He et al. 2024](https://doi.org/10.1038/s41586-024-08172-8)의 Figure 1과 2를 바탕으로 다시 그림)
 
-<iframe src="../assets/animations/organoid-atlas-projection.html" title="인간 오가노이드 세포를 임신 1분기 태아 뇌 아틀라스에 투영하는 과정" loading="lazy" style="display:block;width:100%;height:640px;margin:1.5em 0 1em;border:0">
+<iframe src="../assets/animations/organoid-atlas-projection.html?v=2" title="인간 오가노이드 세포를 임신 1분기 태아 뇌 아틀라스에 투영하는 과정" loading="lazy" style="display:block;width:100%;height:640px;margin:1.5em 0 1em;border:0">
 
 ![인간 오가노이드 세 프로토콜의 세포 45개를 임신 1분기 인간 태아 뇌 아틀라스에 투영하고 최근접 이웃 3개와 이은 결과(모의 데이터)](../assets/animations/organoid-atlas-projection.png)
 
 </iframe>
 
-위 애니메이션은 그림 27-2가 생략한 참조 투영과 근접 이웃 대응의 계산 과정을 모의 데이터로 보인 것이다. 실제 HNOCA 분석에서는 임신 1분기 인간 태아 뇌 아틀라스의 2,000개 가변 유전자로 20차원 참조 latent space를 따로 학습한 뒤 scArches로 오가노이드 세포를 그 공간에 투영했다. 이어서 오가노이드 세포마다 가장 가까운 태아 세포 100개를 찾아 가중 이웃 그래프를 만들고 데이터셋 36개마다 대응 점수를 정규화한 뒤 태아 세포별 최댓값(max presence score)을 구했다([He et al. 2024](https://doi.org/10.1038/s41586-024-08172-8)). 여기서는 조합 발현 유전자 8개와 비가중 최근접 이웃 3개(k = 3)로 단순화하고 Guided 피질, Guided midbrain, Unguided 세 프로토콜에서 세포를 15개씩 같은 수로 뽑아 누적 대응 횟수를 셌다. 이 장면은 thalamus와 소뇌 전용 guided 프로토콜을 넣지 않은 단순화 예이며 실제 HNOCA에서는 26개 프로토콜을 모두 모아도 thalamus와 midbrain과 소뇌의 여러 subtype이 가장 적게 나타났다. 배양 기간에 따른 성숙 시기 비교는 위 그림 27-2c에서 따로 다룬다.
+위 애니메이션은 그림 27-2가 생략한 참조 투영과 근접 이웃 대응의 계산 과정을 모의 데이터로 보여 준 것이다. 실제 HNOCA 분석에서는 임신 1분기 인간 태아 뇌 아틀라스의 2,000개 highly variable gene(HVG)으로 20차원 참조 latent space를 따로 학습한 뒤 scArches로 오가노이드 세포를 그 공간에 투영했다. 이어서 오가노이드 세포마다 가장 가까운 태아 세포 100개를 찾아 가중 이웃 그래프를 만들고 데이터셋 36개마다 대응 점수를 정규화한 뒤 태아 세포별 최댓값(max presence score)을 구했다([He et al. 2024](https://doi.org/10.1038/s41586-024-08172-8)). 여기서는 조합 발현 유전자 8개와 비가중 최근접 이웃 3개(k = 3)로 단순화하고 Guided 피질, Guided midbrain, Unguided 세 프로토콜에서 세포를 15개씩 같은 수로 뽑아 누적 대응 횟수를 셌다. 이 장면은 thalamus와 소뇌 전용 guided 프로토콜을 넣지 않은 단순화 예이며 실제 HNOCA에서는 26개 프로토콜을 모두 모아도 thalamus와 midbrain과 소뇌의 여러 subtype이 가장 적게 나타났다. 배양 기간에 따른 성숙 시기 비교는 위 그림 27-2c에서 따로 다룬다.
 
 
 # 오가노이드 발달의 gene regulatory network와 GLI3 perturbation

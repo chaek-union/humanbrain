@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Pooled CRISPRi CROP-seq로 gRNA와 transcriptome을 함께 읽는 과정</title>
+<title>Pooled CRISPRi CROP-seq로 gRNA와 transcriptome을 함께 측정하는 과정</title>
 </head>
 <body>
-<noscript><img src="perturb-seq-readout.png" alt="인간 iPSC 유래 excitatory neuron 24개에서 CRISPRi CROP-seq로 gRNA와 transcriptome을 함께 읽고 gRNA별로 묶어 대조군 대비 log2 발현 변화와 기능적 수렴을 구한 모의 데이터 그림" style="width:100%"></noscript>
+<noscript><img src="perturb-seq-readout.png" alt="인간 iPSC 유래 excitatory neuron 24개에서 CRISPRi CROP-seq로 gRNA와 transcriptome을 함께 측정하고 gRNA별로 묶어 대조군 대비 log2 발현 변화와 기능적 수렴을 구한 모의 데이터 그림" style="width:100%"></noscript>
 <script src="player.js"></script>
 <script>
 /*
@@ -1022,7 +1022,7 @@
     }
 
     // 왼쪽 행 이름 (함께 읽은 / gRNA + 여섯 유전자)
-    text(pen, expr.labelX, stripY + 9, '함께 읽은', 1, { size: 11, weight: 600, align: 'right', color: INK })
+    text(pen, expr.labelX, stripY + 9, '검출된', 1, { size: 11, weight: 600, align: 'right', color: INK })
     text(pen, expr.labelX, stripY + 20, 'gRNA', 1, { size: 11, weight: 700, align: 'right', color: INK })
 
     if (!narrow) {
@@ -1432,26 +1432,26 @@
     paint,
     caption(time) {
       if (time < T.dishEnd) {
-        return 'dCas9-KRAB를 발현하는 인간 iPSC 유래 excitatory neuron을 2차원으로 배양하고 Day 0에 네 gRNA가 섞인 lentivirus library를 낮은 MOI로 넣는다. 단일 gRNA를 받은 뉴런 24개를 따라가면 열흘 동안 gRNA A, B, C 뉴런에서는 각 표적 유전자의 발현이 억제되고 대조 gRNA 뉴런은 기준 발현을 유지한다.'
+        return '전사 억제 단백질인 dCas9-KRAB를 발현하는 인간 iPSC 유래 excitatory neuron을 2차원으로 배양하고 Day 0에 네 gRNA가 섞인 lentivirus library를 낮은 MOI로 넣는다. 단일 gRNA를 받은 뉴런 24개를 따라가면 열흘 동안 gRNA A, B, C 뉴런에서는 각 표적 유전자의 발현이 억제되고 대조 gRNA 뉴런은 기준 발현을 유지한다.'
       }
       if (time < T.zoomEnd) {
-        return '배양 중 뉴런 하나에서 dCas9-KRAB과 gRNA B가 유전자 B의 발현을 줄이고 하류 유전자 발현도 바꾼다. Day 10에 세포를 거두어 용해한 뒤 CROP-seq로 읽으면 세포 mRNA와 gRNA B 서열이 들어 있는 poly(A) transcript에 같은 cell barcode가 붙어 함께 기록된다.'
+        return '배양 중 뉴런 하나에서 dCas9-KRAB과 gRNA B가 유전자 B의 발현을 줄이고 하류 유전자 발현도 바꾼다. Day 10에 세포를 회수해 용해한 뒤 CROP-seq로 시퀀싱하면 세포 mRNA와 gRNA B 서열이 들어 있는 poly(A) transcript에 같은 cell barcode가 붙어 함께 기록된다.'
       }
       if (time < T.restEnd) {
-        return '한 접시에서 함께 거둔 뉴런 24개를 측정한 순서대로 세로줄에 놓았다. 서로 다른 gRNA를 받은 뉴런이 뒤섞여 있어 이 상태에서는 어느 유전자의 발현이 어떤 perturbation 때문에 바뀌었는지 드러나지 않는다.'
+        return '한 접시에서 함께 회수한 뉴런 24개를 측정한 순서대로 세로줄에 배열했다. 서로 다른 gRNA를 받은 뉴런이 뒤섞여 있어 이 상태에서는 어느 유전자의 발현이 어떤 perturbation 때문에 바뀌었는지 드러나지 않는다.'
       }
       if (time < T.sortEnd) {
-        return '각 세포의 mRNA 값은 그대로 두고 함께 읽은 gRNA 표지로 세로줄의 자리만 다시 모았다. 같은 gRNA를 받은 뉴런끼리 모이자 표적 유전자 억제와 같은 gRNA 안의 억제 편차, 하류 발현 변화가 뚜렷한 띠로 나타난다.'
+        return '각 세포의 mRNA 값은 그대로 두고 함께 검출된 gRNA 표지에 따라 세로줄의 순서만 다시 정렬했다. 같은 gRNA를 받은 뉴런끼리 모이자 표적 유전자 억제와 같은 gRNA 안의 억제 편차, 하류 발현 변화가 뚜렷한 띠로 나타난다.'
       }
       if (time < T.fcEnd) {
-        return '각 gRNA 무리의 평균 발현을 대조 gRNA 무리와 비교해 대조군 대비 발현 변화 표를 채운다. 같은 유전자 행을 따라 개별 세포의 발현이 perturbation별 변화로 요약된다.'
+        return '각 gRNA 군의 평균 발현을 대조 gRNA 군과 비교해 대조군 대비 발현 변화 표를 채운다. 같은 유전자 행을 따라 개별 세포의 발현이 perturbation별 변화로 요약된다.'
       }
       if (time < T.holdStart) {
         return '대각선 칸은 각 gRNA가 자기 표적 유전자의 발현을 줄였음을 보여 준다. 서로 다른 두 유전자 A와 B의 억제는 유전자 1과 2를 같은 방향으로 바꾸는 기능적 수렴을 보이고 유전자 C의 억제는 유전자 3의 발현을 높이는 다른 하류 반응을 일으킨다.'
       }
-      return '한 번의 pooled CRISPRi CROP-seq 실험에서 세포마다 gRNA와 transcriptome을 함께 읽고 gRNA별로 나누면 여러 유전자의 직접 억제 효과와 서로 다른 유전자가 모이는 하류 경로를 한 표에서 비교할 수 있다.'
+      return '한 번의 pooled CRISPRi CROP-seq 실험에서 세포마다 gRNA와 transcriptome을 함께 측정하고 gRNA별로 나누면 여러 유전자의 직접 억제 효과와 서로 다른 유전자가 모이는 하류 경로를 한 표에서 비교할 수 있다.'
     },
-    alt: () => '2차원으로 배양한 인간 iPSC 유래 excitatory neuron 24개에 네 gRNA를 섞어 넣은 뒤 각 세포의 mRNA와 poly(A) gRNA transcript를 같은 cell barcode로 함께 읽고 gRNA별로 다시 모아 대조군 대비 log2 발현 변화와 기능적 수렴을 비교하는 과정. 모의 데이터.',
+    alt: () => '2차원으로 배양한 인간 iPSC 유래 excitatory neuron 24개에 네 gRNA를 섞어 넣은 뒤 각 세포의 mRNA와 poly(A) gRNA transcript를 같은 cell barcode로 함께 측정하고 gRNA별로 다시 모아 대조군 대비 log2 발현 변화와 기능적 수렴을 비교하는 과정. 모의 데이터.',
   })
 })()
 </script>

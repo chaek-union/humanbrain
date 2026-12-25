@@ -1233,7 +1233,7 @@
     setup,
     paint,
     caption(time) {
-      if (time < T.introEnd) return '마우스 피질의 pyramidal neuron(피질의 대표적인 excitatory neuron) 10개와 PV+ basket cell 1개의 모의 회로다. 이 세포의 axon이 여러 soma에 시냅스를 맺는다.'
+      if (time < T.introEnd) return '마우스 피질의 pyramidal neuron(피질의 대표적인 excitatory neuron) 10개에 PV+ basket cell 1개의 axon이 연결된 모의 회로를 가정해 보자.'
       if (time < T.off1HoldEnd) return 'PV+ basket cell을 억제한 상태에서 서로 독립적인 불규칙 입력을 주면 pyramidal neuron들이 제각각 발화한다. 집단 발화율에는 뚜렷한 리듬이 나타나지 않는다.'
       if (time < T.zoomIn) return '이제 같은 불규칙 입력 조건에서 PV+ basket cell이 작동한다.'
       if (time < T.step2) return '먼저 발화한 pyramidal neuron 몇 개가 excitatory 시냅스로 PV+ basket cell을 곧바로 흥분시킨다.'

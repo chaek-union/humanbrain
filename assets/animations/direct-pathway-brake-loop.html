@@ -1116,7 +1116,7 @@
         return '마우스 dorsal striatum의 직접 경로에는 matrix의 Calb1+ dMSN과 patch의 Kremen1+ dMSN이 함께 있다. 자극 전에는 두 회로 모두 SNc Aldh1a1+ 도파민 뉴런이 dorsal striatum으로 같은 수준의 도파민을 올려 보낸다.'
       }
       if (time < T.slowEnd) {
-        return 'SN에서 각 dMSN axon을 20 Hz 빛으로 자극하자 두 회로의 반응이 곧바로 갈라진다. Calb1+ 조건은 도파민이 처음 잠깐 오르는 반면 Kremen1+ 조건은 dendron bouquet의 Gabbr1 receptor가 작동하며 도파민이 바로 줄기 시작한다.'
+        return 'SN에서 각 dMSN axon을 20 Hz 빛으로 자극하면 두 회로의 반응이 곧바로 달라진다. Calb1+ 조건은 도파민이 처음 잠깐 오르는 반면 Kremen1+ 조건은 dendron bouquet의 Gabbr1 receptor가 작동하며 도파민이 바로 줄기 시작한다.'
       }
       if (time < T.stimOff) {
         return '5초 자극이 이어지는 동안 격차가 커진다. Kremen1+ 조건은 Gabbr1 억제가 쌓여 dorsal striatum의 도파민이 크게 줄어들고 Calb1+ 조건은 훨씬 적게 줄어든다.'
@@ -1124,10 +1124,10 @@
       if (time < T.done) {
         return '5초 뒤 빛 자극이 끝나면 Calb1+ 조건은 반동 없이 기준선으로 돌아온다. Kremen1+ 조건은 Gabbr1 억제가 풀리며 dorsal striatum 도파민이 기준선 위로 반동한 뒤 안정된다.'
       }
-      return '별도로 수행한 행동 실험에서 Calb1+ 자극은 보행을 촉진하고 Kremen1+ 자극은 진행 중인 보행을 억제했다. 같은 직접 경로 안에서 Kremen1+ dMSN은 dendron bouquet와 Gabbr1 receptor로 도파민 되먹임을 강하게 억제하는 브레이크 역할을 맡는다.'
+      return '별도로 수행한 행동 실험에서 Calb1+ 자극은 보행을 촉진하고 Kremen1+ 자극은 진행 중인 보행을 억제했다. 같은 직접 경로 안에서 Kremen1+ dMSN은 dendron bouquet와 Gabbr1 receptor를 통해 도파민 되먹임을 강하게 억제한다.'
     },
     alt: () =>
-      '마우스 dorsal striatum의 Calb1+ matrix dMSN 자극 회로와 Kremen1+ patch dMSN 자극 회로를 동시에 대조하는 모의 데이터 장면. SN에서 5초간 20 Hz 빛으로 자극하면 Calb1+ 조건은 도파민이 처음 잠깐 오른 뒤 조금 줄어들고 반동 없이 기준선으로 돌아온다. Kremen1+ 조건은 SNr의 dendron bouquet와 Gabbr1 receptor를 거쳐 SNc Aldh1a1+ 도파민 뉴런을 강하게 억제해 도파민이 약 세 배 깊게 줄어든 뒤 자극이 끝나면 기준선 위로 반동한다. 아래 분리된 띠는 별도 행동 실험에서 Calb1+ 자극이 보행을 촉진하고 Kremen1+ 자극이 진행 중인 보행을 억제했음을 보인다.',
+      '마우스 dorsal striatum의 Calb1+ matrix dMSN 자극 회로와 Kremen1+ patch dMSN 자극 회로를 동시에 대조하는 모의 데이터 장면. SN에서 5초간 20 Hz 빛으로 자극하면 Calb1+ 조건은 도파민이 처음 잠깐 오른 뒤 조금 줄어들고 반동 없이 기준선으로 돌아온다. Kremen1+ 조건은 SNr의 dendron bouquet와 Gabbr1 receptor를 거쳐 SNc Aldh1a1+ 도파민 뉴런을 강하게 억제해 도파민이 약 세 배 깊게 줄어든 뒤 자극이 끝나면 기준선 위로 반동한다. 아래 분리된 띠는 별도 행동 실험에서 Calb1+ 자극이 보행을 촉진하고 Kremen1+ 자극이 진행 중인 보행을 억제했음을 보여 준다.',
   })
 })()
 </script>
