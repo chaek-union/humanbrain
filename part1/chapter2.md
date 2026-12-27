@@ -5,7 +5,9 @@
 
 # 16개 영역, 발달에서 노화까지
 
-연구진은 사람 뇌의 postmortem tissue(사후 조직)에서 16개의 서로 다른 뇌 영역을 채취했다(**그림2-1a**). Neocortex(신피질)에서는 11개 영역을 채취했다. 여기에는 dorsolateral prefrontal cortex(배외측 전전두 피질, DFC), ventrolateral prefrontal cortex(복외측 전전두 피질, VFC), orbital prefrontal cortex(안와 전전두 피질, OFC), medial prefrontal cortex(내측 전전두 피질, MFC), primary motor cortex(일차 운동 피질, M1C), primary somatosensory cortex(일차 체감각 피질, S1C), posterior inferior parietal cortex(하두정 피질의 뒤쪽, IPC), primary auditory cortex(일차 청각 피질, A1C), superior temporal cortex(상측두 피질, STC), inferior temporal cortex(하측두 피질, ITC), 그리고 primary visual cortex(일차 시각 피질, V1C)가 포함되었다. Neocortex 외에 hippocampus(해마, HIP), amygdala(편도체, AMY), striatum(선조체, STR), mediodorsal nucleus of thalamus(시상의 배내측핵, MD), cerebellar cortex(소뇌 피질, CBC)까지 총 16개 영역이었다. 영역을 이렇게 많이 포함하면 뇌의 각 부위가 어떤 유전자 프로그램을 따로 쓰고 어떤 프로그램을 함께 쓰는지 비교할 수 있다. 공여자는 57명이고 나이는 수정 후 5.7주부터 82세까지다. 연구진은 이 기간을 15개의 발달 시기(developmental periods)로 나누었다(**그림2-1c**). 태아기는 초기 태아기(early fetal, 수정 후 8~13주), 초중기 태아기(early mid-fetal, 13~19주), 후중기 태아기(late mid-fetal, 19~24주), 후기 태아기(late fetal, 24~38주)로 세분하고 출생 후는 영아기, 소아기, 청소년기를 거쳐 후기 성인기까지 포괄했다. 시기 1과 2(수정 후 10주 이전)에는 발달 초기에만 있는 구조와 아직 덜 자란 영역(cerebral wall(대뇌벽), ganglionic eminence(신경절융기), rhombic lip(마름입술) 등)을 채취했고 시기 3부터 16개 영역을 채취했다. 성별과 인종이 다양한 공여자들이 시기마다 여러 명씩 있어 biological replicate(생물학적 반복)가 된다. 이런 설계를 cross-sectional study(횡단 연구)라고 하며 서로 다른 나이의 여러 개인을 비교해 발달에 따른 변화를 추론한다. 예를 들어 태아기 공여자들의 뇌와 성인 공여자들의 뇌를 비교해 그사이에 일어난 변화를 짐작한다.
+연구진은 사람 뇌의 postmortem tissue(사후 조직)에서 16개의 서로 다른 뇌 영역을 채취했다(**그림2-1a**, **표2-1**). Neocortex(신피질)에서는 11개 영역을 채취했다. 여기에는 dorsolateral prefrontal cortex(배외측 전전두 피질, DFC), ventrolateral prefrontal cortex(복외측 전전두 피질, VFC), orbital prefrontal cortex(안와 전전두 피질, OFC), medial prefrontal cortex(내측 전전두 피질, MFC), primary motor cortex(일차 운동 피질, M1C), primary somatosensory cortex(일차 체감각 피질, S1C), posterior inferior parietal cortex(하두정 피질의 뒤쪽, IPC), primary auditory cortex(일차 청각 피질, A1C), superior temporal cortex(상측두 피질, STC), inferior temporal cortex(하측두 피질, ITC), 그리고 primary visual cortex(일차 시각 피질, V1C)가 포함되었다. Neocortex 외에 hippocampus(해마, HIP), amygdala(편도체, AMY), striatum(선조체, STR), mediodorsal nucleus of thalamus(시상의 배내측핵, MD), cerebellar cortex(소뇌 피질, CBC)까지 총 16개 영역이었다. 영역을 이렇게 많이 포함하면 뇌의 각 부위가 어떤 유전자 프로그램을 따로 쓰고 어떤 프로그램을 함께 쓰는지 비교할 수 있다. 공여자는 57명이고 나이는 수정 후 5.7주부터 82세까지다. 연구진은 이 기간을 15개의 발달 시기(developmental periods)로 나누었다(**그림2-1c**, **표2-2**). 태아기는 초기 태아기(early fetal, 수정 후 8~13주), 초중기 태아기(early mid-fetal, 13~19주), 후중기 태아기(late mid-fetal, 19~24주), 후기 태아기(late fetal, 24~38주)로 세분하고 출생 후는 영아기, 소아기, 청소년기를 거쳐 후기 성인기까지 포괄했다. 수정 후 10주 이전(시기 1과 2)에는 발달 초기에만 있는 구조와 아직 덜 자란 영역(cerebral wall(대뇌벽), ganglionic eminence(신경절융기), rhombic lip(마름입술) 등)을 채취했고 수정 후 10주부터(시기 3부터) 16개 영역을 채취했다. 성별과 인종이 다양한 공여자들이 시기마다 여러 명씩 있어 biological replicate(생물학적 반복)가 된다. 이런 설계를 cross-sectional study(횡단 연구)라고 하며 서로 다른 나이의 여러 개인을 비교해 발달에 따른 변화를 추론한다. 예를 들어 태아기 공여자들의 뇌와 성인 공여자들의 뇌를 비교해 그사이에 일어난 변화를 짐작한다.
+
+**표 2-1. [Kang et al. 2011](https://doi.org/10.1038/nature10523)에서 채취한 16개 인간 뇌 영역.**
 
 | 약어 | 영역 | 뇌 구분 |
 |---|---|---|
@@ -28,31 +30,31 @@
 
 뇌 영역 이름의 IPC는 앞에서 나온 intermediate progenitor cell(IPC)과 약어만 같다.
 
-15개의 발달 시기는 다음과 같이 정의되었다.
+**표 2-2. [Kang et al. 2011](https://doi.org/10.1038/nature10523)의 15개 인간 뇌 발달 시기와 대략의 마우스 대응 시기.**
 
-| 시기 | 구분 | 연령 범위 |
-|---|---|---|
-| 1 | 배아기 (embryonic) | 4 PCW ≤ 연령 < 8 PCW |
-| 2 | 초기 태아기 (early fetal) | 8 PCW ≤ 연령 < 10 PCW |
-| 3 | 초기 태아기 (early fetal) | 10 PCW ≤ 연령 < 13 PCW |
-| 4 | 초중기 태아기 (early mid-fetal) | 13 PCW ≤ 연령 < 16 PCW |
-| 5 | 초중기 태아기 (early mid-fetal) | 16 PCW ≤ 연령 < 19 PCW |
-| 6 | 후중기 태아기 (late mid-fetal) | 19 PCW ≤ 연령 < 24 PCW |
-| 7 | 후기 태아기 (late fetal) | 24 PCW ≤ 연령 < 38 PCW |
-| 8 | 신생아기 및 초기 영아기 (neonatal and early infancy) | 출생 ≤ 연령 < 6개월 |
-| 9 | 후기 영아기 (late infancy) | 6개월 ≤ 연령 < 12개월 |
-| 10 | 초기 소아기 (early childhood) | 1세 ≤ 연령 < 6세 |
-| 11 | 중기와 후기 소아기 (middle and late childhood) | 6세 ≤ 연령 < 12세 |
-| 12 | 청소년기 (adolescence) | 12세 ≤ 연령 < 20세 |
-| 13 | 초기 성인기 (young adulthood) | 20세 ≤ 연령 < 40세 |
-| 14 | 중기 성인기 (middle adulthood) | 40세 ≤ 연령 < 60세 |
-| 15 | 후기 성인기 (late adulthood) | 60세 ≤ 연령 |
+| 시기 | 구분 | 연령 범위 | 대략의 마우스 대응(참고) |
+|---|---|---|---|
+| 1 | 배아기 (embryonic) | 4 PCW ≤ 연령 < 8 PCW | 약 E9–E12 |
+| 2 | 초기 태아기 (early fetal) | 8 PCW ≤ 연령 < 10 PCW | 약 E12–E13 |
+| 3 | 초기 태아기 (early fetal) | 10 PCW ≤ 연령 < 13 PCW | 약 E13–E14 |
+| 4 | 초중기 태아기 (early mid-fetal) | 13 PCW ≤ 연령 < 16 PCW | 약 E14–E16 |
+| 5 | 초중기 태아기 (early mid-fetal) | 16 PCW ≤ 연령 < 19 PCW | 약 E16–E17 |
+| 6 | 후중기 태아기 (late mid-fetal) | 19 PCW ≤ 연령 < 24 PCW | 약 E17–P1 |
+| 7 | 후기 태아기 (late fetal) | 24 PCW ≤ 연령 < 38 PCW | 약 P1–P10 |
+| 8 | 신생아기 및 초기 영아기 (neonatal and early infancy) | 출생 ≤ 연령 < 6개월 | 약 P10–P14 |
+| 9 | 후기 영아기 (late infancy) | 6개월 ≤ 연령 < 12개월 | 약 P14–P18 |
+| 10 | 초기 소아기 (early childhood) | 1세 ≤ 연령 < 6세 | 약 P18–P28 |
+| 11 | 중기와 후기 소아기 (middle and late childhood) | 6세 ≤ 연령 < 12세 | 약 P28–P35 |
+| 12 | 청소년기 (adolescence) | 12세 ≤ 연령 < 20세 | 약 P35–P60 |
+| 13 | 초기 성인기 (young adulthood) | 20세 ≤ 연령 < 40세 | 약 2–10개월(P60+) |
+| 14 | 중기 성인기 (middle adulthood) | 40세 ≤ 연령 < 60세 | 약 10–18개월 |
+| 15 | 후기 성인기 (late adulthood) | 60세 ≤ 연령 | 약 18개월 이상 |
 
-PCW = 수정 후 주수 (post-conceptional weeks).
+PCW는 수정 후 주수(post-conceptional weeks), E는 마우스 배아일(embryonic day), P는 마우스 생후일(postnatal day)이다. 마우스 대응 시기는 [Kang et al. 2011](https://doi.org/10.1038/nature10523) 원 논문에 없는 참고용 근사치로, 태아기부터 청소년기까지는 [Workman et al. 2013](https://doi.org/10.1523/JNEUROSCI.5746-12.2013)과 [Semple et al. 2013](https://doi.org/10.1016/j.pneurobio.2013.04.001)의 뇌 발달 비교를, 성인기 이후는 [Dutta & Sengupta 2016](https://doi.org/10.1016/j.lfs.2015.10.025)의 생애 주기 대응을 따랐다. 마우스는 인간보다 미성숙한 상태로 태어나 생후 7~10일 무렵이 인간의 만삭 출생 전후에 해당하며 뇌 영역과 발달 과정마다 속도가 달라 실제 대응에는 폭이 있다.
 
 ![그림 2-1. Kang et al. 2011의 표본 설계](../assets/figures/chapter2_figure1_v3.png)
 
-**그림 2-1. [Kang et al. 2011](https://doi.org/10.1038/nature10523)의 표본 설계.** (a) 채취한 16개 뇌 영역. Neocortex의 11개 영역은 주황색, 나머지 5개 영역은 갈색이다. V1C는 외측면과 내측면에 모두 표시했다. 점선은 뇌 표면이나 단면에서 직접 보이지 않는 영역의 대략적인 위치다. 약어는 위의 표에 풀어 두었다. (b) 측정 과정. 조직 표본 1,340개의 RNA는 exon array로, 공여자 57명의 DNA는 SNP chip으로 분석했다(M은 100만). (c) 15개 발달 시기. 칸의 너비와 뇌의 크기는 실제 기간이나 실제 크기에 비례하지 않는다. mo는 개월이다. ([Kang et al. 2011](https://doi.org/10.1038/nature10523)의 Table 1과 Table 2를 바탕으로 그림)
+**그림 2-1. [Kang et al. 2011](https://doi.org/10.1038/nature10523)의 표본 설계.** (a) 채취한 16개 뇌 영역. Neocortex의 11개 영역은 주황색, 나머지 5개 영역은 갈색이다. V1C는 외측면과 내측면에 모두 표시했다. 점선은 뇌 표면이나 단면에서 직접 보이지 않는 영역의 대략적인 위치다. 약어는 **표2-1**에 풀어 두었다. (b) 측정 과정. 조직 표본 1,340개의 RNA는 exon array로, 공여자 57명의 DNA는 SNP chip으로 분석했다(M은 100만). (c) 15개 발달 시기. 칸의 너비와 뇌의 크기는 실제 기간이나 실제 크기에 비례하지 않는다. mo는 개월이다. ([Kang et al. 2011](https://doi.org/10.1038/nature10523)의 Table 1과 Table 2를 바탕으로 그림)
 
 
 # Exon 수준의 microarray
@@ -67,20 +69,20 @@ PCW = 수정 후 주수 (post-conceptional weeks).
 
 # 태아기에 집중된 transcriptome 변화
 
-[Kang et al. 2011](https://doi.org/10.1038/nature10523)에서는 영역 차이와 시기 차이 모두 태아기(prenatal period)에 컸다. Neocortex에서 발현되는 유전자 중 시간에 따라 발현이 달라진 유전자는 태아기(시기 3~7)에 57.7%였고 출생 후(시기 8~12)에는 9.1%, 성인기(시기 13~15)에는 0.7%였다(**그림2-2b**). 뇌 영역 사이의 차이도 대부분 출생 전에 나타났다. 영역별 transcriptome의 상관관계를 시기별로 보면 neocortex, hippocampus, amygdala는 출생 후와 성인기로 갈수록 서로 더 비슷해진다(**그림2-2a**). 반면 소뇌는 모든 시기에서 다른 영역과 가장 달랐다. 영역별 transcriptome은 발달 시기에 따라 달라지며 영역 사이의 해부학적 차이를 반영한다. 이후의 RNA 시퀀싱 연구에서 16개 영역 전체의 차이는 태아기 초반에서 중반으로 가면서 줄어 후기 태아기에서 영아기 초반 사이에 가장 작아졌다가 그 뒤 나이가 들면서 다시 커지는 컵 모양 곡선을 그렸다([Li et al. 2018](https://doi.org/10.1126/science.aat7615), **그림2-2c**).
+[Kang et al. 2011](https://doi.org/10.1038/nature10523)에서는 영역 차이와 시기 차이 모두 태아기(prenatal period)에 컸다. Neocortex에서 발현되는 유전자 중 시간에 따라 발현이 달라진 유전자는 태아기(수정 후 10~38주, 시기 3~7)에 57.7%였고 출생 후(출생~20세, 시기 8~12)에는 9.1%, 성인기(20세 이상, 시기 13~15)에는 0.7%였다(**그림2-2b**). 뇌 영역 사이의 차이도 대부분 출생 전에 나타났다. 영역별 transcriptome의 상관관계를 시기별로 보면 neocortex, hippocampus, amygdala는 출생 후와 성인기로 갈수록 서로 더 비슷해진다(**그림2-2a**). 반면 소뇌는 모든 시기에서 다른 영역과 가장 달랐다. 영역별 transcriptome은 발달 시기에 따라 달라지며 영역 사이의 해부학적 차이를 반영한다. 이후의 RNA 시퀀싱 연구에서 16개 영역 전체의 차이는 태아기 초반에서 중반으로 가면서 줄어 후기 태아기에서 영아기 초반 사이에 가장 작아졌다가 그 뒤 나이가 들면서 다시 커지는 컵 모양 곡선을 그렸다([Li et al. 2018](https://doi.org/10.1126/science.aat7615), **그림2-2c**).
 
 ![그림 2-2. 발달 시기에 따라 달라지는 뇌 영역 간 발현 차이](../assets/figures/chapter2_figure2.png)
 
-**그림 2-2. 발달 시기에 따라 달라지는 뇌 영역 간 발현 차이.** (a) 여섯 영역의 transcriptome이 서로 비슷한 정도. 선이 굵고 진할수록 Spearman 상관계수가 높다. 상관계수는 원 논문 그림의 색에서 읽은 근사값이고 원의 위치는 해부학적 위치를 단순하게 나타낸 것이다. 뇌의 모양은 태아기와 출생 후를 대표하는 예다. NCX는 neocortex의 11개 영역을 합한 것이며 나머지 약어는 앞의 표와 같다. (b) Neocortex에서 발현되는 유전자 중 각 시기 안에서 시간에 따라 발현이 달라진 유전자의 비율. 괄호 안은 표의 시기 번호다. (c) 이후의 연구에서 RNA 시퀀싱으로 측정한 16개 영역 사이의 평균 거리. 유전자 발현을 두 개의 축으로 요약한 뒤 표본 사이의 거리를 잰 것으로, 값이 클수록 영역 간 차이가 크다. b와 c에서 하늘색은 태아기, 남색은 성인기를 포함한 출생 후다. c의 흰 점은 출생 전후를 함께 묶은 시기, 회색 띠는 95% 신뢰구간이며 c의 가로축 간격은 실제 시간에 비례하지 않고 세로축은 0에서 시작하지 않는다. c의 첫 구간(5–9 PCW)은 논문이 정한 범위이고 실제 표본은 8 PCW부터 있다. PCW는 수정 후 주수, mo는 개월, y는 세다. a에서는 NCX, HIP, AMY가 출생 후 서로 더 비슷해지고 c에서는 16개 영역 전체의 평균 거리가 출생 전후에 가장 작았다가 다시 커진다. 두 연구는 측정 기술, 지표, 시기 구분이 달라 a와 c의 값을 직접 비교할 수 없다. (a와 b는 [Kang et al. 2011](https://doi.org/10.1038/nature10523)의 Figure 1과 본문을, c는 [Li et al. 2018](https://doi.org/10.1126/science.aat7615)의 Figure 2를 바탕으로 다시 그림)
+**그림 2-2. 발달 시기에 따라 달라지는 뇌 영역 간 발현 차이.** (a) 여섯 영역의 transcriptome 상관관계. 선이 굵고 진할수록 Spearman 상관계수가 높으며 NCX, HIP, AMY는 출생 후와 성인기로 갈수록 서로 더 비슷해진다(NCX는 neocortex 11개 영역의 합, 나머지 약어는 **표2-1** 참조, 상관계수는 원 논문 그림의 색에서 읽은 근사값). (b) Neocortex에서 발현되는 유전자 중 각 시기 안에서 시간에 따라 발현이 달라진 유전자의 비율(괄호는 **표2-2**의 시기 번호). (c) RNA 시퀀싱으로 잰 16개 영역 사이의 평균 거리(회색 띠는 95% 신뢰구간, 흰 점은 출생 전후; b와 c에서 하늘색은 태아기, 남색은 출생 후). 출생 전후에 영역 간 차이가 가장 작았다가 나이가 들면서 다시 커진다. 두 연구는 측정 기술, 지표, 시기 구분이 달라 a와 c의 값을 직접 비교할 수 없다. (a와 b는 [Kang et al. 2011](https://doi.org/10.1038/nature10523)의 Figure 1과 본문을, c는 [Li et al. 2018](https://doi.org/10.1126/science.aat7615)의 Figure 2를 바탕으로 다시 그림)
 
-태아기의 transcriptome 변화는 뇌 발달의 주요 과정과 함께 진행된다. 태아기 초반에는 NPC의 증식과 neurogenesis(신경 생성)가 활발하고 이어서 새로 생긴 뉴런이 태어난 자리를 떠나 최종 목적지까지 옮겨 가는 neuronal migration(신경 이주)이 활발해진다. 자리를 잡은 뉴런은 axon(축삭)과 dendrite(수상돌기)를 뻗어 시냅스를 만든다. 연구진은 과정마다 대표 유전자들을 골라 발현이 시기에 따라 오르내리는 궤적을 그렸다. 이동 중인 미성숙 뉴런에서 발현되는 [*DCX*](https://www.genecards.org/cgi-bin/carddisp.pl?gene=DCX)가 늘기 전에 세포 증식과 관련된 유전자의 발현이 변했다. Hippocampus에서 *DCX*는 초중기 태아기(시기 5)까지 올라갔다가 초기 소아기(시기 10)까지 서서히 내려갔다. Dendrite와 시냅스 발달에 관련된 유전자들은 후중기 태아기부터 후기 영아기 사이에 가파르게 올라갔다. 이 궤적들은 DCX 양성 세포의 밀도나 dendrite의 성장처럼 조직에서 따로 측정한 자료와도 잘 맞았다.
+태아기의 transcriptome 변화는 뇌 발달의 주요 과정과 함께 진행된다. 태아기 초반에는 NPC의 증식과 neurogenesis(신경 생성)가 활발하고 이어서 새로 생긴 뉴런이 태어난 자리를 떠나 최종 목적지까지 옮겨 가는 neuronal migration(신경 이주)이 활발해진다. 자리를 잡은 뉴런은 axon(축삭)과 dendrite(수상돌기)를 뻗어 시냅스를 만든다. 연구진은 과정마다 대표 유전자들을 골라 발현이 시기에 따라 오르내리는 궤적을 그렸다. 이동 중인 미성숙 뉴런에서 발현되는 [*DCX*](https://www.genecards.org/cgi-bin/carddisp.pl?gene=DCX)가 늘기 전에 세포 증식과 관련된 유전자의 발현이 변했다. Hippocampus에서 *DCX*는 수정 후 16~19주(초중기 태아기, 시기 5)까지 올라갔다가 1~6세(초기 소아기, 시기 10)까지 서서히 내려갔다. Dendrite와 시냅스 발달에 관련된 유전자들은 후중기 태아기부터 후기 영아기 사이에 가파르게 올라갔다. 이 궤적들은 DCX 양성 세포의 밀도나 dendrite의 성장처럼 조직에서 따로 측정한 자료와도 잘 맞았다.
 
 
 # 함께 발현되는 유전자들의 co-expression network
 
 연구진은 weighted gene co-expression network analysis(가중 유전자 공발현 네트워크 분석, WGCNA)로 유전자들 사이의 관계를 파악했다. 두 유전자의 발현이 여러 표본에 걸쳐 함께 올라가고 함께 내려가는 상관관계를 보인다면 이 두 유전자는 같은 생물학적 과정에 참여하거나 같은 조절 메커니즘에 의해 제어되거나 같은 세포 유형에서 발현될 가능성이 있다. 매일 같은 시간에 출근하고 같은 시간에 퇴근하는 사람들은 같은 회사에 다닐 것이라고 짐작하는 것과 비슷하다. WGCNA의 weighted(가중)는 두 유전자의 발현 패턴이 얼마나 비슷한지를 연속적인 숫자로 나타낸다는 뜻이다. 약한 상관관계는 낮은 가중치, 강한 상관관계는 높은 가중치를 받는다. 이런 방식으로 발현 패턴이 비슷한 유전자들을 그룹으로 묶은 것이 co-expression 모듈이다. 함께 발현된다는 결과만으로는 한 유전자가 다른 유전자를 조절하는지 알 수 없다. 모듈을 만드는 단계는 [4장](chapter4.md)에서 다룬다.
 
-시공간 transcriptome 분석에서 29개의 모듈이 발견되었다([Kang et al. 2011](https://doi.org/10.1038/nature10523)). 발현이 높은 시기와 영역은 모듈마다 달랐다. 24개 유전자로 이루어진 M8 모듈은 초기 태아기(시기 3)의 neocortex와 hippocampus에서 가장 높고 후기 영아기(시기 9)까지 점차 낮아졌다. 이 모듈에는 뉴런 분화와 관련된 유전자가 많았고 다른 유전자들과 가장 많이 연결된 hub gene(허브 유전자)에는 *TBR1*, [*FEZF2*](https://www.genecards.org/cgi-bin/carddisp.pl?gene=FEZF2), [*SATB2*](https://www.genecards.org/cgi-bin/carddisp.pl?gene=SATB2)처럼 neocortex와 hippocampus의 projection neuron(투사 뉴런) 발달에 관여하는 transcription factor(전사인자, TF)가 들어 있었다. 310개 유전자로 이루어진 M15 모듈은 반대로 나이가 들수록 발현이 높아졌으며 ion channel(이온 채널) 유전자들이 많았다. 여러 영역에 걸쳐 나타나는 큰 모듈도 두 개 있었다. M20은 나이가 들수록 낮아지고 TF가 많은 모듈이며 M2는 나이가 들수록 높아지고 synaptic transmission(시냅스 전달)과 calcium signaling(칼슘 신호) 관련 유전자가 많은 모듈이다. 두 모듈은 출생 직전에 서로 반대 방향으로 급격히 변했다. 각 모듈에 어떤 기능의 유전자가 몰려 있는지 보면 그 시기의 뇌에서 어떤 과정이 활발한지 추론할 수 있다.
+시공간 transcriptome 분석에서 29개의 모듈이 발견되었다([Kang et al. 2011](https://doi.org/10.1038/nature10523)). 발현이 높은 시기와 영역은 모듈마다 달랐다. 24개 유전자로 이루어진 M8 모듈은 수정 후 10~13주(초기 태아기, 시기 3)의 neocortex와 hippocampus에서 가장 높고 생후 6~12개월(후기 영아기, 시기 9)까지 점차 낮아졌다. 이 모듈에는 뉴런 분화와 관련된 유전자가 많았고 다른 유전자들과 가장 많이 연결된 hub gene(허브 유전자)에는 *TBR1*, [*FEZF2*](https://www.genecards.org/cgi-bin/carddisp.pl?gene=FEZF2), [*SATB2*](https://www.genecards.org/cgi-bin/carddisp.pl?gene=SATB2)처럼 neocortex와 hippocampus의 projection neuron(투사 뉴런) 발달에 관여하는 transcription factor(전사인자, TF)가 들어 있었다. 310개 유전자로 이루어진 M15 모듈은 반대로 나이가 들수록 발현이 높아졌으며 ion channel(이온 채널) 유전자들이 많았다. 여러 영역에 걸쳐 나타나는 큰 모듈도 두 개 있었다. M20은 나이가 들수록 낮아지고 TF가 많은 모듈이며 M2는 나이가 들수록 높아지고 synaptic transmission(시냅스 전달)과 calcium signaling(칼슘 신호) 관련 유전자가 많은 모듈이다. 두 모듈은 출생 직전에 서로 반대 방향으로 급격히 변했다. 각 모듈에 어떤 기능의 유전자가 몰려 있는지 보면 그 시기의 뇌에서 어떤 과정이 활발한지 추론할 수 있다.
 
 
 # 성별에 따른 유전자 발현 차이
@@ -104,7 +106,7 @@ eQTL은 genome-wide association study(전장 유전체 연관 분석, GWAS)의 �
 
 ![그림 2-3. eQTL의 개념과 예](../assets/figures/chapter2_figure3_v2.png)
 
-**그림 2-3. eQTL의 개념과 예.** (a) 가상의 예. SNP의 allele이 G인 염색체는 유전자 X의 mRNA를 3개, A인 염색체는 1개 만든다고 하면 genotype이 GG, AG, AA인 사람의 mRNA는 각각 6개, 4개, 2개다. (b) 실제 예. rs10785190의 genotype에 따른 neocortex의 *GLIPR1L2* exon 1과 2의 발현량을 qPCR로 측정한 결과다. 상자는 사분위수 범위, 가운데 선은 중앙값, 수염은 5번째와 95번째 백분위수다. 세로축은 나이에 따른 평균적인 발현 곡선과의 차이라서 음수가 될 수 있다. 괄호 안은 genotype별 표본 수, P는 t 검정의 값, NS는 유의한 차이가 없다는 뜻이다. 값은 원 논문 그림에서 읽었다. (c) 가상의 예. 같은 구간에서 GWAS와 두 유전자의 eQTL을 분석한 결과다. eQTL은 10 kb보다 넓은 범위의 SNP를 모두 검사했다고 가정했다. 점 하나가 SNP 하나이고 높이 있을수록 연관이 강하다. 검은 마름모는 세 분석에서 같은 SNP이며 맨 아래는 두 유전자의 위치다. GWAS와 유전자 X의 봉우리가 겹치므로 유전자 X가 후보가 된다. 인과관계는 별도의 분석과 실험으로 확인해야 한다. (b는 [Kang et al. 2011](https://doi.org/10.1038/nature10523)의 Figure 6을 바탕으로 다시 그림)
+**그림 2-3. eQTL의 개념과 예.** (a) 가상의 예. SNP의 allele이 G인 염색체는 유전자 X의 mRNA를 3개, A인 염색체는 1개 만든다고 두면 genotype이 GG, AG, AA인 사람의 mRNA는 각각 6개, 4개, 2개로 줄어든다. (b) 실제 예. rs10785190이 AA인 사람은 GG나 AG인 사람보다 neocortex에서 *GLIPR1L2* exon 1과 2의 발현량이 낮다(qPCR 측정, 원 논문 그림에서 읽은 값). 세로축은 나이별 평균 발현 곡선과의 차이라 음수가 될 수 있으며 상자 안의 굵은 선은 중앙값, 괄호 안은 표본 수, P는 t 검정 값, NS는 유의한 차이가 없음을 뜻한다. (c) 가상의 예. 점 하나가 SNP 하나이고 위로 갈수록 연관이 강하다. GWAS에서 가장 높게 솟은 SNP(검은 마름모)가 유전자 X의 eQTL 신호와 같은 위치에서 겹치고 유전자 Y와는 겹치지 않아 유전자 X가 후보가 된다. 인과관계는 별도의 분석과 실험으로 확인해야 한다. (b는 [Kang et al. 2011](https://doi.org/10.1038/nature10523)의 Figure 6을 바탕으로 다시 그림)
 
 
 # 공개 자료와 남은 한계
