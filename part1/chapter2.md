@@ -59,7 +59,7 @@ PCW는 수정 후 주수(post-conceptional weeks), E는 마우스 배아일(embr
 
 # Exon 수준의 microarray
 
-연구진은 Affymetrix의 Human Exon 1.0 ST Array로 유전자 발현을 측정했다(**그림2-1b**). 이 microarray(마이크로어레이)에는 유전자의 개별 exon(엑손)을 겨냥한 probe set(탐침 묶음)이 약 140만 개 있어 유전자 전체의 발현량과 exon별 발현량을 모두 잴 수 있다. Exon이란 전사된 RNA에서 intron(인트론)을 잘라 낸 뒤 성숙한 mRNA에 남는 부분을 말하며 단백질로 번역되는 서열과 번역되지 않는 서열(UTR)을 모두 포함한다. 하나의 유전자는 보통 여러 개의 exon으로 이루어져 있고 alternative splicing(대체 스플라이싱)으로 서로 다른 exon 조합이 선택되면 같은 유전자에서도 서로 다른 transcript(유전자에서 전사된 RNA 분자)가 만들어진다. 포유류의 여러 장기를 비교하면 발달에 따라 달라지는 alternative splicing은 뇌와 testis(정소)에서 특히 많다([Mazin et al. 2021](https://doi.org/10.1038/s41588-021-00851-w)). 한 유전자의 전체 발현량이 뇌의 두 영역에서 비슷하더라도 어떤 exon이 포함되느냐에 따라 만들어지는 단백질의 구조와 기능이 달라질 수 있다. 실제로 발현된 유전자의 90.2%에서 영역이나 시기에 따른 exon 사용의 차이가 나타났다. 연구진은 이 array로 1,340개 조직 표본의 transcriptome 프로파일을 만들고 공여자의 DNA는 약 250만 개의 single nucleotide polymorphism(단일 염기 다형성, SNP)을 조사하는 칩으로 분석했다.
+연구진은 Affymetrix의 Human Exon 1.0 ST Array로 유전자 발현을 측정했다(**그림2-1b**). 이 microarray(마이크로어레이)에는 유전자의 개별 exon(엑손)을 겨냥한 probe set(탐침 묶음)이 약 140만 개 있어 유전자 전체의 발현량과 exon별 발현량을 모두 잴 수 있다. Exon이란 전사된 RNA에서 intron(인트론)을 잘라 낸 뒤 성숙한 mRNA에 남는 부분을 말하며 단백질로 번역되는 서열과 번역되지 않는 서열(UTR)을 모두 포함한다. 하나의 유전자는 보통 여러 개의 exon으로 이루어져 있고 alternative splicing(선택적 스플라이싱)으로 서로 다른 exon 조합이 선택되면 같은 유전자에서도 서로 다른 transcript(유전자에서 전사된 RNA 분자)가 만들어진다. 포유류의 여러 장기를 비교하면 발달에 따라 달라지는 alternative splicing은 뇌와 testis(정소)에서 특히 많다([Mazin et al. 2021](https://doi.org/10.1038/s41588-021-00851-w)). 한 유전자의 전체 발현량이 뇌의 두 영역에서 비슷하더라도 어떤 exon이 포함되느냐에 따라 만들어지는 단백질의 구조와 기능이 달라질 수 있다. 실제로 발현된 유전자의 90.2%에서 영역이나 시기에 따른 exon 사용의 차이가 나타났다. 연구진은 이 array로 1,340개 조직 표본의 transcriptome 프로파일을 만들고 공여자의 DNA는 약 250만 개의 single nucleotide polymorphism(단일 염기 다형성, SNP)을 조사하는 칩으로 분석했다.
 
 
 # 뇌에서 발현되는 86%의 유전자
