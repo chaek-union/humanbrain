@@ -16,13 +16,13 @@
 
 Inhibitory neuron(억제성 뉴런, GABAergic neuron)은 excitatory neuron과 태어나는 곳도 이동하는 길도 다르다. Excitatory neuron은 대뇌 피질 안에서 태어나 피질 표면 쪽으로 곧게 올라가고 피질의 inhibitory neuron은 대부분 훨씬 먼 ganglionic eminence(신경절융기)에서 태어나 피질 벽을 따라 옆으로 이동해온다. Medial ganglionic eminence(내측 신경절융기, MGE)는 발달 중인 뇌의 ventral(배쪽) forebrain에 위치한 구조로, 피질 inhibitory neuron의 주요 공급처로 이미 알려져 있었다. [Braun et al. 2023](https://doi.org/10.1126/science.adf1226) 아틀라스의 피질에서는 MGE 유래 세포가 수정 후 6주부터, caudal ganglionic eminence(미측 신경절융기, CGE) 유래 세포가 9주부터 나타났다.
 
-<iframe src="../assets/animations/two-birthplaces.html?v=3" title="같은 피질에 모이는 excitatory neuron과 inhibitory neuron의 출생지" loading="lazy" style="display:block;width:100%;height:567px;margin:1.5em 0 1em;border:0">
+<iframe src="../assets/animations/two-birthplaces.html?v=4" title="같은 피질에 모이는 excitatory neuron과 inhibitory neuron의 출생지" loading="lazy" style="display:block;width:100%;height:609px;margin:1.5em 0 1em;border:0">
 
 ![같은 피질에 모이는 excitatory neuron과 inhibitory neuron의 출생지](../assets/animations/two-birthplaces.png)
 
 </iframe>
 
-이 장면은 두 종류의 뉴런이 태어나 같은 피질에 모이기까지를 그린 모식도다. 세포의 색은 세포 유형을 나타내고 세포의 수와 속도는 임의로 정했다. MZ는 피질 표면 바로 아래의 층이고 cortical plate는 새로 온 뉴런이 정착하는 층이다. Cortical plate와 SVZ 사이의 밝은 층은 이동하는 뉴런이 지나가는 곳이다. MGE 옆의 LGE는 lateral ganglionic eminence(외측 신경절융기)이며 CGE는 이 단면보다 뒤쪽에 있어 그리지 않았다. Radial glia는 돌기가 피질 표면까지 이어지는 이른 시기의 모습으로 단순하게 그렸다. 사람의 이동 경로는 태아 조직에서 관찰된 세포 분포로 추론한 것이고 옆으로 가던 inhibitory neuron이 방향을 바꾸는 과정은 주로 마우스 연구에서 밝혀졌다. Inhibitory neuron의 이동은 11장에서 더 다룬다.
+이 장면은 두 종류의 뉴런 6,000개가 태어나 같은 피질에 모이기까지의 움직임을 대뇌 반구의 단면에서 계산해 그린 모식도다. 세포의 색은 세포 유형을 나타내고 세포의 수와 속도, inhibitory neuron이 두 길로 나뉘는 비율은 임의로 정했다. Excitatory neuron에는 먼저 온 세포를 지나 그 바깥쪽에 멈추는 규칙을([He et al. 2015](https://doi.org/10.1016/j.neuron.2015.05.002)), inhibitory neuron에는 cortical plate를 피해 옆으로 가다가 뒤에 방향을 바꾸어 들어가는 규칙을 주었다([Lim et al. 2018](https://doi.org/10.1016/j.neuron.2018.10.009)). 마지막 화면에서 노란 고리 안의 세포가 지나온 거리의 중앙값은 excitatory neuron이 피질 벽 두께의 0.5배, inhibitory neuron이 2.7배다. 이 값은 모식도에서 잰 것이라 실제 태아 뇌에서 이동한 거리를 나타내지 않는다. MZ는 피질 표면 바로 아래의 층이고 cortical plate는 새로 온 뉴런이 정착하는 층이다. Cortical plate와 SVZ 사이의 밝은 층은 이동하는 뉴런이 지나가는 곳이다. MGE 옆의 LGE는 lateral ganglionic eminence(외측 신경절융기)이며 CGE는 이 단면보다 뒤쪽에 있어 그리지 않았다. Radial glia는 돌기가 피질 표면까지 이어지는 이른 시기의 모습으로 단순하게 그렸다. 사람의 이동 경로는 태아 조직에서 관찰된 세포 분포로 추론한 것이고 옆으로 가던 inhibitory neuron이 방향을 바꾸는 과정은 주로 마우스 연구에서 밝혀졌다. Inhibitory neuron의 이동은 11장에서 더 다룬다.
 
 # 발달 중인 thalamus의 시공간 아틀라스
 
